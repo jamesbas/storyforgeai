@@ -21,7 +21,9 @@ export const PROMPT_VERSIONS = {
   // v6: each card chooses a dialogue mode and intent and drafts its lines without
   // word targets; the Dialogue Writer develops them. A project without dialogue
   // is told so.
-  storyboard: "storyboard-v6",
+  // v7: a project dialogue depth of full or brief is stated, and holds every
+  // card with someone on screen to that mode.
+  storyboard: "storyboard-v7",
   // v10: Krea 2 is told its published prompting rules — natural-language
   // paragraph, bound attributes, concrete light and materials, quoted lettering,
   // no quality tags or weighting syntax, and a short task-specific negative.
@@ -42,7 +44,8 @@ export const PROMPT_VERSIONS = {
   worldBible: "world-bible-v1",
   // v2: with dialogue on, each scene intent says whether it is carried by
   // conversation, a brief line or silence.
-  director: "director-v2",
+  // v3: a chosen dialogue depth is stated instead of asking per scene.
+  director: "director-v3",
   cinematographer: "cinematographer-v1",
   artDirector: "art-director-v1",
   audio: "audio-v1",
@@ -62,5 +65,6 @@ export const PROMPT_VERSIONS = {
  * v8: visual-bible characters named in a frame get an appended identity, and a
  * stated skin tone is kept beside the name.
  * v9: scene cards carry a dialogue mode and lines long enough for it.
+ * v10: a brief project dialogue depth drafts brief cards.
  */
-export const BUILDER_VERSION = "builders-v9";
+export const BUILDER_VERSION = "builders-v10";

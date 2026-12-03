@@ -5,7 +5,7 @@ import type { Project } from "@/lib/schemas/project";
 import type { Character } from "@/lib/schemas/character";
 import type { VisualBible } from "@/lib/schemas/agents";
 import type { FailureReason } from "@/lib/schemas/provenance";
-import type { DialogueMode } from "@/lib/types";
+import type { DialogueDepth, DialogueMode } from "@/lib/types";
 import {
   countSpokenWords,
   inferDialogueMode,
@@ -322,6 +322,13 @@ export type DialogueTask = {
   modeOverride?: DialogueMode;
   /** The creator's note for the targeted scenes. */
   instruction?: string;
+  /**
+   * The project's dialogue depth, for a storyboard run. Every scene with
+   * someone in it is written to this mode and kept there; a scene with nobody
+   * in it stays silent. `full` also rewrites drafts that merely clear the
+   * floor, so each speaking scene is written toward its target.
+   */
+  depth?: Exclude<DialogueDepth, "auto">;
 };
 
 export type DialoguePassResult = {
@@ -355,17 +362,22 @@ export async function writeSceneDialogue(
   const scenes = drafts.map((scene) => ({ ...scene }));
   const outcomes: Record<string, DialogueOutcome> = {};
   const warnings: Record<string, string[]> = {};
+  const requestedMode = (scene: SceneDraft): DialogueMode => {
+    if (task.modeOverride) return task.modeOverride;
+    if (task.depth) return allowedSpeakers(scene, ctx.cast, ctx.visualBible).names.length ? task.depth : "silent";
+    return inferDialogueMode(scene.dialogue, scene.dialogueMode);
+  };
+  const lockMode = Boolean(task.modeOverride || task.depth);
+  const force = Boolean(task.force || task.depth === "full");
   const targeted = scenes.filter((scene) => !task.only || task.only.has(scene.id));
-  const speaking = targeted.filter((scene) =>
-    (task.modeOverride ?? inferDialogueMode(scene.dialogue, scene.dialogueMode)) !== "silent");
+  const speaking = targeted.filter((scene) => requestedMode(scene) !== "silent");
   let done = 0;
   const counts = { demoted: 0, writerCalls: 0, writerMs: 0 };
 
   for (let index = 0; index < scenes.length; index += 1) {
     const scene = scenes[index]!;
     if (task.only && !task.only.has(scene.id)) continue;
-    const requested = task.modeOverride ?? inferDialogueMode(scene.dialogue, scene.dialogueMode);
-    const lockMode = Boolean(task.modeOverride);
+    const requested = requestedMode(scene);
     const seconds = sceneSeconds(scene);
 
     if (requested === "silent") {
@@ -404,7 +416,7 @@ export async function writeSceneDialogue(
       `${candidate.mode !== requested ? `demoted ${requested}→${candidate.mode} · ` : `${candidate.mode} · `}` +
       `${candidate.spoken}w (~${(candidate.spoken / WORDS_PER_SECOND).toFixed(1)}s)`;
 
-    if (!task.force && !draft.faults.length) {
+    if (!force && !draft.faults.length) {
       record(draft, "draft");
       ctx.onExecution?.(composeExecution({
         artifact: `${scene.id}.dialogue`,

@@ -5,6 +5,7 @@ import { MAX_REFERENCE_IMAGES } from "@/lib/schemas/character";
 import {
   ASPECT_RATIOS,
   CREATIVE_MODES,
+  DIALOGUE_DEPTHS,
   GENERATION_MODES,
   MAX_AFTERMATH_SCENES,
   MAX_CLIMAX_CHARACTERS,
@@ -64,6 +65,11 @@ export const projectSchema = z.object({
   creativeMode: z.enum(CREATIVE_MODES),
   narrationRequired: z.boolean(),
   dialogueRequired: z.boolean(),
+  /**
+   * How much the scenes speak when `dialogueRequired` is on. Absent means
+   * `auto`, which is how every project behaved before this existed.
+   */
+  dialogueDepth: z.enum(DIALOGUE_DEPTHS).optional(),
   musicRequired: z.boolean(),
   sfxRequired: z.boolean(),
   generationMode: z.enum(GENERATION_MODES),

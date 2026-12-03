@@ -11,7 +11,7 @@ import type { LoraSelectionSet } from "@/lib/schemas/lora";
 import type { WangpModel } from "@/lib/schemas/wangp";
 import type { Character } from "@/lib/schemas/character";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
-import type { ResolutionPreset } from "@/lib/types";
+import type { DialogueDepth, ResolutionPreset } from "@/lib/types";
 import { MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS, RESOLUTION_PRESETS } from "@/lib/types";
 import { RESOLUTION_DOCS } from "@/lib/presets";
 import { clampPreset, resolveResolution, videoResolutionCeiling } from "@/lib/wangp/resolution";
@@ -162,6 +162,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       videoResolutionPreset?: ResolutionPreset;
       segmentSeconds?: number;
       qcEnabled?: boolean;
+      dialogueDepth?: DialogueDepth;
       sceneCheckDepth?: "quick" | "deep";
       checkFirst?: "off" | "quick" | "deep";
       characterWardrobe?: Record<string, string>;
@@ -911,6 +912,39 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
               it reviews prompt text only and cannot comment on how anything looks.
             </p>
           ) : null}
+        </div>
+
+        <div className="space-y-2 border-t border-white/10 pt-4" data-testid="dialogue-depth-settings">
+          <h3 className="text-sm font-semibold">Dialogue depth</h3>
+          {project.dialogueRequired ? (
+            <>
+              <label className="text-xs text-slate-400">
+                How much the scenes speak
+                <select
+                  value={project.dialogueDepth ?? "auto"}
+                  disabled={busy}
+                  onChange={(e) => void save({ dialogueDepth: e.target.value as DialogueDepth })}
+                  className="mt-1 block rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm text-slate-200"
+                >
+                  <option value="auto">Auto — each scene decides</option>
+                  <option value="full">Full — conversation</option>
+                  <option value="brief">Brief — a line or two</option>
+                </select>
+              </label>
+              <p className="text-xs text-slate-500">
+                <strong>Auto</strong> lets the Storyboard Artist choose Full, Brief or Silent for
+                each scene from its beat. <strong>Full</strong> and <strong>Brief</strong> hold every
+                scene with someone on screen to that depth; scenes with nobody in them stay silent.
+                Full also writes each speaking scene toward its target length during the build.
+                Applies the next time the storyboard is generated — existing scenes keep their
+                lines; use the Dialogue Writer on the storyboard to change them.
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-slate-500">
+              Dialogue is off for this project, so every scene is silent.
+            </p>
+          )}
         </div>
 
         <div className="space-y-2 border-t border-white/10 pt-4" data-testid="scene-check-settings">

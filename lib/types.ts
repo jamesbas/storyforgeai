@@ -14,6 +14,14 @@ export type ResolutionPreset = (typeof RESOLUTION_PRESETS)[number];
 export const DIALOGUE_MODES = ["full", "brief", "silent"] as const;
 export type DialogueMode = (typeof DIALOGUE_MODES)[number];
 
+/**
+ * How much a project's scenes speak. `auto` lets the storyboard choose each
+ * scene's mode from its beat; `full` and `brief` hold every scene with someone
+ * in it to that mode, and leave only scenes with nobody on screen silent.
+ */
+export const DIALOGUE_DEPTHS = ["auto", "full", "brief"] as const;
+export type DialogueDepth = (typeof DIALOGUE_DEPTHS)[number];
+
 export const GENERATION_MODES = [
   "storyboard_only",
   "keyframes_only",

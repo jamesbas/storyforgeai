@@ -11,7 +11,7 @@ import { revealUnstated, VISIBLE_RESULT_DIRECTIVE } from "@/lib/agents/clothing-
 import { composeExecution, executeArtifact, providerCall } from "@/lib/agents/provenance";
 import { inferDialogueMode } from "@/lib/agents/media-prompt-spec";
 import { BUILDER_VERSION, PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
-import { SEGMENT_SECONDS } from "@/lib/types";
+import { SEGMENT_SECONDS, type DialogueDepth } from "@/lib/types";
 import type { FailureReason } from "@/lib/schemas/provenance";
 import type { Project } from "@/lib/schemas/project";
 import type { Character } from "@/lib/schemas/character";
@@ -28,7 +28,7 @@ import { logEvent } from "@/lib/telemetry";
  * batch, a 27B model compressed every scene to two short remarks and still
  * missed, and every card spoke because the prompt said nobody may be silent.
  */
-function dialoguePolicy(dialogueRequired: boolean): string {
+function dialoguePolicy(dialogueRequired: boolean, depth: DialogueDepth = "auto"): string {
   if (!dialogueRequired) {
     return (
       "This project has no dialogue. Nobody speaks on screen: set dialogueMode to \"silent\" " +
@@ -36,16 +36,25 @@ function dialoguePolicy(dialogueRequired: boolean): string {
       "outside the scene, and only where the project asks for narration."
     );
   }
+  const choice = depth === "full"
+    ? "This project asks for full dialogue. Set dialogueMode to \"full\" on every card with at " +
+      "least one person on screen, so characters talk through most of the clip while the action " +
+      "continues, and to \"silent\" only on a card where nobody is on screen. "
+    : depth === "brief"
+      ? "This project asks for brief dialogue. Set dialogueMode to \"brief\" on every card with " +
+        "at least one person on screen — a short remark, command or reaction, never a sustained " +
+        "conversation — and to \"silent\" only on a card where nobody is on screen. "
+      : "Decide for each card how much of it is spoken, and set dialogueMode. Use \"full\" when " +
+        "characters talk through most of the clip while the action continues — negotiating, " +
+        "confronting, explaining, comforting, persuading, arguing, bantering, interrogating. Use " +
+        "\"brief\" when only a short remark, command or reaction fits — an entrance, a quick " +
+        "exchange during fast physical action, a tense quiet. Use \"silent\" when nobody is on " +
+        "screen, or the beat is wordless, solitary or visually self-contained and talking would " +
+        "feel forced. Choose from the beat and the scene's intent, not from habit: a film in which " +
+        "every scene talks at the same length is as false as one in which nobody speaks. ";
   return (
-    "Decide for each card how much of it is spoken, and set dialogueMode. Use \"full\" when " +
-    "characters talk through most of the clip while the action continues — negotiating, " +
-    "confronting, explaining, comforting, persuading, arguing, bantering, interrogating. Use " +
-    "\"brief\" when only a short remark, command or reaction fits — an entrance, a quick " +
-    "exchange during fast physical action, a tense quiet. Use \"silent\" when nobody is on " +
-    "screen, or the beat is wordless, solitary or visually self-contained and talking would " +
-    "feel forced. Choose from the beat and the scene's intent, not from habit: a film in which " +
-    "every scene talks at the same length is as false as one in which nobody speaks. Set " +
-    "dialogueIntent to one short sentence — what each speaker is trying to get from the other " +
+    choice +
+    "Set dialogueIntent to one short sentence — what each speaker is trying to get from the other " +
     "for full or brief, or why silence serves the shot. " +
     "The dialogue is not an annotation: it is what the characters say out loud, and the video " +
     "model speaks it. For full and brief cards, draft whole lines that sound like people " +
@@ -57,7 +66,7 @@ function dialoguePolicy(dialogueRequired: boolean): string {
   );
 }
 
-export const storyboardSystem = (segmentSeconds: number, dialogueRequired = true) =>
+export const storyboardSystem = (segmentSeconds: number, dialogueRequired = true, dialogueDepth: DialogueDepth = "auto") =>
   "You are the Storyboard Agent. You write a set of scene cards \u2014 one card for each " +
   `${segmentSeconds}-second segment you are asked to cover, always more than one, returned ` +
   "together as an array in the order they play. " +
@@ -71,7 +80,7 @@ export const storyboardSystem = (segmentSeconds: number, dialogueRequired = true
   "camera movement, transition in/out, continuity notes, and any music or SFX notes. " +
   "Scope the action to what can actually happen in " +
   `${segmentSeconds} seconds. ` +
-  dialoguePolicy(dialogueRequired) + " " +
+  dialoguePolicy(dialogueRequired, dialogueDepth) + " " +
   // This gates the face swap and nothing else. It once said "the main
   // character's face", which a model reasonably read as false for any scene
   // that character is absent from — and then wrote the shot to match its own
@@ -286,7 +295,7 @@ export async function storyboardAgent(
   const cast = ctx.cast ?? [];
   const wanted = ctx.project.segmentCount;
   const system =
-    storyboardSystem(ctx.project.segmentSeconds, ctx.project.dialogueRequired) +
+    storyboardSystem(ctx.project.segmentSeconds, ctx.project.dialogueRequired, ctx.project.dialogueDepth) +
     creativeModeDirective(ctx.project) +
     explicitnessDirective(ctx.project, "plan") +
     seamDirective(ctx.project) +

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Project } from "@/lib/schemas/project";
+import type { DialogueDepth } from "@/lib/types";
 import {
   artDirectionPlanSchema,
   cinematographyPlanSchema,
@@ -134,8 +135,15 @@ export const DIRECTOR_SYSTEM =
  * Storyboard Artist's choice of full, brief or silent dialogue has something
  * to read beyond the beat.
  */
-export function directorDialogueDirective(project: { dialogueRequired: boolean }): string {
+export function directorDialogueDirective(project: { dialogueRequired: boolean; dialogueDepth?: DialogueDepth }): string {
   if (!project.dialogueRequired) return "";
+  if (project.dialogueDepth === "full" || project.dialogueDepth === "brief") {
+    return (
+      ` This project has ${project.dialogueDepth} dialogue: every scene with someone on screen ` +
+      (project.dialogueDepth === "full" ? "is carried by conversation" : "carries a brief spoken beat") +
+      ". When characters speak, each sceneIntent should say what they are trying to get from each other."
+    );
+  }
   return (
     " This project has dialogue. Each sceneIntent should say whether the scene is driven by " +
     "conversation, carries only a brief spoken beat, or plays without words — and, when " +

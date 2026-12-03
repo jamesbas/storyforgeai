@@ -12,6 +12,7 @@ import {
   MIN_SEGMENT_SECONDS,
   RESOLUTION_PRESETS,
   SEGMENT_SECONDS,
+  type DialogueDepth,
 } from "@/lib/types";
 import { beatBudget } from "@/lib/agents/beat-budget";
 import { computeSegmentation } from "@/lib/duration";
@@ -109,6 +110,7 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
   // On by default: since dialogue modes, unchecked means every scene is silent,
   // where before the flag was ignored and scenes spoke anyway.
   const [dialogueRequired, setDialogue] = useState(true);
+  const [dialogueDepth, setDialogueDepth] = useState<DialogueDepth>("auto");
   const [musicRequired, setMusic] = useState(false);
   const [sfxRequired, setSfx] = useState(false);
   const [useCharacterLibrary, setUseCharacterLibrary] = useState(false);
@@ -234,6 +236,7 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
         generationMode,
         narrationRequired,
         dialogueRequired,
+        dialogueDepth: dialogueRequired ? dialogueDepth : "auto",
         musicRequired,
         sfxRequired,
         useCharacterLibrary,
@@ -614,6 +617,21 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
           <input type="checkbox" checked={dialogueRequired} onChange={(e) => setDialogue(e.target.checked)} />
           Dialogue
         </label>
+        {dialogueRequired ? (
+          <label className="flex items-center gap-2" title="How much the scenes speak. Full and Brief apply to every scene with someone on screen; scenes with nobody in them stay silent.">
+            <span className="sr-only">Dialogue depth</span>
+            <select
+              aria-label="Dialogue depth"
+              value={dialogueDepth}
+              onChange={(e) => setDialogueDepth(e.target.value as DialogueDepth)}
+              className="rounded-md border border-white/10 bg-canvas px-2 py-0.5 text-sm text-slate-200"
+            >
+              <option value="auto">Auto — each scene decides</option>
+              <option value="full">Full — conversation</option>
+              <option value="brief">Brief — a line or two</option>
+            </select>
+          </label>
+        ) : null}
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={musicRequired} onChange={(e) => setMusic(e.target.checked)} />
           Music

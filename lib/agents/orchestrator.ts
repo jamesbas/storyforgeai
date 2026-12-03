@@ -55,8 +55,10 @@ export async function runStoryboardOrchestrator(
   deps.onProgress?.({ phase: "Drafting the scenes" });
   ctx.sceneDrafts = await storyboardAgent(ctx, provider);
   // Dialogue is developed scene by scene after the cards exist, so each scene
-  // can be handed the finished lines of the one before it.
+  // can be handed the finished lines of the one before it. A chosen depth is
+  // applied here, during the build, so it never costs a second writing pass.
   if (project.dialogueRequired) {
+    const depth = project.dialogueDepth && project.dialogueDepth !== "auto" ? project.dialogueDepth : undefined;
     deps.onProgress?.({ phase: "Writing dialogue" });
     ctx.sceneDrafts = (await writeSceneDialogue(ctx.sceneDrafts, {
       project,
@@ -67,7 +69,7 @@ export async function runStoryboardOrchestrator(
       onExecution: ctx.onExecution,
       onProgress: deps.onProgress,
       correlationId: ctx.correlationId,
-    })).scenes;
+    }, depth ? { depth } : {})).scenes;
   }
   // A costume change the story called for has to reach the project before the
   // prompts are written, or the proposal would only take effect on the next

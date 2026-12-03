@@ -211,6 +211,29 @@ describe("the Dialogue Writer", () => {
     expect(calls[0]!.user).toMatchObject({ creatorNote: "make it tenser", scene: { sceneNumber: 2 } });
     expect(calls[0]!.system).not.toContain("make it tenser");
   });
+
+  it("holds a full project depth: rewrites drafts that only clear the floor, locks the mode, leaves empty scenes silent", async () => {
+    const floor: DialogueLine[] = [{ character: "Ana", line: words(30) }];
+    const drafts = scenes().map((scene, index) => index === 2
+      ? { ...scene, frameVisibility: { start: [], end: [] }, actionDescription: "Rain runs down an empty window.", dialogueMode: "silent" as const, dialogue: [] }
+      : { ...scene, dialogueMode: (index === 0 ? "full" : "brief") as "full" | "brief", dialogue: floor });
+    const { provider, calls } = writer(() => ({ dialogue: exchange }));
+    const result = await writeSceneDialogue(drafts, context(provider).ctx, { depth: "full" });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.system).toContain("The creator chose this mode; keep it.");
+    expect(result.scenes.map((scene) => scene.dialogueMode)).toEqual(["full", "full", "silent"]);
+    expect(result.scenes[0]!.dialogue).toEqual(exchange);
+    expect(result.scenes[2]!.dialogue).toEqual([]);
+  });
+
+  it("gives a brief project depth to a scene with people the storyboard left silent", async () => {
+    const drafts = scenes().slice(0, 1).map((scene) => ({ ...scene, dialogueMode: "silent" as const, dialogue: [] }));
+    const line = [{ character: "Ben", line: "Hold it right there." }];
+    const { provider, calls } = writer(() => ({ dialogue: line }));
+    const result = await writeSceneDialogue(drafts, context(provider).ctx, { depth: "brief" });
+    expect(calls).toHaveLength(1);
+    expect(result.scenes[0]).toMatchObject({ dialogueMode: "brief", dialogue: line });
+  });
 });
 
 describe("who may speak", () => {

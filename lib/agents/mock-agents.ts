@@ -198,8 +198,9 @@ function placeholderDialogue(
   sceneNumber: number,
   seconds: number,
   narrationText: string | undefined,
+  mode: "full" | "brief" = "full",
 ): DialogueLine[] {
-  const targets = sceneSpeechTargets([{ line: "placeholder" }], seconds, { mode: "full", narrationText });
+  const targets = sceneSpeechTargets([{ line: "placeholder" }], seconds, { mode, narrationText });
   const chosen: string[] = [];
   let words = 0;
   for (let step = 0; step < PLACEHOLDER_SENTENCES.length * 3 && words < targets.targetMin; step += 1) {
@@ -309,13 +310,16 @@ export function buildSceneDrafts(
       narrationText: project.narrationRequired ? `Narration cue for scene ${sceneNumber}.` : undefined,
       ...(project.dialogueRequired
         ? {
-            dialogueMode: "full" as const,
-            dialogueIntent: "Talk carries the beat while the action continues.",
+            dialogueMode: project.dialogueDepth === "brief" ? "brief" as const : "full" as const,
+            dialogueIntent: project.dialogueDepth === "brief"
+              ? "A short line lands the beat while the action continues."
+              : "Talk carries the beat while the action continues.",
             dialogue: placeholderDialogue(
               cast.length ? cast.slice(0, 2).map((c) => c.name) : [speaker],
               sceneNumber,
               trimAtEndSeconds ?? project.segmentSeconds,
               project.narrationRequired ? `Narration cue for scene ${sceneNumber}.` : undefined,
+              project.dialogueDepth === "brief" ? "brief" : "full",
             ),
           }
         : { dialogueMode: "silent" as const, dialogue: undefined }),

@@ -2020,6 +2020,15 @@ export default function HelpPage() {
             a trimmed final scene. These are writing estimates, not checks of the finished audio.
           </p>
           <p className={p}>
+            With <strong>Dialogue</strong> ticked, the new-project form also asks for a
+            <strong> Dialogue depth</strong>. <strong>Auto</strong> lets each scene decide as
+            described above. <strong>Full</strong> or <strong>Brief</strong> holds every scene with
+            someone on screen to that mode during the build, leaving only scenes with nobody in them
+            silent; with Full, every speaking scene is written toward its full length, so no second
+            Dialogue Writer pass is needed. Change it later in the project&apos;s Settings — it
+            applies the next time the storyboard is generated.
+          </p>
+          <p className={p}>
             In the scene card, change the <strong>Dialogue mode</strong> or the intent, or press
             <strong> Rewrite dialogue</strong> — with optional guidance such as &ldquo;make it
             tenser&rdquo; — to have the Dialogue Writer write new lines in that mode. Tick

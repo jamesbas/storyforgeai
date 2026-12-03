@@ -5,6 +5,7 @@ import {
   ASPECT_RATIOS,
   CREATIVE_MODES,
   DEFAULT_SCENE_CONTINUITY,
+  DIALOGUE_DEPTHS,
   GENERATION_MODES,
   MAX_AFTERMATH_SCENES,
   MAX_CLIMAX_CHARACTERS,
@@ -55,6 +56,8 @@ export const createProjectSchema = z.object({
   creativeMode: z.enum(CREATIVE_MODES).default("film_short"),
   narrationRequired: z.boolean().default(false),
   dialogueRequired: z.boolean().default(false),
+  /** How much the scenes speak. See `DIALOGUE_DEPTHS`. */
+  dialogueDepth: z.enum(DIALOGUE_DEPTHS).default("auto"),
   musicRequired: z.boolean().default(false),
   sfxRequired: z.boolean().default(false),
   generationMode: z.enum(GENERATION_MODES).default("video_segments"),
@@ -142,6 +145,8 @@ export const updateProjectModelsSchema = z.object({
   segmentSeconds: z.number().int().min(MIN_SEGMENT_SECONDS).max(MAX_SEGMENT_SECONDS).optional(),
   /** Whether finished scenes are graded by the QC agent. */
   qcEnabled: z.boolean().optional(),
+  /** How much the scenes speak; read by the next storyboard generation. */
+  dialogueDepth: z.enum(DIALOGUE_DEPTHS).optional(),
   /** Default scene-check depth, and whether reruns check their scenes first. */
   sceneCheckDepth: z.enum(["quick", "deep"]).optional(),
   checkFirst: z.enum(["off", "quick", "deep"]).optional(),

@@ -18,6 +18,7 @@ import type { AgentContext, AgentProgress } from "@/lib/agents/types";
 import type { Project } from "@/lib/schemas/project";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
 import type { ArtifactExecution } from "@/lib/schemas/provenance";
+import { countSpokenWords } from "@/lib/agents/media-prompt-spec";
 
 const exchange = [
   { character: "Ana", line: "Keep the light on the hinge. If that pin slips again, the whole door comes down on us." },
@@ -92,6 +93,14 @@ describe("the storyboard's part in dialogue", () => {
     expect(storyboardSystem(20, false)).toContain("This project has no dialogue");
   });
 
+  it("states a chosen dialogue depth instead of asking each card to decide", () => {
+    const full = storyboardSystem(20, true, "full");
+    expect(full).toContain('This project asks for full dialogue. Set dialogueMode to "full" on every card');
+    expect(full).toContain('"silent" only on a card where nobody is on screen');
+    expect(full).not.toContain("Decide for each card how much of it is spoken");
+    expect(storyboardSystem(20, true, "brief")).toContain('Set dialogueMode to "brief" on every card');
+  });
+
   it("tells the video prompt to name every speaker and keeps the speech capacity", () => {
     expect(videoPromptSystem(20)).toContain("Name the speaker before every line");
     expect(videoPromptSystem(20)).toContain("Speech and physical action happen concurrently");
@@ -159,6 +168,13 @@ describe("dialogue in the storyboard run", () => {
     expect(names.indexOf("Writing dialogue")).toBeLessThan(names.indexOf("Writing prompts"));
     expect(executions.filter((e) => e.artifact.endsWith(".dialogue"))).toHaveLength(2);
     expect(snapshot.scenes.every((scene) => scene.dialogueMode === "full")).toBe(true);
+  });
+
+  it("applies a brief project depth during the build, so the cards need no second pass", async () => {
+    const { ctx } = fixture({ dialogueDepth: "brief" });
+    const snapshot = await runStoryboardOrchestrator(ctx.project, { provider: null });
+    expect(snapshot.scenes.every((scene) => scene.dialogueMode === "brief")).toBe(true);
+    expect(snapshot.scenes.every((scene) => countSpokenWords(scene.dialogue ?? []) <= 23)).toBe(true);
   });
 
   it("skips the pass entirely for a project without dialogue", async () => {

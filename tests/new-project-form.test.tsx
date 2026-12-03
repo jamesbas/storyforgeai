@@ -26,6 +26,21 @@ describe("NewProjectForm", () => {
     expect(values.aspectRatio).toBe("16:9");
     // Unchecked now means a silent film, so a project speaks unless asked not to.
     expect(values.dialogueRequired).toBe(true);
+    expect(values.dialogueDepth).toBe("auto");
+  });
+
+  it("offers a dialogue depth only while dialogue is on, and sends the choice", async () => {
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(<NewProjectForm onSubmit={onSubmit} />);
+
+    await user.type(screen.getByLabelText(/concept/i), "Two rivals argue on a rooftop.");
+    await user.selectOptions(screen.getByLabelText("Dialogue depth"), "full");
+    await user.click(screen.getByRole("button", { name: /create storyboard/i }));
+    expect(onSubmit.mock.calls[0]![0].dialogueDepth).toBe("full");
+
+    await user.click(screen.getByRole("checkbox", { name: "Dialogue" }));
+    expect(screen.queryByLabelText("Dialogue depth")).not.toBeInTheDocument();
   });
 
   it("disables the button while submitting", () => {
