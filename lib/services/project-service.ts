@@ -389,6 +389,8 @@ export async function duplicateProject(id: string): Promise<Project> {
     // deliberately changed — which is the whole point of comparing two runs.
     sceneSeeds: remap(source.project.sceneSeeds),
     sceneLoras: remap(source.project.sceneLoras),
+    // Trims belong to takes, and the copy has none of the original's renders.
+    sceneTrims: undefined,
     sceneEndFrameRefs: remap(source.project.sceneEndFrameRefs),
     wardrobeChanges: remap(source.project.wardrobeChanges),
     status: source.storyboard ? "storyboard_ready" : "draft",
@@ -522,6 +524,7 @@ export async function importProject(raw: unknown): Promise<ImportOutcome> {
     conceptImages: undefined,
     sceneSeeds: remap(source.project.sceneSeeds),
     sceneLoras: remap(source.project.sceneLoras),
+    sceneTrims: remap(source.project.sceneTrims),
     sceneEndFrameRefs: remap(source.project.sceneEndFrameRefs),
     wardrobeChanges: remap(source.project.wardrobeChanges),
     createdAt: now,

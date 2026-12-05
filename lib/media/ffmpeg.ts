@@ -4,7 +4,8 @@ import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { config } from "@/lib/config";
-import { buildAudioMixArgs, type ResolvedCue } from "@/lib/media/audio-mix";
+import { buildAudioMixArgs, LOUDNORM_FILTER, type ResolvedCue } from "@/lib/media/audio-mix";
+import { effectiveTrim, parseFreezeDetect, type FreezeInterval } from "@/lib/media/clip-trim";
 
 /**
  * ffmpeg command builders (pure), plus a runner interface with a mock and a
@@ -19,14 +20,67 @@ import { buildAudioMixArgs, type ResolvedCue } from "@/lib/media/audio-mix";
 
 export type FfmpegClip = {
   path: string;
+  /** Planned length before any head/tail trim; capped by the probed file. */
   durationSeconds?: number;
   /** Whether the source carries an audio stream (LTX-2 clips do). */
   hasAudio?: boolean;
+  /** Seconds cut from the head of the clip. */
+  trimStartSeconds?: number;
+  /** Seconds cut from the tail of the (planned, probed) clip. */
+  trimEndSeconds?: number;
 };
 export type ClipInput = string | FfmpegClip;
 
+/** The exact window of a source the concat graph keeps. */
+export type FfmpegSegment = {
+  path: string;
+  /** Offset into the source where the kept window starts. */
+  startSeconds?: number;
+  /** Length of the kept window. */
+  durationSeconds?: number;
+  hasAudio?: boolean;
+};
+
+export type ConcatOptions = {
+  /** Loudness-normalize the cut's audio (EBU R128). */
+  loudnorm?: boolean;
+};
+
+export type MixOptions = ConcatOptions;
+
 export function normalizeClips(clips: ClipInput[]): FfmpegClip[] {
   return clips.map((clip) => (typeof clip === "string" ? { path: clip } : clip));
+}
+
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+/**
+ * The window of a clip to keep, from its plan and its probed length.
+ *
+ * The kept material ends at the planned length or the end of the file,
+ * whichever comes first — never later, or the last frame would freeze — and the
+ * tail trim is taken from there. At least `MIN_KEPT_CLIP_SECONDS` survives.
+ */
+export function clipSegment(clip: FfmpegClip, actualSeconds?: number | null): FfmpegSegment {
+  const planned = clip.durationSeconds;
+  const actual = actualSeconds == null ? undefined : Math.floor(actualSeconds * 100) / 100;
+  const end =
+    planned !== undefined && actual !== undefined ? Math.min(planned, actual) : (planned ?? actual);
+  const head = clip.trimStartSeconds ?? 0;
+  const tail = clip.trimEndSeconds ?? 0;
+  const base = { path: clip.path, ...(clip.hasAudio === undefined ? {} : { hasAudio: clip.hasAudio }) };
+
+  if (end === undefined) return head > 0 ? { ...base, startSeconds: round3(head) } : base;
+
+  const applied = effectiveTrim(end, { startSeconds: head, endSeconds: tail });
+  const durationSeconds = round3(end - applied.startSeconds - applied.endSeconds);
+  return {
+    ...base,
+    ...(applied.startSeconds > 0 ? { startSeconds: applied.startSeconds } : {}),
+    durationSeconds,
+  };
 }
 
 /** Build the content of an ffmpeg concat demuxer list file. */
@@ -64,11 +118,13 @@ export type FilterConcatOptions = {
   audioChannelLayout: string;
   audioCodec: string;
   audioBitrate: string;
+  loudnorm?: boolean;
 };
 
 /**
  * Build a filter-graph concat that normalizes every clip to a common
- * resolution/fps and trims it to its planned duration.
+ * resolution/fps and keeps only its planned window — `startSeconds` in, for
+ * `durationSeconds`.
  *
  * Audio: WanGP's LTX-2 models emit a real audio track alongside the video, so
  * the graph carries audio through whenever any clip has it. Clips without audio
@@ -77,7 +133,7 @@ export type FilterConcatOptions = {
  * audio the output stays video-only.
  */
 export function buildFilterConcatArgs(
-  clips: FfmpegClip[],
+  clips: FfmpegSegment[],
   output: string,
   options: FilterConcatOptions,
 ): string[] {
@@ -116,8 +172,16 @@ export function buildFilterConcatArgs(
 
   const audioFormat = `aformat=sample_fmts=fltp:sample_rates=${audioSampleRate}:channel_layouts=${audioChannelLayout}`;
 
+  /** `trim`/`atrim` arguments for a window, or "" when the whole source is kept. */
+  const window = (start: number, duration: number | undefined): string => {
+    if (duration !== undefined) return `${round3(start)}:${round3(start + duration)}`;
+    return start > 0 ? `start=${round3(start)}` : "";
+  };
+
   const chains = clips.flatMap((clip, index) => {
-    const videoTrim = clip.durationSeconds ? `trim=0:${clip.durationSeconds},` : "";
+    const start = clip.startSeconds ?? 0;
+    const videoWindow = window(start, clip.durationSeconds);
+    const videoTrim = videoWindow ? `trim=${videoWindow},` : "";
     const video =
       `[${index}:v]${videoTrim}setpts=PTS-STARTPTS,` +
       `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
@@ -125,11 +189,15 @@ export function buildFilterConcatArgs(
     if (!includeAudio) return [video];
 
     const audioInput = clip.hasAudio ? `${index}:a` : `${silenceInputIndex.get(index)}:a`;
+    // Generated silence already starts where the window does.
+    const audioWindow = window(clip.hasAudio ? start : 0, clip.durationSeconds);
     // apad before atrim guarantees the audio is exactly as long as the video,
     // even when the source audio runs short of its planned duration.
-    const audioTrim = clip.durationSeconds
-      ? `apad,atrim=0:${clip.durationSeconds},`
-      : "";
+    const audioTrim = clip.durationSeconds !== undefined
+      ? `apad,atrim=${audioWindow},`
+      : audioWindow
+        ? `atrim=${audioWindow},`
+        : "";
     const audio = `[${audioInput}]${audioTrim}asetpts=PTS-STARTPTS,${audioFormat}[a${index}]`;
     return [video, audio];
   });
@@ -137,10 +205,12 @@ export function buildFilterConcatArgs(
   const concatInputs = clips
     .map((_, index) => (includeAudio ? `[v${index}][a${index}]` : `[v${index}]`))
     .join("");
-  const concatOutputs = includeAudio ? "[outv][outa]" : "[outv]";
+  const normalize = includeAudio && options.loudnorm;
+  const concatOutputs = includeAudio ? (normalize ? "[outv][cata]" : "[outv][outa]") : "[outv]";
   const filter =
     `${chains.join(";")};${concatInputs}` +
-    `concat=n=${clips.length}:v=1:a=${includeAudio ? 1 : 0}${concatOutputs}`;
+    `concat=n=${clips.length}:v=1:a=${includeAudio ? 1 : 0}${concatOutputs}` +
+    (normalize ? `;[cata]${LOUDNORM_FILTER}[outa]` : "");
 
   return [
     "-y",
@@ -169,9 +239,14 @@ export function buildFilterConcatArgs(
 
 export interface FfmpegRunner {
   readonly mode: "mock" | "native";
-  concat(clips: ClipInput[], output: string): Promise<string>;
+  concat(clips: ClipInput[], output: string, options?: ConcatOptions): Promise<string>;
   /** Lay generated music/SFX cues over an assembled cut. */
-  mixAudio(videoPath: string, cues: ResolvedCue[], output: string): Promise<string>;
+  mixAudio(
+    videoPath: string,
+    cues: ResolvedCue[],
+    output: string,
+    options?: MixOptions,
+  ): Promise<string>;
 }
 
 /** Mock runner: records the intended command and returns the output path. */
@@ -205,7 +280,10 @@ export function runProcess(
   bin: string,
   args: string[],
   timeoutMs: number,
+  options: { stderrLimit?: number } = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  // ffmpeg is chatty; by default keep only the tail for error reporting.
+  const stderrLimit = options.stderrLimit ?? 8000;
   return new Promise((resolve, reject) => {
     // `shell: false` (the default) passes args to the OS directly, so clip
     // paths can never be interpreted as shell metacharacters.
@@ -221,8 +299,7 @@ export function runProcess(
       stdout += String(chunk);
     });
     child.stderr.on("data", (chunk) => {
-      // ffmpeg is chatty; keep only the tail for error reporting.
-      stderr = (stderr + String(chunk)).slice(-8000);
+      stderr = (stderr + String(chunk)).slice(-stderrLimit);
     });
     child.on("error", (err) => {
       clearTimeout(timer);
@@ -244,7 +321,7 @@ export class NativeFfmpegRunner implements FfmpegRunner {
     private readonly timeoutMs = config.ffmpeg.timeoutMs,
   ) {}
 
-  async concat(clips: ClipInput[], output: string): Promise<string> {
+  async concat(clips: ClipInput[], output: string, options: ConcatOptions = {}): Promise<string> {
     const normalized = normalizeClips(clips);
     if (!normalized.length) throw new Error("No clips to assemble");
 
@@ -256,22 +333,15 @@ export class NativeFfmpegRunner implements FfmpegRunner {
 
     // Probe each clip so the graph knows which sources carry audio, and so a
     // planned duration never exceeds what the source actually contains
-    // (over-trimming would freeze the last frame).
+    // (over-trimming would freeze the last frame). Head/tail trims are taken
+    // from that real window.
     const probed = await Promise.all(
       normalized.map(async (clip) => {
         const probe = await probeMedia(clip.path);
-        if (!probe) return clip;
-        const planned = clip.durationSeconds;
-        const actual = probe.durationSeconds ?? undefined;
-        const durationSeconds =
-          planned !== undefined && actual !== undefined
-            ? Math.min(planned, Math.floor(actual * 100) / 100)
-            : (planned ?? actual);
-        return {
-          ...clip,
-          hasAudio: clip.hasAudio ?? probe.hasAudio,
-          ...(durationSeconds === undefined ? {} : { durationSeconds }),
-        };
+        return clipSegment(
+          { ...clip, hasAudio: clip.hasAudio ?? probe?.hasAudio },
+          probe?.durationSeconds,
+        );
       }),
     );
 
@@ -288,6 +358,7 @@ export class NativeFfmpegRunner implements FfmpegRunner {
       audioChannelLayout: config.ffmpeg.audioChannelLayout,
       audioCodec: config.ffmpeg.audioCodec,
       audioBitrate: config.ffmpeg.audioBitrate,
+      loudnorm: options.loudnorm,
     });
 
     const result = await runProcess(this.bin, args, this.timeoutMs);
@@ -308,7 +379,12 @@ export class NativeFfmpegRunner implements FfmpegRunner {
    * no audio at all (every clip silent), a silent bed is synthesized so cues
    * still have somewhere to land.
    */
-  async mixAudio(videoPath: string, cues: ResolvedCue[], output: string): Promise<string> {
+  async mixAudio(
+    videoPath: string,
+    cues: ResolvedCue[],
+    output: string,
+    options: MixOptions = {},
+  ): Promise<string> {
     if (!cues.length) throw new Error("No audio cues to mix");
 
     for (const cue of cues) {
@@ -333,6 +409,7 @@ export class NativeFfmpegRunner implements FfmpegRunner {
         channelLayout: config.ffmpeg.audioChannelLayout,
         codec: config.ffmpeg.audioCodec,
         bitrate: config.ffmpeg.audioBitrate,
+        loudnorm: options.loudnorm,
       },
     );
 
@@ -418,6 +495,71 @@ export async function probeMedia(filePath: string): Promise<MediaProbe | null> {
 /** Read a media file's duration in seconds via ffprobe. Null when unavailable. */
 export async function probeDurationSeconds(filePath: string): Promise<number | null> {
   return (await probeMedia(filePath))?.durationSeconds ?? null;
+}
+
+/** How still a stretch of video must be to count as frozen. */
+export const FREEZE_SENSITIVITIES = ["strict", "normal", "loose"] as const;
+export type FreezeSensitivity = (typeof FREEZE_SENSITIVITIES)[number];
+
+/**
+ * Noise floor per sensitivity, calibrated on real WanGP clips: none of them
+ * ever reads as frozen at -50 dB, -40 dB isolates the held beats at their head
+ * and tail, and -35 dB starts to flag slow movement mid-clip as well.
+ */
+const FREEZE_NOISE_DB: Record<FreezeSensitivity, number> = {
+  strict: -45,
+  normal: -40,
+  loose: -35,
+};
+
+/** Shortest still stretch worth reporting — about three frames at 16 fps. */
+const FREEZE_MIN_SECONDS = 0.2;
+
+export function buildFreezeDetectArgs(filePath: string, sensitivity: FreezeSensitivity): string[] {
+  return [
+    "-hide_banner",
+    "-nostdin",
+    // Progress lines would crowd the freeze reports out of the captured tail.
+    "-nostats",
+    "-i",
+    filePath,
+    "-map",
+    "0:v:0",
+    // Downscaling first is faster and smooths away per-pixel noise that would
+    // otherwise read as motion.
+    "-vf",
+    `scale=320:-2,freezedetect=n=${FREEZE_NOISE_DB[sensitivity]}dB:d=${FREEZE_MIN_SECONDS}`,
+    "-an",
+    "-threads",
+    "2",
+    "-f",
+    "null",
+    "-",
+  ];
+}
+
+/** Find frozen stretches in a clip with ffmpeg's `freezedetect`. */
+export async function detectFreezes(
+  filePath: string,
+  sensitivity: FreezeSensitivity = "normal",
+): Promise<{ durationSeconds: number | null; freezes: FreezeInterval[] }> {
+  const durationSeconds = await probeDurationSeconds(filePath);
+  const result = await runProcess(
+    config.ffmpeg.path,
+    buildFreezeDetectArgs(filePath, sensitivity),
+    config.ffmpeg.timeoutMs,
+    // The freeze reports are the payload, not diagnostics: a loose scan of a
+    // 20s clip runs past the default tail and would lose the held head.
+    { stderrLimit: 4_000_000 },
+  );
+  if (result.code !== 0) {
+    throw new FfmpegError(
+      `ffmpeg freeze detection failed with exit code ${result.code}`,
+      result.code,
+      result.stderr,
+    );
+  }
+  return { durationSeconds, freezes: parseFreezeDetect(result.stderr, durationSeconds) };
 }
 
 /** Temp path for scratch files (concat lists, intermediate cuts). */

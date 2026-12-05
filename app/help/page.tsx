@@ -1654,8 +1654,9 @@ export default function HelpPage() {
 
           <h3 className={h3}>Assembly</h3>
           <p className={p}>
-            Combines approved scene clips into a rough cut, shows the final-cut plan (clips, durations,
-            total runtime), offers per-clip Deepy inspection, and lists the downloadable export package.
+            Combines approved scene clips into a rough cut, trims the held beats at each clip&apos;s
+            start and end, shows the final-cut plan (clips, durations, total runtime), offers per-clip
+            Deepy inspection, and lists the downloadable export package.
           </p>
           <Screenshot
             src="assembly.png"
@@ -1915,7 +1916,7 @@ export default function HelpPage() {
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li className={li}><strong>Whole storyboard</strong> — in <em>Settings</em> for the project. Applies to every scene.</li>
-            <li className={li}><strong>One scene</strong> — the <em>LoRAs</em> panel on any scene card. Choose &quot;Override for this scene&quot; and the scene uses your selection <em>instead of</em> the storyboard-wide one, not in addition to it.</li>
+            <li className={li}><strong>One scene</strong> — the <em>LoRAs</em> panel on any scene card. Choose &quot;Override for this scene&quot; and the scene uses your selection <em>instead of</em> the storyboard-wide one, not in addition to it. The override starts from the storyboard&apos;s LoRAs, so you can add one, swap one out or change a strength and keep the rest. <em>Pull in storyboard LoRAs</em> adds back any storyboard LoRA the scene&apos;s list is missing, without touching the ones it already has.</li>
             <li className={li}><strong>Copied from the scene before it</strong> — when the preceding scene has its own override, a third choice, &quot;Copy previous scene&apos;s LoRAs&quot;, fills this scene&apos;s image and video lists from it. It is a one-time copy you can edit before saving; changing the earlier scene later does not change this one.</li>
           </ul>
           <p className={p}>
@@ -2291,7 +2292,8 @@ export default function HelpPage() {
           <h2 className={h2}>13. Assembly &amp; exports</h2>
           <p className={p}>
             Assembly builds a final-cut plan from your approved clips and produces a rough cut. The last
-            scene&apos;s trim is applied automatically so the total runtime matches your request.
+            scene&apos;s trim is applied automatically so the total runtime matches your request, less
+            any clip trims you set (see below).
           </p>
           <p className={p}>
             The cut is named for the project and the moment it was assembled —{" "}
@@ -2301,6 +2303,32 @@ export default function HelpPage() {
             <code>-final-cut.mp4</code> beside it; the rough cut stays as the un-scored reference.
             Re-assembling replaces the previous cut rather than leaving it behind, so the folder
             holds only the current one.
+          </p>
+
+          <h3 className="mt-4 text-sm font-semibold text-slate-200">Clip trims</h3>
+          <p className={p}>
+            Generated clips often hold still for a beat as they start or before they end, so a cut of
+            them stutters at every join. <strong>Clip trims</strong> on the Assembly page cut up to
+            one second from the start and from the end of a clip, in 0.05-second steps:
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li className={li}><strong>Every scene</strong> — the project trim applies to each clip.</li>
+            <li className={li}><strong>Trim this scene</strong> — a scene&apos;s own trim <em>replaces</em> the project trim for that scene; set it to zero to leave one scene untouched.</li>
+            <li className={li}><strong>Detect paused frames</strong> — scans each clip with ffmpeg for frames that barely change at the start and end and suggests a trim for each scene. <em>Normal</em> suits most WanGP renders; <em>Loose</em> also catches very slow movement, <em>Strict</em> only near-frozen frames. Nothing changes until you apply a suggestion and save. Needs <code>FFMPEG_ENABLED=true</code>.</li>
+            <li className={li}><strong>Preview</strong> — plays only the part of the clip that will be kept.</li>
+          </ul>
+          <p className={p}>
+            Each row shows the scene&apos;s length before and after trimming. A clip is never trimmed
+            below half a second. Trims apply the next time you assemble; the Assembly page flags a
+            cut made with older settings. A scene&apos;s own trim belongs to the take it was set on:
+            re-rendering the scene resets it, and the new take uses the project trim until you
+            trim it — run the scan again to check it. The project trim applies to every take.
+          </p>
+          <p className={p}>
+            <strong>Normalize loudness</strong> brings the cut&apos;s audio to −14 LUFS, the level
+            YouTube and most streaming services play at, so your pieces sit at a consistent level and
+            a loud mix is not turned down on upload. It applies to both the rough and final cut when
+            they have audio.
           </p>
           <p className={p}>The export package includes:</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">

@@ -4,6 +4,8 @@ import path from "node:path";
 import os from "node:os";
 import {
   buildFilterConcatArgs,
+  clipSegment,
+  detectFreezes,
   normalizeClips,
   parseResolution,
   probeDurationSeconds,
@@ -315,6 +317,54 @@ describe("ffmpeg argument builders", () => {
     expect(() => buildFilterConcatArgs([], "out.mp4", opts)).toThrow(/No clips/);
   });
 
+  it("keeps a trimmed window, starting generated silence at zero", () => {
+    const args = buildFilterConcatArgs(
+      [
+        { path: "a.mp4", startSeconds: 0.4, durationSeconds: 4.2, hasAudio: true },
+        { path: "b.mp4", startSeconds: 0.25, durationSeconds: 4.5, hasAudio: false },
+      ],
+      "out.mp4",
+      opts,
+    );
+    const filter = args[args.indexOf("-filter_complex") + 1]!;
+    expect(filter).toContain("[0:v]trim=0.4:4.6,");
+    expect(filter).toContain("[0:a]apad,atrim=0.4:4.6,");
+    expect(filter).toContain("[1:v]trim=0.25:4.75,");
+    expect(filter).toContain("[2:a]apad,atrim=0:4.5,");
+    expect(args[args.indexOf("lavfi") + 2]).toBe("4.5");
+  });
+
+  it("loudness-normalizes the concat audio only when there is audio", () => {
+    const withAudio = buildFilterConcatArgs(
+      [{ path: "a.mp4", durationSeconds: 5, hasAudio: true }],
+      "out.mp4",
+      { ...opts, loudnorm: true },
+    );
+    const filter = withAudio[withAudio.indexOf("-filter_complex") + 1]!;
+    expect(filter).toContain("concat=n=1:v=1:a=1[outv][cata];[cata]loudnorm=I=-14:TP=-1.5:LRA=11[outa]");
+
+    const silent = buildFilterConcatArgs([{ path: "a.mp4", durationSeconds: 5 }], "out.mp4", {
+      ...opts,
+      loudnorm: true,
+    });
+    expect(silent[silent.indexOf("-filter_complex") + 1]).not.toContain("loudnorm");
+  });
+
+  it("takes head and tail trims from the probed file, not the plan", () => {
+    // Planned 5s, file 4.8s: the tail trim comes off the real end.
+    expect(
+      clipSegment({ path: "a.mp4", durationSeconds: 5, trimStartSeconds: 0.3, trimEndSeconds: 0.5 }, 4.8),
+    ).toEqual({ path: "a.mp4", startSeconds: 0.3, durationSeconds: 4 });
+    expect(clipSegment({ path: "a.mp4", durationSeconds: 5 }, 5.06)).toEqual({
+      path: "a.mp4",
+      durationSeconds: 5,
+    });
+    expect(clipSegment({ path: "a.mp4", trimStartSeconds: 0.2 }, null)).toEqual({
+      path: "a.mp4",
+      startSeconds: 0.2,
+    });
+  });
+
   it("mock runner still returns the output path", async () => {
     expect(await new MockFfmpegRunner().concat(["a.mp4"], "rough.mp4")).toBe("rough.mp4");
   });
@@ -484,6 +534,92 @@ describe.skipIf(!hasFfmpeg)("native ffmpeg runner (integration)", () => {
 
     const duration = await probeDurationSeconds(output);
     expect(duration!).toBeLessThan(5);
+  }, 180_000);
+
+  it("cuts head and tail trims and keeps audio in sync", async () => {
+    const runner = new NativeFfmpegRunner();
+    const output = path.join(dir, "trimmed-cut.mp4");
+
+    await runner.concat(
+      [
+        { path: audioClip, durationSeconds: 4, trimStartSeconds: 0.5, trimEndSeconds: 1 },
+        { path: audioClip, durationSeconds: 4 },
+      ],
+      output,
+      { loudnorm: true },
+    );
+
+    const probe = await probeMedia(output);
+    expect(probe?.hasAudio).toBe(true);
+    // 2.5s kept from the first clip + 4s from the second.
+    expect(probe!.durationSeconds!).toBeGreaterThan(6.2);
+    expect(probe!.durationSeconds!).toBeLessThan(6.8);
+  }, 180_000);
+
+  it("finds held frames at a clip's head and tail", async () => {
+    const held = path.join(dir, "held.mp4");
+    // A moving test pattern with its first frame held 0.5s and last frame 0.6s.
+    const made = await runProcess(
+      "ffmpeg",
+      [
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=320x240:r=24:d=3",
+        "-vf",
+        "tpad=start_duration=0.5:start_mode=clone:stop_duration=0.6:stop_mode=clone",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        held,
+      ],
+      120_000,
+    );
+    expect(made.code).toBe(0);
+
+    const { durationSeconds, freezes } = await detectFreezes(held, "strict");
+    expect(durationSeconds!).toBeGreaterThan(4);
+    const head = freezes.find((f) => f.startSeconds <= 0.1);
+    const tail = freezes.find((f) => f.endSeconds >= durationSeconds! - 0.1);
+    expect(head?.endSeconds).toBeGreaterThan(0.4);
+    expect(head?.endSeconds).toBeLessThan(0.7);
+    expect(tail?.startSeconds).toBeGreaterThan(durationSeconds! - 0.8);
+    expect(tail?.startSeconds).toBeLessThan(durationSeconds! - 0.4);
+  }, 180_000);
+
+  it("keeps the earliest freeze reports from a clip that produces many", async () => {
+    const stepped = path.join(dir, "stepped.mp4");
+    // Three new frames a second, each held for eight: a freeze report every
+    // third of a second, far more output than a diagnostics tail keeps.
+    const made = await runProcess(
+      "ffmpeg",
+      [
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=160x120:r=24:d=20",
+        "-vf",
+        "fps=3,fps=24",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        stepped,
+      ],
+      120_000,
+    );
+    expect(made.code).toBe(0);
+
+    const { freezes } = await detectFreezes(stepped, "strict");
+    expect(freezes.length).toBeGreaterThan(0);
+    expect(freezes[0]!.startSeconds).toBeLessThan(0.5);
   }, 180_000);
 
   it("trims an assembled cut to the requested runtime, keeping audio", async () => {

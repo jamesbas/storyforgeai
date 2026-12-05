@@ -1,12 +1,24 @@
 import path from "node:path";
 import fs from "node:fs/promises";
+import { z } from "zod";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
-import type { Assembly } from "@/lib/schemas/assembly";
+import { assemblySettingsPatchSchema, type Assembly, type ClipTrim } from "@/lib/schemas/assembly";
 import { repository } from "@/lib/db/store";
 import { getProjectRecord } from "@/lib/services/project-service";
-import { buildFinalCutPlan, assemblyPrerequisiteError, assemblyPrerequisites } from "@/lib/media/assembly";
+import {
+  buildFinalCutPlan,
+  assemblyPrerequisiteError,
+  assemblyPrerequisites,
+  trimTargetAttempt,
+} from "@/lib/media/assembly";
 import { cutFileName } from "@/lib/export/file-name";
-import { getFfmpegRunner, probeMedia } from "@/lib/media/ffmpeg";
+import {
+  detectFreezes,
+  FREEZE_SENSITIVITIES,
+  getFfmpegRunner,
+  probeMedia,
+} from "@/lib/media/ffmpeg";
+import { isTrimmed, suggestTrimFromFreezes, type FreezeInterval } from "@/lib/media/clip-trim";
 import { resolveCueTimeline } from "@/lib/media/audio-mix";
 import { listProjectMedia, type MediaDescriptor } from "@/lib/media/refs";
 import { generationStages } from "@/lib/types";
@@ -94,9 +106,18 @@ export async function assembleRoughCut(projectId: string): Promise<ProjectRecord
     cutFileName(record.project.title, "rough-cut", assembledAt),
   );
 
+  const loudnorm = Boolean(plan.loudnessNormalized);
   const roughCutPath = await runner.concat(
-    plan.clips.map((c) => ({ path: c.path, durationSeconds: c.durationSeconds })),
+    plan.clips.map((c) => ({
+      path: c.path,
+      // The runner takes the untrimmed length and cuts the head/tail itself,
+      // against the probed file rather than the plan's estimate.
+      durationSeconds: c.durationSeconds + (c.trimStartSeconds ?? 0) + (c.trimEndSeconds ?? 0),
+      trimStartSeconds: c.trimStartSeconds,
+      trimEndSeconds: c.trimEndSeconds,
+    })),
     outputPath,
+    { loudnorm },
   );
 
   // Second pass: lay approved music/SFX cues over the cut. Video is copied, so
@@ -109,6 +130,7 @@ export async function assembleRoughCut(projectId: string): Promise<ProjectRecord
       roughCutPath,
       cues,
       path.join(assemblyDir, cutFileName(record.project.title, "final-cut", assembledAt)),
+      { loudnorm },
     );
   }
 
@@ -143,6 +165,8 @@ export async function assembleRoughCut(projectId: string): Promise<ProjectRecord
     mode: runner.mode,
     plannedSeconds: plan.totalDurationSeconds,
     audioCues: cues.length,
+    trimmedClips: plan.clips.filter((c) => c.trimStartSeconds || c.trimEndSeconds).length,
+    loudnorm,
     attempts: plan.clips.map((c) => `${c.sceneNumber}:${c.attemptId ?? "legacy"}`),
     ...(probe?.durationSeconds == null
       ? {}
@@ -156,6 +180,159 @@ export async function assembleRoughCut(projectId: string): Promise<ProjectRecord
 export async function listMedia(projectId: string): Promise<MediaDescriptor[]> {
   return listProjectMedia(await getProjectRecord(projectId));
 }
+
+/**
+ * Save the clip trims and loudness setting.
+ *
+ * Applies at the next assembly; the current cut is left as it is. Trims for
+ * scenes or takes that no longer exist are dropped so the map cannot accumulate
+ * entries that never apply.
+ */
+export async function updateAssemblySettings(
+  projectId: string,
+  raw: unknown,
+): Promise<ProjectRecord> {
+  const patch = assemblySettingsPatchSchema.parse(raw);
+  const record = await getProjectRecord(projectId);
+  const live = new Set((record.storyboard?.scenes ?? []).map((scene) => scene.id));
+
+  const clipTrim =
+    patch.clipTrim === undefined
+      ? record.project.clipTrim
+      : patch.clipTrim && isTrimmed(patch.clipTrim)
+        ? patch.clipTrim
+        : undefined;
+
+  let sceneTrims = record.project.sceneTrims;
+  if (patch.sceneTrims !== undefined) {
+    // Each trim must name a rendered take of a scene that still exists; one for
+    // a take that has gone could never apply.
+    const kept = Object.entries(patch.sceneTrims).filter(
+      ([sceneId, trim]) =>
+        live.has(sceneId) &&
+        (record.attempts?.[sceneId] ?? []).some((a) => a.id === trim.attemptId && a.videoPath),
+    );
+    sceneTrims = kept.length ? Object.fromEntries(kept) : undefined;
+  }
+
+  const loudnessNormalize = patch.loudnessNormalize ?? record.project.loudnessNormalize;
+
+  const updated: ProjectRecord = {
+    ...record,
+    project: {
+      ...record.project,
+      clipTrim,
+      sceneTrims,
+      loudnessNormalize,
+      updatedAt: new Date().toISOString(),
+    },
+    history: [
+      ...(record.history ?? []),
+      { at: new Date().toISOString(), action: "assembly.settings_updated" },
+    ],
+  };
+  await repository.update(projectId, updated);
+  logEvent("assembly.settings_updated", {
+    projectId,
+    projectTrim: clipTrim ? `${clipTrim.startSeconds}/${clipTrim.endSeconds}` : "none",
+    sceneTrims: Object.keys(sceneTrims ?? {}).length,
+    loudnorm: Boolean(loudnessNormalize),
+  });
+  return updated;
+}
+
+const freezeScanSchema = z.object({
+  sensitivity: z.enum(FREEZE_SENSITIVITIES).default("normal"),
+  sceneIds: z.array(z.string()).max(500).optional(),
+});
+
+/** What a freeze scan found in one scene's clip. */
+export type SceneFreezeReport = {
+  sceneId: string;
+  sceneNumber: number;
+  attemptId: string;
+  /** Whether the scanned take is the approved one that assembly will cut. */
+  approved: boolean;
+  /** The file's real length, when it could be probed. */
+  clipSeconds: number | null;
+  /** Where the clip's kept material ends: its planned length, capped by the file. */
+  usableSeconds: number;
+  freezes: FreezeInterval[];
+  suggestion: ClipTrim;
+  error?: string;
+};
+
+/**
+ * Look for held frames at the head and tail of each scene's clip and suggest
+ * trims that remove them. Nothing is saved: the screen offers the suggestions
+ * and the user decides.
+ *
+ * Runs one clip at a time on the CPU, so it is safe beside a GPU render.
+ */
+export async function detectClipFreezes(
+  projectId: string,
+  raw: unknown = {},
+): Promise<SceneFreezeReport[]> {
+  const { sensitivity, sceneIds } = freezeScanSchema.parse(raw ?? {});
+  if (getFfmpegRunner().mode !== "native") {
+    throw new ValidationError(
+      "Paused-frame detection needs ffmpeg. Set FFMPEG_ENABLED=true and restart StoryForge.",
+    );
+  }
+
+  const record = await getProjectRecord(projectId);
+  const wanted = sceneIds?.length ? new Set(sceneIds) : undefined;
+  const reports: SceneFreezeReport[] = [];
+
+  for (const scene of record.storyboard?.scenes ?? []) {
+    if (wanted && !wanted.has(scene.id)) continue;
+    const target = trimTargetAttempt(record, scene.id);
+    if (!target?.attempt.videoPath) continue;
+
+    const planned = scene.trimAtEndSeconds ?? scene.targetDurationSeconds;
+    const base = {
+      sceneId: scene.id,
+      sceneNumber: scene.sceneNumber,
+      attemptId: target.attempt.id,
+      approved: target.approved,
+    };
+    try {
+      await fs.access(target.attempt.videoPath);
+      const { durationSeconds, freezes } = await detectFreezes(target.attempt.videoPath, sensitivity);
+      const usableSeconds =
+        durationSeconds == null ? planned : Math.min(planned, Math.floor(durationSeconds * 100) / 100);
+      reports.push({
+        ...base,
+        clipSeconds: durationSeconds,
+        usableSeconds,
+        freezes,
+        suggestion: suggestTrimFromFreezes(freezes, usableSeconds),
+      });
+    } catch (err) {
+      reports.push({
+        ...base,
+        clipSeconds: null,
+        usableSeconds: planned,
+        freezes: [],
+        suggestion: { startSeconds: 0, endSeconds: 0 },
+        error:
+          (err as NodeJS.ErrnoException).code === "ENOENT"
+            ? "Clip is missing on disk"
+            : "Could not analyse this clip",
+      });
+    }
+  }
+
+  logEvent("assembly.freezes_detected", {
+    projectId,
+    sensitivity,
+    scanned: reports.length,
+    withSuggestion: reports.filter((r) => isTrimmed(r.suggestion)).length,
+    failed: reports.filter((r) => r.error).length,
+  });
+  return reports;
+}
+
 
 
 /** The export package for a project (spec Section 2.3 / 14 exports). */

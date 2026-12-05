@@ -1,10 +1,21 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { config } from "@/lib/config";
 import { createProject, generateStoryboard, getProjectRecord } from "@/lib/services/project-service";
 import { generateSceneMedia, approveAttempt } from "@/lib/services/media-service";
-import { assembleRoughCut, listExports } from "@/lib/services/assembly-service";
+import {
+  assembleRoughCut,
+  detectClipFreezes,
+  listExports,
+  updateAssemblySettings,
+} from "@/lib/services/assembly-service";
+import {
+  setFfmpegRunner,
+  type ClipInput,
+  type ConcatOptions,
+  type FfmpegClip,
+} from "@/lib/media/ffmpeg";
 import { assemblySchema } from "@/lib/schemas/assembly";
 import { PrerequisiteError } from "@/lib/errors";
 import { repository } from "@/lib/db/store";
@@ -278,5 +289,84 @@ describe("deepy assistant", () => {
     expect(result.action).toBe("inspect_video_frame");
     expect(result.enabled).toBe(false);
     expect(result.result).toContain("simulated");
+  });
+});
+
+describe("clip trims and loudness", () => {
+  afterEach(() => setFfmpegRunner(undefined));
+
+  it("saves trims, drops scenes that no longer exist, and clears the project trim on null", async () => {
+    const project = await projectWithAllMedia(40);
+    const before = await getProjectRecord(project.id);
+    const [first] = before.storyboard!.scenes;
+    const take = before.attempts![first!.id]![0]!.id;
+
+    const saved = await updateAssemblySettings(project.id, {
+      clipTrim: { startSeconds: 0.33, endSeconds: 0.5 },
+      sceneTrims: {
+        [first!.id]: { startSeconds: 0, endSeconds: 0.25, attemptId: take },
+        "gone-scene": { startSeconds: 1, attemptId: take },
+      },
+      loudnessNormalize: true,
+    });
+    expect(saved.project.clipTrim).toEqual({ startSeconds: 0.35, endSeconds: 0.5 });
+    expect(saved.project.sceneTrims).toEqual({
+      [first!.id]: { startSeconds: 0, endSeconds: 0.25, attemptId: take },
+    });
+    expect(saved.project.loudnessNormalize).toBe(true);
+
+    const cleared = await updateAssemblySettings(project.id, { clipTrim: null });
+    expect(cleared.project.clipTrim).toBeUndefined();
+    expect(cleared.project.sceneTrims).toEqual(saved.project.sceneTrims);
+
+    // A trim must name a real take of its scene.
+    const unknownTake = await updateAssemblySettings(project.id, {
+      sceneTrims: { [first!.id]: { startSeconds: 0.5, endSeconds: 0, attemptId: "no-such-take" } },
+    });
+    expect(unknownTake.project.sceneTrims).toBeUndefined();
+
+    await expect(updateAssemblySettings(project.id, {})).rejects.toThrow();
+    await expect(
+      updateAssemblySettings(project.id, { clipTrim: { startSeconds: 2, endSeconds: 0 } }),
+    ).rejects.toThrow();
+    await expect(
+      updateAssemblySettings(project.id, { sceneTrims: { [first!.id]: { startSeconds: 0.5 } } }),
+    ).rejects.toThrow();
+  });
+
+  it("hands the runner each clip's untrimmed length with its trims, and the loudness choice", async () => {
+    const project = await projectWithAllMedia(40);
+    const before = await getProjectRecord(project.id);
+    const [first] = before.storyboard!.scenes;
+    await updateAssemblySettings(project.id, {
+      sceneTrims: {
+        [first!.id]: { startSeconds: 0.5, endSeconds: 0.25, attemptId: before.attempts![first!.id]![0]!.id },
+      },
+      loudnessNormalize: true,
+    });
+
+    const calls: { clips: ClipInput[]; options?: ConcatOptions }[] = [];
+    setFfmpegRunner({
+      mode: "mock",
+      async concat(clips, output, options) {
+        calls.push({ clips, options });
+        return output;
+      },
+      async mixAudio(_video, _cues, output) {
+        return output;
+      },
+    });
+
+    const record = await assembleRoughCut(project.id);
+    const clip = calls[0]!.clips[0] as FfmpegClip;
+    expect(clip).toMatchObject({ durationSeconds: 20, trimStartSeconds: 0.5, trimEndSeconds: 0.25 });
+    expect(calls[0]!.options).toEqual({ loudnorm: true });
+    expect(record.assembly!.plan.clips[0]!.durationSeconds).toBe(19.25);
+    expect(record.assembly!.plan.totalDurationSeconds).toBe(39.25);
+  });
+
+  it("explains that paused-frame detection needs ffmpeg", async () => {
+    const project = await projectWithAllMedia(20);
+    await expect(detectClipFreezes(project.id)).rejects.toThrow(/FFMPEG_ENABLED/);
   });
 });

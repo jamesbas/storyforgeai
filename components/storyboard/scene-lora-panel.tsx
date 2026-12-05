@@ -2,9 +2,40 @@
 
 import { useId, useState } from "react";
 import { LoraSelector } from "@/components/settings/lora-selector";
-import type { SceneLoraOverride } from "@/lib/schemas/lora";
+import {
+  MAX_LORAS_PER_MODEL,
+  type LoraSelection,
+  type LoraSelectionSet,
+  type SceneLoraOverride,
+} from "@/lib/schemas/lora";
 
 const EMPTY: SceneLoraOverride = { mode: "inherit", image: [], video: [] };
+
+/**
+ * Add the storyboard's LoRAs to a scene's own list.
+ *
+ * What the scene already has wins — including its strength for a LoRA both
+ * name — so pulling in again never undoes an edit. The per-model ceiling still
+ * holds; anything past it is reported rather than silently dropped.
+ */
+export function mergeLoras(
+  current: LoraSelection[],
+  incoming: LoraSelection[],
+): { merged: LoraSelection[]; skipped: number } {
+  const merged = current.map((entry) => ({ ...entry }));
+  const names = new Set(merged.map((entry) => entry.name));
+  let skipped = 0;
+  for (const entry of incoming) {
+    if (names.has(entry.name)) continue;
+    if (merged.length >= MAX_LORAS_PER_MODEL) {
+      skipped += 1;
+      continue;
+    }
+    merged.push({ ...entry, ...(entry.triggerWords ? { triggerWords: [...entry.triggerWords] } : {}) });
+    names.add(entry.name);
+  }
+  return { merged, skipped };
+}
 
 /**
  * Which radio is lit. "copy" is a way of *arriving* at an override, not a stored
@@ -31,6 +62,7 @@ export function SceneLoraPanel({
   projectId,
   value,
   previousLoras,
+  storyboardLoras,
   busy = false,
   onSave,
 }: {
@@ -42,18 +74,36 @@ export function SceneLoraPanel({
    * distinct to copy.
    */
   previousLoras?: SceneLoraOverride;
+  /**
+   * The storyboard-wide selection this scene inherits. Starting an override
+   * from it is what lets a scene swap or add one LoRA and keep the rest.
+   */
+  storyboardLoras?: LoraSelectionSet;
   busy?: boolean;
   onSave: (next: SceneLoraOverride) => void;
 }) {
   const [draft, setDraft] = useState<SceneLoraOverride>(value ?? EMPTY);
   const [choice, setChoice] = useState<Choice>(value?.mode === "override" ? "override" : "inherit");
+  const [pulled, setPulled] = useState<{ added: number; skipped: number } | null>(null);
   const group = useId();
   const canCopy = previousLoras?.mode === "override";
   const choices: Choice[] = canCopy ? ["inherit", "override", "copy"] : ["inherit", "override"];
   const overriding = draft.mode === "override";
+  const storyboardCount = (storyboardLoras?.image.length ?? 0) + (storyboardLoras?.video.length ?? 0);
+
+  const pullStoryboard = (base: SceneLoraOverride): SceneLoraOverride => {
+    const image = mergeLoras(base.image, storyboardLoras?.image ?? []);
+    const video = mergeLoras(base.video, storyboardLoras?.video ?? []);
+    setPulled({
+      added: image.merged.length - base.image.length + video.merged.length - base.video.length,
+      skipped: image.skipped + video.skipped,
+    });
+    return { mode: "override", image: image.merged, video: video.merged };
+  };
 
   const pick = (next: Choice) => {
     setChoice(next);
+    setPulled(null);
     if (next === "copy" && previousLoras) {
       setDraft({
         mode: "override",
@@ -62,7 +112,17 @@ export function SceneLoraPanel({
       });
       return;
     }
-    setDraft((current) => ({ ...current, mode: next === "inherit" ? "inherit" : "override" }));
+    if (next === "override") {
+      // An empty override would silently drop every inherited LoRA, so it
+      // starts from what the scene was already generating with.
+      setDraft(
+        !draft.image.length && !draft.video.length && storyboardCount
+          ? pullStoryboard(draft)
+          : { ...draft, mode: "override" },
+      );
+      return;
+    }
+    setDraft({ ...draft, mode: "inherit" });
   };
 
   return (
@@ -99,6 +159,26 @@ export function SceneLoraPanel({
                 Copied the previous scene&apos;s selection. Adjust it below if you need to, then
                 save.
               </p>
+            ) : null}
+            {pulled ? (
+              <p className="text-xs text-slate-400" data-testid="lora-pulled-note">
+                {pulled.added
+                  ? `Pulled in ${pulled.added} storyboard ${pulled.added === 1 ? "LoRA" : "LoRAs"}. Add, remove or swap any of them below, then save.`
+                  : "Every storyboard LoRA is already in this scene's list."}
+                {pulled.skipped
+                  ? ` ${pulled.skipped} did not fit under the ${MAX_LORAS_PER_MODEL}-per-model limit.`
+                  : ""}
+              </p>
+            ) : null}
+            {storyboardCount > 0 ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setDraft(pullStoryboard(draft))}
+                className="rounded-md border border-white/10 px-2 py-1 text-xs text-slate-300 hover:border-accent disabled:opacity-50"
+              >
+                Pull in storyboard LoRAs ({storyboardCount})
+              </button>
             ) : null}
             <div className="space-y-1">
               <span className="text-xs text-slate-400">Image LoRAs</span>

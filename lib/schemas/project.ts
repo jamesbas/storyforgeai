@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loraSelectionSetSchema, sceneLoraMapSchema } from "@/lib/schemas/lora";
+import { clipTrimSchema, sceneTrimSchema } from "@/lib/schemas/assembly";
 import { sceneWardrobeChangesSchema } from "@/lib/schemas/wardrobe";
 import { MAX_REFERENCE_IMAGES } from "@/lib/schemas/character";
 import {
@@ -241,6 +242,19 @@ export const projectSchema = z.object({
    * something the Storyboard Agent has to emit or preserve.
    */
   sceneLoras: sceneLoraMapSchema.optional(),
+  /**
+   * Head/tail trim applied to every scene's clip at assembly, unless the scene
+   * has its own entry in `sceneTrims`. Absent means no trim.
+   */
+  clipTrim: clipTrimSchema.optional(),
+  /**
+   * Per-scene trims, keyed by scene id. An entry replaces `clipTrim` for that
+   * scene rather than adding to it, and applies only to the take it names — a
+   * re-render resets it.
+   */
+  sceneTrims: z.record(sceneTrimSchema).optional(),
+  /** Loudness-normalize the assembled cut's audio. Absent means off. */
+  loudnessNormalize: z.boolean().optional(),
   /**
    * Per-scene image seed, keyed by scene id.
    *

@@ -6,7 +6,7 @@ import { SceneFeedbackPanel } from "@/components/storyboard/scene-feedback-panel
 import { SceneOrderControls } from "@/components/storyboard/scene-order-controls";
 import { SceneCardEditor } from "@/components/storyboard/scene-card-editor";
 import { SceneWardrobePanel } from "@/components/storyboard/scene-wardrobe-panel";
-import type { SceneLoraOverride } from "@/lib/schemas/lora";
+import type { LoraSelectionSet, SceneLoraOverride } from "@/lib/schemas/lora";
 import type { Character } from "@/lib/schemas/character";
 import type { WardrobeChange } from "@/lib/schemas/wardrobe";
 import type { Scene } from "@/lib/schemas/storyboard";
@@ -59,6 +59,8 @@ type SceneCardProps = {
   loraOverride?: SceneLoraOverride;
   /** The preceding scene's override, so this one can copy it. */
   previousLoraOverride?: SceneLoraOverride;
+  /** The storyboard-wide LoRAs, so an override can start from them. */
+  storyboardLoras?: LoraSelectionSet;
   onLoraSave?: (next: SceneLoraOverride) => void;
   /** Trigger words appended automatically at generation, by prompt kind. */
   triggerWords?: { image: string[]; video: string[] };
@@ -190,6 +192,7 @@ export function SceneCard({
   projectId,
   loraOverride,
   previousLoraOverride,
+  storyboardLoras,
   onLoraSave,
   triggerWords,
   promptExecution,
@@ -408,6 +411,7 @@ export function SceneCard({
           projectId={projectId}
           value={loraOverride}
           previousLoras={previousLoraOverride}
+          storyboardLoras={storyboardLoras}
           busy={busy}
           onSave={onLoraSave}
         />

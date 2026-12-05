@@ -116,6 +116,8 @@ export type TelemetryEvent =
   | "audio_cue.generated"
   | "assembly.completed"
   | "assembly.prerequisite_failed"
+  | "assembly.settings_updated"
+  | "assembly.freezes_detected"
   | "variant_set.repaired"
   | "character.created"
   | "settings.generation_defaults_saved"

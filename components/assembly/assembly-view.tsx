@@ -8,6 +8,7 @@ import { generationStages } from "@/lib/types";
 import {
   assemblyReadiness,
   bulkApprovableScenes,
+  trimsChangedSinceAssembly,
   type MissingApproval,
   type MissingApprovalReason,
 } from "@/lib/media/assembly";
@@ -15,6 +16,7 @@ import type { BulkApprovalResult } from "@/lib/services/media-service";
 import { useLoadEffect } from "@/components/shared/use-load-effect";
 import { AsyncStatus } from "@/components/shared/async-status";
 import { AudioCuePanel } from "@/components/assembly/audio-cue-panel";
+import { ClipTrimPanel, formatSeconds } from "@/components/assembly/clip-trim-panel";
 
 type ExportDescriptor = { name: string; url: string; available: boolean };
 
@@ -132,8 +134,9 @@ export function AssemblyView({ projectId }: { projectId: string }) {
   const assemblyStatus = busy
     ? "Assembling the rough cut…"
     : assembly
-      ? `Rough cut ready. ${assembly.plan.clips.length} clips, ${assembly.plan.totalDurationSeconds} seconds.`
+      ? `Rough cut ready. ${assembly.plan.clips.length} clips, ${formatSeconds(assembly.plan.totalDurationSeconds)}.`
       : null;
+  const trimsStale = record ? trimsChangedSinceAssembly(record) : false;
 
   return (
     <div className="space-y-6">
@@ -238,6 +241,10 @@ export function AssemblyView({ projectId }: { projectId: string }) {
 
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
 
+      {canAssemble && record?.storyboard && (
+        <ClipTrimPanel projectId={projectId} record={record} disabled={busy} onSaved={setRecord} />
+      )}
+
       <AsyncStatus testId="assembly-status" message={assemblyStatus} busy={busy} />
 
       {assembly ? (
@@ -250,8 +257,14 @@ export function AssemblyView({ projectId }: { projectId: string }) {
             {assembly.roughCutPath}
           </p>
           <p className="text-xs text-slate-500">
-            {assembly.plan.clips.length} clips · {assembly.plan.totalDurationSeconds}s
+            {assembly.plan.clips.length} clips · {formatSeconds(assembly.plan.totalDurationSeconds)}
+            {assembly.plan.loudnessNormalized ? " · loudness normalized" : ""}
           </p>
+          {trimsStale && (
+            <p className="mt-1 text-xs text-amber-300" data-testid="trims-stale">
+              Trim or loudness settings have changed since this cut. Assemble again to apply them.
+            </p>
+          )}
 
           {cut ? (
             <div className="mt-3 space-y-1" data-testid="cut-player">
@@ -281,7 +294,13 @@ export function AssemblyView({ projectId }: { projectId: string }) {
                 className="flex items-center justify-between rounded-md border border-white/10 px-3 py-2 text-sm"
               >
                 <span className="truncate">
-                  Scene {c.sceneNumber} · {c.durationSeconds}s ·{" "}
+                  Scene {c.sceneNumber} · {formatSeconds(c.durationSeconds)} ·{" "}
+                  {c.trimStartSeconds || c.trimEndSeconds ? (
+                    <span className="text-slate-500" data-testid="clip-trim">
+                      trimmed {formatSeconds(c.trimStartSeconds ?? 0)} /{" "}
+                      {formatSeconds(c.trimEndSeconds ?? 0)} ·{" "}
+                    </span>
+                  ) : null}
                   <span className="text-slate-500">{c.path}</span>
                   {c.attemptId ? (
                     <span className="text-slate-500" data-testid="clip-attempt-id">

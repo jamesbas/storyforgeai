@@ -460,6 +460,7 @@ export async function deleteScene(
       ),
       sceneSeeds: withoutScene(project.sceneSeeds, sceneId),
       sceneLoras: withoutScene(project.sceneLoras, sceneId),
+      sceneTrims: withoutScene(project.sceneTrims, sceneId),
       sceneEndFrameRefs: withoutScene(project.sceneEndFrameRefs, sceneId),
       wardrobeChanges: withoutScene(project.wardrobeChanges, sceneId),
       updatedAt: new Date().toISOString(),

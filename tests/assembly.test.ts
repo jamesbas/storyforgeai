@@ -10,6 +10,7 @@ import {
   assemblyReadiness,
   buildFinalCutPlan,
   selectApprovedAttempt,
+  trimsChangedSinceAssembly,
 } from "@/lib/media/assembly";
 import { finalCutClipSchema, finalCutPlanSchema } from "@/lib/schemas/assembly";
 import { PrerequisiteError } from "@/lib/errors";
@@ -150,6 +151,55 @@ describe("final cut plan", () => {
     const record = await makeRecordWithMedia(40);
     delete record.attempts![record.storyboard!.scenes[0]!.id];
     expect(() => buildFinalCutPlan(record)).toThrow(PrerequisiteError);
+  });
+
+  it("applies the project trim, lets a scene's own trim replace it, and totals the result", async () => {
+    const record = await makeRecordWithMedia(90); // 5 scenes, last kept to 10s
+    const [first, second] = record.storyboard!.scenes;
+    record.project.clipTrim = { startSeconds: 0.25, endSeconds: 0.5 };
+    record.project.sceneTrims = {
+      [second!.id]: { startSeconds: 1, endSeconds: 0, attemptId: `${second!.id}-a1` },
+    };
+    record.project.loudnessNormalize = true;
+
+    const plan = buildFinalCutPlan(record);
+    expect(plan.clips[0]).toMatchObject({ sceneId: first!.id, durationSeconds: 19.25, trimStartSeconds: 0.25, trimEndSeconds: 0.5 });
+    expect(plan.clips[1]).toMatchObject({ durationSeconds: 19, trimStartSeconds: 1 });
+    expect(plan.clips[1]!.trimEndSeconds).toBeUndefined();
+    expect(plan.clips.at(-1)!.durationSeconds).toBe(9.25);
+    expect(plan.totalDurationSeconds).toBe(19.25 + 19 + 19.25 + 19.25 + 9.25);
+    expect(plan.loudnessNormalized).toBe(true);
+  });
+
+  it("notices trim and loudness changes made after the cut", async () => {
+    const record = await makeRecordWithMedia(40);
+    record.assembly = { plan: buildFinalCutPlan(record), roughCutPath: "cut.mp4", createdAt: "now" };
+    expect(trimsChangedSinceAssembly(record)).toBe(false);
+
+    const sceneId = record.storyboard!.scenes[0]!.id;
+    record.project.sceneTrims = { [sceneId]: { startSeconds: 0.5, endSeconds: 0, attemptId: `${sceneId}-a1` } };
+    expect(trimsChangedSinceAssembly(record)).toBe(true);
+
+    record.assembly.plan = buildFinalCutPlan(record);
+    expect(trimsChangedSinceAssembly(record)).toBe(false);
+    record.project.loudnessNormalize = true;
+    expect(trimsChangedSinceAssembly(record)).toBe(true);
+  });
+
+  it("drops a scene's trim once a re-rendered take is approved in its place", async () => {
+    const record = await makeRecordWithMedia(40);
+    const sceneId = record.storyboard!.scenes[0]!.id;
+    record.project.sceneTrims = { [sceneId]: { startSeconds: 0.5, endSeconds: 0.5, attemptId: `${sceneId}-a1` } };
+    expect(buildFinalCutPlan(record).clips[0]!.durationSeconds).toBe(19);
+
+    record.attempts![sceneId] = [
+      attempt(sceneId, 1, { approved: false, videoPath: "first-take.mp4" }),
+      attempt(sceneId, 2, { approved: true, videoPath: "re-render.mp4" }),
+    ];
+    const clip = buildFinalCutPlan(record).clips[0]!;
+    expect(clip.path).toBe("re-render.mp4");
+    expect(clip.durationSeconds).toBe(20);
+    expect(clip.trimStartSeconds).toBeUndefined();
   });
 });
 

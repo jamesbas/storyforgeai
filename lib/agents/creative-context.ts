@@ -37,7 +37,8 @@ const RENDER_ONLY_PROJECT_FIELDS = [
   "videoTier", "imageSteps", "videoSteps", "qcEnabled", "sceneCheckDepth", "checkFirst", "characterIds",
   "useCharacterReferenceImages", "videoCharacterReferences", "videoReferencesPerCharacter",
   "endFrameReferences", "conceptImages", "wardrobeChanges", "loras", "sceneLoras",
-  "sceneSeeds", "sceneEndFrameRefs", "openingFrame", "status", "createdAt", "updatedAt",
+  "sceneSeeds", "sceneEndFrameRefs", "openingFrame", "clipTrim", "sceneTrims", "loudnessNormalize",
+  "status", "createdAt", "updatedAt",
 ] as const;
 
 /**

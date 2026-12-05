@@ -1703,6 +1703,20 @@ Per-scene trim is applied during the concat — the final scene's duration alrea
 absorbs `trimAtEndSeconds`, so `finalTrimSeconds` is a record of discarded
 material and must not be subtracted twice.
 
+**Clip trims.** `project.clipTrim` (every scene) and `project.sceneTrims[sceneId]`
+(which *replaces* it for that scene) cut up to 1 s, in 0.05 s steps, from the head
+and tail of each clip (`lib/media/clip-trim.ts`). A scene trim carries the
+`attemptId` of the take it was set on and applies to no other, so a re-render —
+always a new attempt — resets it. The plan records the trims that
+actually applied — a clip is never cut below 0.5 s — and each clip's duration
+after them, so cue offsets and the total follow automatically. The native runner
+takes the tail trim from the *probed* end of the file, not the plan's estimate.
+`POST /clip-freezes` runs ffmpeg `freezedetect` over each scene's approved (else
+newest) take and returns suggested trims without saving them; its noise floors
+(−45 / −40 / −35 dB) were calibrated on real WanGP renders. `PATCH
+/assembly-settings` saves trims and `loudnessNormalize`, which adds an EBU R128
+`loudnorm` (−14 LUFS) stage to the concat and mix audio.
+
 Cuts are named for their project and the moment they were made
 (`lib/export/file-name.ts`), because the download header is built from the file's
 own basename: when every project produced `rough-cut.mp4`, a folder of finished

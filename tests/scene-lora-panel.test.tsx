@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { SceneLoraPanel } from "@/components/storyboard/scene-lora-panel";
+import { SceneLoraPanel, mergeLoras } from "@/components/storyboard/scene-lora-panel";
 import type { SceneLoraOverride } from "@/lib/schemas/lora";
 
 // The real selector fetches the installed-LoRA catalogue on mount; the panel's
@@ -84,5 +84,74 @@ describe("SceneLoraPanel copy-previous option", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save scene LoRAs" }));
 
     expect(onSave.mock.calls[0][0]).toMatchObject({ mode: "inherit" });
+  });
+});
+
+describe("SceneLoraPanel storyboard pull-in", () => {
+  const storyboard = {
+    image: [{ name: "noir.safetensors", strength: 1 }],
+    video: [
+      { name: "handheld.safetensors", strength: 0.8 },
+      { name: "grain.safetensors", strength: 0.5 },
+    ],
+  };
+
+  it("starts an override from the storyboard LoRAs instead of an empty list", async () => {
+    const onSave = vi.fn();
+    render(<SceneLoraPanel projectId="p1" storyboardLoras={storyboard} onSave={onSave} />);
+    open();
+
+    await userEvent.click(screen.getByLabelText("Override for this scene"));
+
+    expect(screen.getByTestId("selector-image")).toHaveTextContent("noir.safetensors");
+    expect(screen.getByTestId("selector-video")).toHaveTextContent("handheld.safetensors,grain.safetensors");
+    expect(screen.getByTestId("lora-pulled-note")).toHaveTextContent("Pulled in 3 storyboard LoRAs");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save scene LoRAs" }));
+    const saved = onSave.mock.calls[0][0] as SceneLoraOverride;
+    expect(saved).toEqual({ mode: "override", ...storyboard });
+    expect(saved.video).not.toBe(storyboard.video);
+  });
+
+  it("pulls in only what an existing override lacks, keeping its own strengths", async () => {
+    const onSave = vi.fn();
+    const own: SceneLoraOverride = {
+      mode: "override",
+      image: [],
+      video: [
+        { name: "grain.safetensors", strength: 0.9 },
+        { name: "dolly.safetensors", strength: 1 },
+      ],
+    };
+    render(<SceneLoraPanel projectId="p1" value={own} storyboardLoras={storyboard} onSave={onSave} />);
+    open();
+
+    await userEvent.click(screen.getByRole("button", { name: "Pull in storyboard LoRAs (3)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save scene LoRAs" }));
+
+    expect(onSave.mock.calls[0][0]).toEqual({
+      mode: "override",
+      image: [{ name: "noir.safetensors", strength: 1 }],
+      video: [
+        { name: "grain.safetensors", strength: 0.9 },
+        { name: "dolly.safetensors", strength: 1 },
+        { name: "handheld.safetensors", strength: 0.8 },
+      ],
+    });
+  });
+
+  it("stops at the per-model limit and says how many did not fit", () => {
+    const full = Array.from({ length: 8 }, (_, i) => ({ name: `own-${i}.safetensors`, strength: 1 }));
+    const { merged, skipped } = mergeLoras(full, storyboard.video);
+    expect(merged).toHaveLength(8);
+    expect(skipped).toBe(2);
+  });
+
+  it("offers no pull-in when the storyboard has no LoRAs", async () => {
+    render(<SceneLoraPanel projectId="p1" storyboardLoras={{ image: [], video: [] }} onSave={vi.fn()} />);
+    open();
+    await userEvent.click(screen.getByLabelText("Override for this scene"));
+    expect(screen.queryByRole("button", { name: /Pull in storyboard LoRAs/ })).toBeNull();
+    expect(screen.getByTestId("selector-video")).toHaveTextContent("");
   });
 });

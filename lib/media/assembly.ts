@@ -2,6 +2,7 @@ import { finalCutPlanSchema, type FinalCutPlan } from "@/lib/schemas/assembly";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { SceneAttempt } from "@/lib/schemas/generation";
 import { PrerequisiteError } from "@/lib/errors";
+import { effectiveTrim, resolveSceneTrim, trimmedSeconds } from "@/lib/media/clip-trim";
 
 /** Why a scene cannot enter the final cut. */
 export type MissingApprovalReason =
@@ -72,6 +73,20 @@ export function bulkApprovableScenes(record: ProjectRecord): string[] {
     .map((scene) => scene.id);
 }
 
+/**
+ * The take to preview and trim on the assembly screen: the approved one that
+ * will be cut, else the newest rendered take — the one "approve all" would pick.
+ */
+export function trimTargetAttempt(
+  record: ProjectRecord,
+  sceneId: string,
+): { attempt: SceneAttempt; approved: boolean } | undefined {
+  const { attempt } = selectApprovedAttempt(record, sceneId);
+  if (attempt) return { attempt, approved: true };
+  const pending = bulkApprovableAttempt(record, sceneId);
+  return pending ? { attempt: pending, approved: false } : undefined;
+}
+
 /** Every scene that blocks assembly, in scene order. */
 export function assemblyPrerequisites(record: ProjectRecord): MissingApproval[] {  const missing: MissingApproval[] = [];
   for (const scene of record.storyboard?.scenes ?? []) {
@@ -106,8 +121,9 @@ export function assemblyPrerequisiteError(missing: MissingApproval[]): Prerequis
 
 /**
  * Build a final-cut plan from a storyboard's approved clips. The last scene's
- * duration already reflects `trimAtEndSeconds`, so the total equals the
- * requested runtime (spec Sections 2.2 / 17).
+ * duration already reflects `trimAtEndSeconds`, so before any head/tail clip
+ * trim the total equals the requested runtime (spec Sections 2.2 / 17). Clip
+ * trims then shorten it by exactly what they cut.
  */
 export function buildFinalCutPlan(record: ProjectRecord): FinalCutPlan {
   if (!record.storyboard) throw new Error("No storyboard to assemble");
@@ -127,23 +143,48 @@ export function buildFinalCutPlan(record: ProjectRecord): FinalCutPlan {
         },
       ]);
     }
+    const plannedSeconds = scene.trimAtEndSeconds ?? scene.targetDurationSeconds;
+    const trim = effectiveTrim(plannedSeconds, resolveSceneTrim(record.project, scene.id, attempt.id));
     return {
       sceneId: scene.id,
       sceneNumber: scene.sceneNumber,
       attemptId: attempt.id,
       path: attempt.videoPath,
-      durationSeconds: scene.trimAtEndSeconds ?? scene.targetDurationSeconds,
+      durationSeconds: trimmedSeconds(plannedSeconds, trim),
+      ...(trim.startSeconds > 0 ? { trimStartSeconds: trim.startSeconds } : {}),
+      ...(trim.endSeconds > 0 ? { trimEndSeconds: trim.endSeconds } : {}),
       transitionIn: scene.transitionIn,
       transitionOut: scene.transitionOut,
     };
   });
 
-  const totalDurationSeconds = clips.reduce((sum, c) => sum + c.durationSeconds, 0);
+  const totalDurationSeconds =
+    Math.round(clips.reduce((sum, c) => sum + c.durationSeconds, 0) * 1000) / 1000;
 
   return finalCutPlanSchema.parse({
     projectId: record.project.id,
     clips,
     totalDurationSeconds,
     finalTrimSeconds: record.project.finalTrimSeconds,
+    ...(record.project.loudnessNormalize ? { loudnessNormalized: true } : {}),
   });
+}
+
+/**
+ * Whether the clip trims a fresh assembly would apply to the takes in the
+ * current cut differ from those it was made with — the cue to assemble again
+ * after adjusting them.
+ */
+export function trimsChangedSinceAssembly(record: ProjectRecord): boolean {
+  const plan = record.assembly?.plan;
+  if (!plan) return false;
+  for (const clip of plan.clips) {
+    const scene = record.storyboard?.scenes.find((s) => s.id === clip.sceneId);
+    if (!scene) continue;
+    const planned = scene.trimAtEndSeconds ?? scene.targetDurationSeconds;
+    const trim = effectiveTrim(planned, resolveSceneTrim(record.project, scene.id, clip.attemptId));
+    if (trim.startSeconds !== (clip.trimStartSeconds ?? 0)) return true;
+    if (trim.endSeconds !== (clip.trimEndSeconds ?? 0)) return true;
+  }
+  return Boolean(plan.loudnessNormalized) !== Boolean(record.project.loudnessNormalize);
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AssemblyView } from "@/components/assembly/assembly-view";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { SceneAttempt } from "@/lib/schemas/generation";
@@ -135,5 +135,55 @@ describe("AssemblyView approval gate", () => {
     ));
     expect(screen.getByTestId("assemble-button")).toBeEnabled();
     expect(screen.queryAllByTestId("missing-approval")).toHaveLength(0);
+  });
+});
+
+describe("AssemblyView clip trims", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("trims one scene on its own and saves it with the project settings", async () => {
+    stubFetch(recordWith([true, false]));
+    render(<AssemblyView projectId="p1" />);
+
+    const rows = await screen.findAllByTestId("scene-trim-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toHaveTextContent("latest take, not approved yet");
+    expect(screen.getByTestId("save-trims-button")).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Project trim end"), { target: { value: "0.5" } });
+    fireEvent.click(within(rows[0]!).getByLabelText("Trim this scene"));
+    fireEvent.change(screen.getByLabelText("Scene 1 trim start"), { target: { value: "0.25" } });
+    fireEvent.change(screen.getByLabelText("Scene 1 trim end"), { target: { value: "0" } });
+
+    expect(within(rows[0]!).getByTestId("scene-trim-kept")).toHaveTextContent("20s → 19.75s");
+    expect(within(rows[1]!).getByTestId("scene-trim-kept")).toHaveTextContent("20s → 19.5s");
+
+    fireEvent.click(screen.getByTestId("save-trims-button"));
+    const fetchMock = vi.mocked(fetch);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/assembly-settings"))).toBe(true),
+    );
+    const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/assembly-settings"))!;
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      clipTrim: { startSeconds: 0, endSeconds: 0.5 },
+      sceneTrims: { "p1-scene-001": { startSeconds: 0.25, endSeconds: 0, attemptId: "p1-scene-001-a1" } },
+      loudnessNormalize: false,
+    });
+  });
+
+  it("shows a trim set on an earlier take as reset, and the scene back on the project trim", async () => {
+    const record = recordWith([true]);
+    record.project.sceneTrims = {
+      "p1-scene-001": { startSeconds: 0.5, endSeconds: 0.5, attemptId: "an-earlier-take" },
+    };
+    stubFetch(record);
+    render(<AssemblyView projectId="p1" />);
+
+    const [row] = await screen.findAllByTestId("scene-trim-row");
+    expect(within(row!).getByTestId("scene-trim-reset")).toBeInTheDocument();
+    expect(within(row!).getByLabelText("Use project trim")).toBeChecked();
+    expect(within(row!).getByTestId("scene-trim-kept")).toHaveTextContent("20s → 20s");
+    expect(screen.getByTestId("save-trims-button")).toBeDisabled();
   });
 });

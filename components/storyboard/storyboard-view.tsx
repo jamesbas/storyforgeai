@@ -2139,6 +2139,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                   previousLoraOverride={
                     previousScene ? record.project.sceneLoras?.[previousScene.id] : undefined
                   }
+                  storyboardLoras={record.project.loras}
                   onLoraSave={(next) => void saveSceneLoras(scene.id, next)}
                   triggerWords={{ image: triggerWordsFor("image"), video: triggerWordsFor("video") }}
                   videoFamily={videoFamily}

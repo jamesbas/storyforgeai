@@ -86,11 +86,19 @@ function round(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
 
+/**
+ * EBU R128 single-pass loudness normalization at the -14 LUFS level the major
+ * streaming platforms play back at, with headroom for lossy encoding.
+ */
+export const LOUDNORM_FILTER = "loudnorm=I=-14:TP=-1.5:LRA=11";
+
 export type AudioMixOptions = {
   sampleRate: number;
   channelLayout: string;
   codec: string;
   bitrate: string;
+  /** Loudness-normalize the summed mix (EBU R128, -14 LUFS). */
+  loudnorm?: boolean;
 };
 
 export type AudioMixInputs = {
@@ -145,7 +153,10 @@ export function buildAudioMixFilter(
   });
 
   const mixLabels = ["[na]", ...cues.map((_, i) => `[c${i}]`)].join("");
-  const mix = `${mixLabels}amix=inputs=${cues.length + 1}:normalize=0:duration=first[outa]`;
+  const mixed = `${mixLabels}amix=inputs=${cues.length + 1}:normalize=0:duration=first`;
+  const mix = options.loudnorm
+    ? `${mixed}[mixa];[mixa]${LOUDNORM_FILTER}[outa]`
+    : `${mixed}[outa]`;
 
   return [nativeChain, ...cueChains, mix].join(";");
 }
