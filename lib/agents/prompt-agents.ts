@@ -64,9 +64,11 @@ import {
   gateFramePair,
   gateImagePrompt,
   gateRepairDirective,
+  garmentScope,
   inventedGarments,
   statedClothing,
   repairImagePrompt,
+  withoutActGuard,
   type ImageGateContext,
   type PromptGateCode,
 } from "@/lib/agents/prompt-gate";
@@ -553,6 +555,11 @@ export async function attachScenePrompts(
     }
 
     if (provider) {
+      // What the model is shown of the previous frame, without the act guard
+      // the repair may have put there. Shown it, the model copied it into its
+      // own frame, and the next scene was shown that — so one repaired scene
+      // put the sentence in every keyframe after it.
+      const shownPreviousEnd = withoutActGuard(previousEndFramePrompt);
       const userContext = {
         project: {
           id: project.id, segmentSeconds: project.segmentSeconds,
@@ -560,10 +567,10 @@ export async function attachScenePrompts(
         },
         scene: draft,
         frameParticipants,
-        previousEndFramePrompt: inheritsOpening ? previousEndFramePrompt : undefined,
+        previousEndFramePrompt: inheritsOpening ? shownPreviousEnd : undefined,
         carriedFrame: editsCarriedFrame && editSource === "carried"
           ? {
-              shows: previousEndFramePrompt,
+              shows: shownPreviousEnd,
               instruction: "This is the source image to edit into the scene's closing frame.",
             }
           : undefined,
@@ -594,7 +601,7 @@ export async function attachScenePrompts(
         openingFrame: inheritsOpening
           ? {
               isThisClipsFirstFrame: true,
-              shows: previousEndFramePrompt,
+              shows: shownPreviousEnd,
               instruction:
                 "This clip begins on exactly this image, which is already rendered. Open the " +
                 "prompt at what it shows — not at the shot this scene's card describes — and " +
@@ -788,7 +795,7 @@ export async function attachScenePrompts(
                   segmentSeconds: project.segmentSeconds,
                   nativeAudio: hasNativeAudio(videoFamily),
                 }) +
-                (inheritsOpening ? inheritedOpeningDirective(previousEndFramePrompt) : "") +
+                (inheritsOpening ? inheritedOpeningDirective(shownPreviousEnd) : "") +
                 videoCastDirective(
                   sceneCast,
                   videoFamily,
@@ -800,7 +807,7 @@ export async function attachScenePrompts(
               JSON.stringify({
                 ...userContext,
                 keyframes: {
-                  start: inheritsOpening ? previousEndFramePrompt : imagePart.startFramePrompt,
+                  start: inheritsOpening ? shownPreviousEnd : imagePart.startFramePrompt,
                   end: imagePart.endFramePrompt,
                   instruction:
                     "These are the established endpoints for this clip. Preserve their people, " +
@@ -977,8 +984,8 @@ function repairPart(
   // sentence that was wrong.
   const invented = [
     ...new Set([
-      ...inventedGarments(part.startFramePrompt, gate.establishedWardrobe?.start),
-      ...inventedGarments(part.endFramePrompt, gate.establishedWardrobe?.end),
+      ...inventedGarments(part.startFramePrompt, gate.establishedWardrobe?.start, garmentScope(gate, "start")),
+      ...inventedGarments(part.endFramePrompt, gate.establishedWardrobe?.end, garmentScope(gate, "end")),
     ]),
   ];
   return {
@@ -1129,9 +1136,23 @@ function gatedImageCall(
   inheritedStartFramePrompt?: string,
 ): () => Promise<ProviderResult<ImagePart>> {
   return async () => {
-    const withOpening = (part: ImagePart): ImagePart => inheritedStartFramePrompt === undefined
-      ? part
-      : { ...part, startFramePrompt: inheritedStartFramePrompt };
+    // The act guard is the repair's sentence, never the model's: one it writes
+    // is copied from a prompt it was shown, and it comes out here so the
+    // repair alone decides where it belongs. The inherited opening is put
+    // back verbatim afterwards, because seam detection compares it exactly.
+    const withOpening = (raw: ImagePart): ImagePart => {
+      const part: ImagePart = {
+        ...raw,
+        startFramePrompt: withoutActGuard(raw.startFramePrompt),
+        endFramePrompt: withoutActGuard(raw.endFramePrompt),
+        ...(raw.endFrameEditPrompt !== undefined
+          ? { endFrameEditPrompt: withoutActGuard(raw.endFrameEditPrompt) }
+          : {}),
+      };
+      return inheritedStartFramePrompt === undefined
+        ? part
+        : { ...part, startFramePrompt: inheritedStartFramePrompt };
+    };
     const bodyDirective = (part: ImagePart) =>
       ` The text you author in each frame field may use at most ${budget.bodyWords(part)} words; ` +
       "the remainder of the total ceiling is reserved for automatic setting, look, appearance " +

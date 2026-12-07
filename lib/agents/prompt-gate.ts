@@ -373,23 +373,127 @@ const DISCARDED_AFTER =
 const DISCARDED_BEFORE = /\b(?:discarded|crumpled|folded|abandoned|dropped|tossed|pooled|shed)\s+(?:[\w-]+\s+){0,3}$/i;
 
 /**
+ * A garment word that is not a garment: "sweat coats her skin", "the position
+ * suits them", "she begins to dress". Each of these used to flag the frame as
+ * dressing a participant, and the retry could not fix a fault it could not
+ * see, so every one of them ended in the repair.
+ */
+const VERB_SUBJECT_BEFORE = /\b(?:to|will|can|she|he|they|it|who|which)\s+$/i;
+const VERB_FORM = /^(?:coats|suits|dresses)$/i;
+const VERB_OBJECT_AFTER = /^\s+(?:her|him|his|them|their|the|its|every|each|both)\b/i;
+/** Absent rather than worn: "no shoes", "without a bra", "in her birthday suit". */
+const NOT_WORN_BEFORE = /\b(?:no|without|birthday)\s+(?:[\w-]+\s+){0,2}$/i;
+
+/** Somebody in frame who is not part of the act and keeps their clothes. */
+const BYSTANDER =
+  /\b(?:waiters?|waitress(?:es)?|servers?|bartenders?|barmaids?|staff|attendants?|guards?|bouncers?|butlers?|maids?|servants?|valets?|doorm[ae]n|chauffeurs?|clerks?|receptionists?|concierges?|bellhops?|porters?|onlookers?|bystanders?|passers-?by|crowds?|patrons?|customers?|diners?|audience|spectators?)\b/gi;
+
+/** Who a garment belongs to, as far as the frame can tell. */
+export type GarmentScope = {
+  /** The people taking part, by name. */
+  participants?: readonly string[];
+  /** Named people in the story who are not in this frame's act. */
+  others?: readonly string[];
+};
+
+function escapeName(name: string): string {
+  return name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Whether the garment at `at` is worn by somebody outside the act.
+ *
+ * Read from the nearest person the sentence names — the last one before the
+ * garment, or the first after it when none precedes — so "Mara kneels while a
+ * waiter in a white shirt watches" gives the shirt to the waiter, and "a waiter
+ * watches Mara in her red dress" gives the dress to Mara. A garment with no
+ * named owner is still counted: "a white shirt is buttoned to his throat" is
+ * exactly the invented outfit this check exists for.
+ */
+function wornByBystander(text: string, at: number, scope: GarmentScope | undefined): boolean {
+  const from = Math.max(...[".", ";", "!", "?"].map((mark) => text.lastIndexOf(mark, at - 1))) + 1;
+  const stops = [".", ";", "!", "?"].map((mark) => text.indexOf(mark, at)).filter((index) => index >= 0);
+  const sentence = text.slice(from, stops.length ? Math.min(...stops) : text.length);
+  const offset = at - from;
+  const mentions: { index: number; outside: boolean }[] = [];
+  const find = (names: readonly string[] | undefined, outside: boolean) => {
+    for (const name of names ?? []) {
+      if (!name.trim()) continue;
+      for (const match of sentence.matchAll(new RegExp(`\\b${escapeName(name)}\\b`, "gi"))) {
+        mentions.push({ index: match.index ?? 0, outside });
+      }
+    }
+  };
+  find(scope?.participants, false);
+  find(scope?.others?.filter((name) =>
+    !(scope.participants ?? []).some((person) => person.toLowerCase() === name.toLowerCase())), true);
+  for (const match of sentence.matchAll(BYSTANDER)) mentions.push({ index: match.index ?? 0, outside: true });
+  const before = mentions.filter((mention) => mention.index < offset).sort((a, b) => b.index - a.index)[0];
+  const after = mentions.filter((mention) => mention.index > offset).sort((a, b) => a.index - b.index)[0];
+  return (before ?? after)?.outside ?? false;
+}
+
+/** Garment words in the text that describe something a participant is wearing. */
+function wornGarments(prompt: string, scope?: GarmentScope): string[] {
+  const text = prompt.toLowerCase();
+  return [...text.matchAll(new RegExp(GARMENTS.source, "gi"))]
+    .filter((match) => {
+      const at = match.index ?? 0;
+      const end = at + match[0].length;
+      const lead = text.slice(Math.max(0, at - 60), at);
+      const tail = text.slice(end);
+      if (DISCARDED_AFTER.test(tail) || DISCARDED_BEFORE.test(lead)) return false;
+      if (NOT_WORN_BEFORE.test(lead)) return false;
+      if (VERB_SUBJECT_BEFORE.test(lead)) return false;
+      if (VERB_FORM.test(match[0]) && VERB_OBJECT_AFTER.test(tail)) return false;
+      return !wornByBystander(prompt, at, scope);
+    })
+    .map((match) => match[0]);
+}
+
+/**
  * Garments the prompt puts on somebody that this scene's wardrobe never did.
  *
  * Exported because the repair is not to argue with the sentence but to put the
  * garment in the negative prompt: a text encoder has no operator for "no
  * shirt", which is the whole reason `positiveGarments` exists.
  */
-export function inventedGarments(prompt: string, established: string | undefined): string[] {
+export function inventedGarments(
+  prompt: string,
+  established: string | undefined,
+  scope?: GarmentScope,
+): string[] {
   const chosen = (established ?? "").toLowerCase();
-  const text = prompt.toLowerCase();
-  const found = [...text.matchAll(new RegExp(GARMENTS.source, "gi"))]
-    .filter((match) => {
-      const at = match.index ?? 0;
-      const end = at + match[0].length;
-      return !DISCARDED_AFTER.test(text.slice(end)) && !DISCARDED_BEFORE.test(text.slice(Math.max(0, at - 60), at));
-    })
-    .map((match) => match[0]);
-  return [...new Set(found)].filter((garment) => !chosen.includes(garment));
+  return [...new Set(wornGarments(prompt, scope))].filter((garment) => !chosen.includes(garment));
+}
+
+/** Who wears what in one frame of the gated scene. */
+export function garmentScope(ctx: ImageGateContext, frame: "start" | "end"): GarmentScope {
+  const participants = ctx.frameParticipants?.[frame].names ?? ctx.participants;
+  return {
+    participants,
+    others: (ctx.knownParticipants ?? []).filter((name) =>
+      !participants.some((person) => person.toLowerCase() === name.toLowerCase())),
+  };
+}
+
+/**
+ * The sentence the repair appends when it has taken clothing off a participant.
+ *
+ * Only the repair writes it, and only for a frame whose own text dressed
+ * somebody in the act. Anywhere else it is an echo: the model copies it from
+ * the previous scene's end frame it was shown, and one flagged scene then
+ * carried it into every frame after it.
+ */
+export const ACT_GUARD =
+  "Everyone taking part in the act is completely naked; anyone else in frame keeps the clothing described.";
+
+/** The text with every copy of the act guard removed. */
+export function withoutActGuard(text: string): string;
+export function withoutActGuard(text: string | undefined): string | undefined;
+export function withoutActGuard(text: string | undefined): string | undefined {
+  if (text === undefined || !text.includes(ACT_GUARD)) return text;
+  return text.split(ACT_GUARD).map((part) => part.trim()).filter(Boolean).join(" ");
 }
 
 /**
@@ -413,6 +517,7 @@ export function inventedGarments(prompt: string, established: string | undefined
 export function withoutInventedGarments(
   prompt: string,
   established: string | undefined,
+  scope?: GarmentScope,
 ): string {
   const chosen = (established ?? "").toLowerCase();
   const invented = (clause: string): boolean => {
@@ -422,10 +527,12 @@ export function withoutInventedGarments(
   };
 
   return prompt
-    .replace(UNDONE_NUDITY, (whole, state: string, clause: string) =>
-      invented(clause) ? state : whole,
+    .replace(UNDONE_NUDITY, (whole, state: string, clause: string, at: number, text: string) =>
+      invented(clause) && !wornByBystander(text, at, scope) ? state : whole,
     )
-    .replace(WORN_CLAUSE, (whole, clause: string) => (invented(clause) ? "naked" : whole));
+    .replace(WORN_CLAUSE, (whole, clause: string, at: number, text: string) =>
+      invented(clause) && !wornByBystander(text, at, scope) ? "naked" : whole,
+    );
 }
 
 function tidy(text: string): string {
@@ -568,7 +675,7 @@ export function gateImagePrompt(
 
   const established =
     frame === "start" ? ctx.establishedWardrobe?.start : ctx.establishedWardrobe?.end;
-  if (!ctx.wardrobeChange && inventedGarments(text, established).length) {
+  if (!ctx.wardrobeChange && inventedGarments(text, established, garmentScope(ctx, frame)).length) {
     codes.push("wardrobe_contradicts_act");
   }
 
@@ -736,12 +843,17 @@ export function repairImagePrompt(
 ): string {
   const established =
     frame === "start" ? ctx.establishedWardrobe?.start : ctx.establishedWardrobe?.end;
+  const scope = garmentScope(ctx, frame);
 
   // Both of these edit the prompt rather than adding to it, so they run before
-  // the paraphrase index below is built from it.
-  let body = prompt.trim();
-  if (codes.includes("wardrobe_contradicts_act")) {
-    body = withoutInventedGarments(body, established);
+  // the paraphrase index below is built from it. Any act guard already in the
+  // prompt is an echo and comes out first; it goes back only if this frame
+  // still dresses a participant.
+  let body = withoutActGuard(prompt).trim();
+  const dressesParticipant =
+    codes.includes("wardrobe_contradicts_act") && inventedGarments(body, established, scope).length > 0;
+  if (dressesParticipant) {
+    body = withoutInventedGarments(body, established, scope);
   }
   // Camera travel, durations and rhythm are never part of a held instant, so
   // they come out rather than being asked for again. Only these: the wording
@@ -798,7 +910,7 @@ export function repairImagePrompt(
       if (text) additions.push(text);
     }
   }
-  if (codes.includes("wardrobe_contradicts_act")) {
+  if (dressesParticipant) {
     // Scoped to the act, not the frame. "Every participant" was read as
     // everyone visible, so a hotel server standing at the edge of one shipped
     // frame — fully dressed, holding a tray — was undressed by a sentence
@@ -809,9 +921,7 @@ export function repairImagePrompt(
     // Through `unsaid` like every other addition: the model echoes this back
     // from the prompt it was shown, and one live scene carried it twice, which
     // a sampler weights twice.
-    const guard = unsaid(
-      "Everyone taking part in the act is completely naked; anyone else in frame keeps the clothing described.",
-    );
+    const guard = unsaid(ACT_GUARD);
     if (guard) additions.push(guard);
   }
   // Repairable from the card alone: the scene says the frame is about the back
