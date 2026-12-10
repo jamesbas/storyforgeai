@@ -5,7 +5,7 @@ import { castSystemDirective } from "@/lib/agents/cast";
 import { seamDirective } from "@/lib/agents/continuity";
 import { creativeModeDirective } from "@/lib/agents/look";
 import { explicitnessDirective } from "@/lib/agents/explicitness";
-import { planningPayloadForSegments, planningProject, precedenceDirective } from "@/lib/agents/creative-context";
+import { planningCast, planningPayloadForSegments, planningProject, precedenceDirective } from "@/lib/agents/creative-context";
 import { castWardrobeAfter } from "@/lib/agents/wardrobe";
 import { revealUnstated, VISIBLE_RESULT_DIRECTIVE } from "@/lib/agents/clothing-wording";
 import { composeExecution, executeArtifact, providerCall } from "@/lib/agents/provenance";
@@ -325,7 +325,7 @@ export async function storyboardAgent(
       project: planningProject(ctx.project),
       brief,
       visualBible,
-      cast: now.cast,
+      cast: planningCast(now.cast),
       othersWardrobe: Object.keys(now.others).length ? now.others : undefined,
       // Scoped to this batch. Handed over whole, the per-scene maps gave a call
       // writing four scenes the Director's notes for the whole film, and it

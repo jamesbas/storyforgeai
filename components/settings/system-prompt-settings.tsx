@@ -99,8 +99,9 @@ export function SystemPromptSettingsForm() {
             makes it write prompts instead of the scene card it was asked for.
           </li>
           <li>
-            Never restate a character&apos;s appearance. The character library already appends it per
-            scene, and describing someone twice renders them twice.
+            Never describe a character&apos;s appearance here. The prompt agents already write each
+            visible character inline from the character library, once — a second description in a
+            system prompt is a second person to the image model, and they render twice.
           </li>
           <li>
             Never redefine a JSON field such as <code>charactersPresent</code>. StoryForgeAI&apos;s
@@ -138,7 +139,7 @@ export function SystemPromptSettingsForm() {
           <PromptField
             id="storyboard-system-prompt"
             label="Storyboard system prompt"
-            description="Intake, Story Architect, Visual Bible, Storyboard Artist. Writes the brief, arc, continuity guide and scene cards — not image or video prompts."
+            description="Expand with AI, Intake, Story Architect, Visual Bible, Storyboard Artist. Writes the concept, brief, arc, continuity guide and scene cards — not image or video prompts."
             value={draft.storyboard}
             disabled={busy}
             onChange={(storyboard) => setDraft((current) => ({ ...current, storyboard }))}

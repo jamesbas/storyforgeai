@@ -3,7 +3,7 @@ import { buildVisualBible } from "@/lib/agents/mock-agents";
 import { castSystemDirective } from "@/lib/agents/cast";
 import { plainClothing } from "@/lib/agents/clothing-wording";
 import { conceptVisualsDirective, conceptVisualsPayload } from "@/lib/agents/concept-visuals";
-import { planningProject, precedenceDirective } from "@/lib/agents/creative-context";
+import { planningCast, planningProject, precedenceDirective } from "@/lib/agents/creative-context";
 import { planningPayloadOutline } from "@/lib/agents/segment-windows";
 import { executeArtifact, providerCall } from "@/lib/agents/provenance";
 import { BUILDER_VERSION, PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
@@ -37,7 +37,7 @@ export async function visualBibleAgent(
   const user = JSON.stringify({
     project: planningProject(ctx.project),
     brief: ctx.brief,
-    cast,
+    cast: planningCast(cast),
     plans: planningPayloadOutline(ctx.plans),
     ...(conceptVisuals ? { conceptVisuals } : {}),
   });

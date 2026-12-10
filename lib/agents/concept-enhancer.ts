@@ -253,7 +253,13 @@ export async function enhanceConcept(
       ? CONCEPT_ENHANCER_SYSTEM + "\n" + CONCEPT_ENHANCER_VISUAL
       : CONCEPT_ENHANCER_SYSTEM;
   const system = reading ? base + "\n" + CONCEPT_READING_NOTE : base;
-  const callOptions = images.length && !reading ? { images } : undefined;
+  // The expanded concept is what Intake and the Story Architect read next, so the
+  // writer carries the same custom policy they do. The reader below stays
+  // unscoped: it only describes pictures, and a story policy invites invention.
+  const callOptions: GenerateOptions = {
+    systemPromptScope: "storyboard",
+    ...(images.length && !reading ? { images } : {}),
+  };
 
   const result = await run(provider, system, user, enhancedConceptSchema, callOptions, "planning model");
   if (!result.ok) return result;

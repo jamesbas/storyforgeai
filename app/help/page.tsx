@@ -1812,9 +1812,10 @@ export default function HelpPage() {
               Cinematographer, Art Director. Planning only. These agents never write render prompts.
             </li>
             <li className={li}>
-              <strong>Storyboard</strong> — Intake, Story Architect, Visual Bible, Storyboard
-              Artist. Writes the brief, the arc, the continuity guide and the scene cards. It is
-              explicitly told <em>not</em> to write image or video prompts yet.
+              <strong>Storyboard</strong> — Expand with AI on the New Project form, Intake, Story
+              Architect, Visual Bible, Storyboard Artist. Writes the expanded concept, the brief,
+              the arc, the continuity guide and the scene cards. It is explicitly told <em>not</em>{" "}
+              to write image or video prompts yet.
             </li>
             <li className={li}>
               <strong>Render prompts</strong> — Image Prompt and Video Prompt agents. The only scope
@@ -1838,11 +1839,12 @@ export default function HelpPage() {
               already carry, and they start producing prompts instead of the scene card.
             </li>
             <li className={li}>
-              <strong>Restating a character&apos;s appearance.</strong> The character library already
-              appends the canonical description to the scenes that character appears in. Writing it
-              again in a system prompt describes the person twice, and a subject described twice
-              renders twice — duplicated or deformed people. Physical detail belongs in the
-              character library, not here.
+              <strong>Describing a character&apos;s appearance.</strong> The prompt agents are given
+              each character&apos;s library description and write it inline, once, beside the
+              words that place that person in the shot; the canonical description is appended only
+              when that inline description is missing. Writing appearance into a system prompt
+              adds a second description, and a subject described twice renders twice — duplicated
+              or deformed people. Physical detail belongs in the character library, not here.
             </li>
             <li className={li}>
               <strong>Redefining a JSON field.</strong> <code>charactersPresent</code> means the
@@ -1873,8 +1875,9 @@ export default function HelpPage() {
               anchor every named body part to the body it belongs to.
             </li>
             <li className={li}>
-              The project style and tone, and each present character&apos;s description and
-              wardrobe, appended automatically at render time.
+              The project style and tone, appended automatically at render time, and each present
+              character&apos;s description and wardrobe, written inline by the prompt agent from
+              the character library.
             </li>
           </ul>
 

@@ -4,7 +4,7 @@ import {
   conceptWordTarget,
   enhanceConcept,
 } from "@/lib/agents/concept-enhancer";
-import type { PlanningProvider } from "@/lib/agents/llm/provider";
+import type { GenerateOptions, PlanningProvider } from "@/lib/agents/llm/provider";
 import type { EnhanceConceptInput } from "@/lib/schemas/intake";
 
 const input: EnhanceConceptInput = {
@@ -16,7 +16,7 @@ const input: EnhanceConceptInput = {
   creativeMode: "film_short",
 };
 
-type Seen = { system?: string; user?: string };
+type Seen = { system?: string; user?: string; options?: GenerateOptions };
 
 type FakeResult =
   | { ok: true; value: { concept: string } }
@@ -27,9 +27,10 @@ function fakeProvider(result: FakeResult, seen: Seen = {}) {
   return {
     name: "fake",
     generateJson: async () => null,
-    generate: async (system: string, user: string) => {
+    generate: async (system: string, user: string, _schema: unknown, options?: GenerateOptions) => {
       seen.system = system;
       seen.user = user;
+      seen.options = options;
       return { ...result, provider: "fake" };
     },
   } as unknown as PlanningProvider;
@@ -121,6 +122,14 @@ describe("enhanceConcept", () => {
     await enhanceConcept(withoutAudience, fakeProvider(ok("Expanded."), seen));
 
     expect(JSON.parse(seen.user!)).not.toHaveProperty("audience");
+  });
+
+  /** Its answer is what Intake and the Story Architect read, so it shares their custom policy. */
+  it("carries the Storyboard custom system prompt", async () => {
+    const seen: Seen = {};
+    await enhanceConcept(input, fakeProvider(ok("Expanded."), seen));
+
+    expect(seen.options).toEqual({ systemPromptScope: "storyboard" });
   });
 });
 

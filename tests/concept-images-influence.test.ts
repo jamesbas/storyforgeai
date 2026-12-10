@@ -62,6 +62,7 @@ describe("the concept helper reading reference images", () => {
     await enhanceConcept(input, recordingProvider(EXPANDED, seen), images);
 
     expect(seen.options?.images).toEqual(images);
+    expect(seen.options?.systemPromptScope).toBe("storyboard");
   });
 
   /**
@@ -80,7 +81,7 @@ describe("the concept helper reading reference images", () => {
     await enhanceConcept(input, recordingProvider(EXPANDED, without));
     expect(without.system).toBe(CONCEPT_ENHANCER_SYSTEM);
     expect(without.system).not.toContain("REFERENCE IMAGES");
-    expect(without.options).toBeUndefined();
+    expect(without.options?.images).toBeUndefined();
   });
 
   it("keeps the whole text brief when it adds the visual one", async () => {
@@ -183,7 +184,9 @@ describe("reading images with one model and writing with another", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]!.system).toBe(REFERENCE_READER_SYSTEM);
     expect(calls[0]!.options?.images).toEqual(images);
-    expect(calls[1]!.options).toBeUndefined();
+    // The writer carries the Storyboard custom prompt; the reader only describes.
+    expect(calls[0]!.options?.systemPromptScope).toBeUndefined();
+    expect(calls[1]!.options).toEqual({ systemPromptScope: "storyboard" });
     expect(calls[1]!.system).toContain(prompt);
     expect(calls[1]!.system).toContain(CONCEPT_READING_NOTE);
     expect(JSON.parse(calls[1]!.user).referenceReading).toBe(READING);

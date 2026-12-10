@@ -5,6 +5,7 @@ import { castNegativeSuffix, castPromptSuffix, castSystemDirective } from "@/lib
 import { computeSegmentation } from "@/lib/duration";
 import type { Project } from "@/lib/schemas/project";
 import type { Character } from "@/lib/schemas/character";
+import type { PlanningProvider } from "@/lib/agents/llm/provider";
 
 function makeProject(): Project {
   const seg = computeSegmentation(40);
@@ -62,6 +63,41 @@ describe("character library cast injection", () => {
   it("pins the cast into the visual bible ahead of any invented characters", async () => {
     const bible = await visualBibleAgent({ project: makeProject(), cast: [ELENA] }, null);
     expect(bible.characters[0]).toEqual({ name: ELENA.name, description: ELENA.description });
+  });
+
+  /** Face-swap prompts and media file names cost context on every call and plan nothing. */
+  it("never sends a storyboard agent the cast's render plumbing", async () => {
+    const users: string[] = [];
+    const provider: PlanningProvider = {
+      name: "test",
+      generateJson: async <T,>(_system: string, user: string) => {
+        users.push(user);
+        return null as T | null;
+      },
+    };
+    const fullRecord: Character = {
+      ...ELENA,
+      wardrobe: "a grey wool coat",
+      referenceImages: ["char-1.jpg"],
+      voiceSample: "char-1-voice.mp3",
+      faceSwapPrompts: { krea: "change the woman's face" },
+    };
+
+    await runStoryboardOrchestrator(makeProject(), { provider, cast: [fullRecord] });
+
+    const casts = users
+      .map((user) => (JSON.parse(user) as { cast?: Record<string, unknown>[] }).cast)
+      .filter((cast): cast is Record<string, unknown>[] => Array.isArray(cast));
+    const planningKeys = ["id", "name", "description", "facialDescription", "wardrobe"];
+    for (const cast of casts) {
+      for (const key of Object.keys(cast[0]!)) expect(planningKeys).toContain(key);
+    }
+    // The Visual Bible and every Storyboard Artist batch still see what she wears.
+    expect(casts.filter((cast) => cast[0]?.wardrobe === "a grey wool coat").length)
+      .toBeGreaterThanOrEqual(2);
+    for (const user of users) {
+      expect(user).not.toMatch(/faceSwapPrompts|char-1-voice\.mp3|char-1\.jpg|negativePrompt/);
+    }
   });
 
   it("carries the description and negative terms into every scene prompt", async () => {

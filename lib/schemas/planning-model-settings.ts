@@ -28,7 +28,7 @@ export type PlanningStage = (typeof PLANNING_STAGES)[number];
 export const PLANNING_STAGE_LABELS: Record<PlanningStage, { title: string; detail: string }> = {
   storyboard: {
     title: "Story and storyboard",
-    detail: "Reading the brief, the story arc, the visual bible and the scene cards.",
+    detail: "Expand with AI, reading the brief, the story arc, the visual bible and the scene cards.",
   },
   agentic_canvas: {
     title: "Creative plans",

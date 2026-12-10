@@ -56,6 +56,27 @@ export function planningProject<T extends object>(project: T): Partial<T> {
   return kept as Partial<T>;
 }
 
+/**
+ * A cast member as a planning agent needs them: who they are and what they wear.
+ *
+ * The full library record carried face-swap prompts, reference-image and voice
+ * filenames and timestamps into every canvas request — render plumbing a planner
+ * cannot use, paid for in context on every call. A whitelist, so a field added
+ * to the library later does not start riding along unnoticed. `id` stays
+ * because `project.characterWardrobe` is keyed by it.
+ */
+export function planningCast(
+  cast: readonly Character[],
+): Pick<Character, "id" | "name" | "description" | "facialDescription" | "wardrobe">[] {
+  return cast.map((c) => ({
+    id: c.id,
+    name: c.name,
+    description: c.description,
+    ...(c.facialDescription ? { facialDescription: c.facialDescription } : {}),
+    ...(c.wardrobe ? { wardrobe: c.wardrobe } : {}),
+  }));
+}
+
 export function hasCreativePlans(plans: CreativePlans | undefined): boolean {
   if (!plans) return false;
   return Boolean(

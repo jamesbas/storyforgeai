@@ -135,6 +135,27 @@ describe("what each canvas agent is shown", () => {
     expect(payload.selectedDirection?.name).toBe("Night Watchman");
   });
 
+  /** Face-swap prompts and file names cost context on every call and plan nothing. */
+  it("shows planners who the cast are and what they wear, not their render plumbing", async () => {
+    const fullRecord = [{
+      ...cast[0]!,
+      wardrobe: "grey overalls",
+      referenceImages: ["c1.jpg"],
+      voiceSample: "c1-voice.mp3",
+      faceSwapPrompts: { krea: "change the woman's face" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }] as Character[];
+
+    for (const agent of [worldBuilderAgent, directorAgent, artDirectorAgent]) {
+      const { calls, provider } = recorder();
+      await agent(project, provider, { ...ctx, cast: fullRecord });
+      const payload = JSON.parse(calls[0]!.user) as { cast: Record<string, unknown>[] };
+      expect(payload.cast).toEqual([
+        { id: "c1", name: "Ada", description: "A caretaker in her sixties.", wardrobe: "grey overalls" },
+      ]);
+    }
+  });
+
   it("gives the Director the cast and the selected direction", async () => {
     const { calls, provider } = recorder();
     await directorAgent(project, provider, ctx);

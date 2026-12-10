@@ -44,6 +44,7 @@ import {
   planEntryFor,
   planningPayload,
   planningPayloadForSegments,
+  planningCast,
   planningProject,
   precedenceDirective,
   segmentsMissingFrom,
@@ -325,7 +326,7 @@ export async function worldBuilderAgent(
   const user = JSON.stringify({
     project: planningProject(project),
     selectedDirection: directionOf(ctx.selectedVariant),
-    cast: ctx.cast ?? [],
+    cast: planningCast(ctx.cast ?? []),
     storyPlan: ctx.storyPlan,
     ...(conceptVisuals ? { conceptVisuals } : {}),
   });
@@ -412,7 +413,7 @@ export async function directorAgent(
   const payloadFor = (window: readonly number[]) => ({
     project: planningProject(project),
     selectedDirection: directionOf(ctx.selectedVariant),
-    cast: ctx.cast ?? [],
+    cast: planningCast(ctx.cast ?? []),
     storyPlan: storyPlanForWindow(ctx.storyPlan, window),
     plans: planningPayloadForSegments(ctx.plans, window),
   });
@@ -561,7 +562,7 @@ export async function artDirectorAgent(
   const user = JSON.stringify({
     project: planningProject(project),
     selectedDirection: directionOf(ctx.selectedVariant),
-    cast: ctx.cast ?? [],
+    cast: planningCast(ctx.cast ?? []),
     storyPlan: ctx.storyPlan,
     plans: planningPayloadOutline(ctx.plans),
     ...(conceptVisuals ? { conceptVisuals } : {}),
