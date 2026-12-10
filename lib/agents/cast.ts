@@ -375,28 +375,69 @@ export type StoryCharacter = {
 /** Wording that marks a state that changes over the piece, not a trait. */
 const CHANGING_STATE =
   /\b(?:initially|at first|then|before|after|until|later|by segment|which (?:he|she|they) (?:later )?(?:strips?|removes?|takes? off))\b/i;
-/** Clothing and nudity: carried by the wardrobe timeline, not by identity. */
+/**
+ * Clothing and nudity: carried by the wardrobe timeline, not by identity.
+ *
+ * "Wear" as a noun is not dressing anyone — "whisker-wear at the elbows",
+ * "shiny at the chest from wear" — and reading it as the verb threw away the
+ * whole sentence that said what the man looked like.
+ */
 const NOT_IDENTITY =
-  /\b(?:wears?|wearing|dressed|clad|naked|nude|undressed|clothing|clothes|garments?|outfit|throughout|segments?|scenes?|at (?:the )?(?:start|finish|end|beginning))\b/i;
+  /(?<!-|\b(?:from|of|with|signs of)\s)\bwears?\b|\b(?:wearing|dressed|clad|naked|nude|undressed|clothing|clothes|garments?|outfit|throughout|segments?|scenes?|at (?:the )?(?:start|finish|end|beginning))\b/i;
+
+/**
+ * A sentence that says what someone does rather than what they look like —
+ * "Approaches head-on at an unhurried pace", "Plants both hands on her hips",
+ * "Does not rush the touch". A planning model writes the role into the bible
+ * entry beside the look, and an action appended to every frame the person is
+ * in is a future event the frame must not anticipate.
+ *
+ * Read from how the sentence opens: a third-person verb followed by a
+ * direction, an object or an adverb. A plural noun can open an appearance
+ * sentence the same way ("Freckles across his nose", "Braids down to her
+ * waist"), so the nouns a description leads with are excluded.
+ */
+const ACTION_OPENING =
+  /^(?:does(?:n't|\s+not)\b|(?!(?:eyes|lips|ears|hands|arms|legs|shoulders|cheeks|teeth|brows|eyebrows|lashes|freckles|glasses|spectacles|tattoos|scars|piercings|earrings|braids|dreadlocks|locks|curls|bangs|sideburns|whiskers|wrinkles|muscles|veins|breasts|hips|thighs|nails|knuckles)\b)[a-z]+s\s+(?:up|back|in|out|close|closer|behind|forward|toward|towards|to|both|his|her|their|its|the|a|an|at|with|head-on|around|into|onto|little|slowly|away|off|aside|near|between|across)\b)/i;
+
+/** The parts of one clause that describe the person, minus clothing and nudity. */
+function identityPhrases(clause: string): string {
+  return clause
+    .split(/\s*,\s*/)
+    .filter((phrase) => /\p{L}/u.test(phrase) && !NOT_IDENTITY.test(phrase))
+    .join(", ");
+}
 
 /**
  * The part of a visual-bible description that identifies the person.
  *
  * A bible entry mixes identity with the story's progress — "uncut cock (soft at
  * start, hard by the spooning phase)", "wears nothing throughout segments
- * 1–50". Only the identity belongs on every frame; the rest is either a
- * wardrobe state, which the wardrobe timeline carries, or a future event a
- * frame must not anticipate. A clause stating skin tone is cut back to the skin
- * itself — "dark espresso-brown skin reads thick and soft under hard light" is
- * lighting direction after the first four words.
+ * 1–50" — and often with what the person does in it. Only the identity belongs
+ * on every frame; the rest is either a wardrobe state, which the wardrobe
+ * timeline carries, or an event a frame must not anticipate. A clause stating
+ * skin tone is cut back to the skin itself — "dark espresso-brown skin reads
+ * thick and soft under hard light" is lighting direction after the first four
+ * words.
+ *
+ * Each cut is as narrow as its reason. An action is a whole sentence; a state
+ * that changes is a whole clause, so an outfit that later comes off never stays
+ * behind; a clothing word costs only its own phrase. Cutting the sentence for
+ * one clothing word — "…, matte unremarkable clothing that lets his bulk carry
+ * the frame" — took "heavyset man over forty, bald head" with it, and the man
+ * rendered as whatever the action sentences left.
  */
 export function storyIdentity(description: string): string {
   const text = description.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   const clauses = text
+    .split(/\s*(?:\.\s+|\.$)\s*/)
+    .filter((sentence) => !ACTION_OPENING.test(sentence.trim()))
     // An en dash inside "segments 1–50" is a range, not a clause break.
-    .split(/\s*(?:;|\u2014|\s\u2013\s|\.\s+|\.$)\s*/)
+    .flatMap((sentence) => sentence.split(/\s*(?:;|\u2014|\s\u2013\s)\s*/))
     .map((clause) => clause.trim())
-    .filter((clause) => /\p{L}/u.test(clause) && !NOT_IDENTITY.test(clause) && !CHANGING_STATE.test(clause))
+    .filter((clause) => /\p{L}/u.test(clause) && !CHANGING_STATE.test(clause))
+    .map(identityPhrases)
+    .filter(Boolean)
     .map((clause) => {
       const skin = complexionOf(clause).skin;
       if (!skin) return clause;

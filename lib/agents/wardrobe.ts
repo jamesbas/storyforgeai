@@ -290,7 +290,18 @@ export function othersInFrame(
  * after, since a change carries forward.
  */
 const UNDRESSED_ACT =
-  /\b(?:nude|naked|undressed|topless|bare[-\s](?:breasts?|chest|skin|body)|penetrat\w*|thrust\w*|straddl\w*|riding\s+him|intercourse|fellati\w*|cunnilingus|oral\s+sex|going\s+down\s+on|climax\w*|orgasm\w*|fucking|cock|pussy|nipples?|genital\w*)\b/i;
+  /\b(?:nude|naked|undressed|bare[-\s](?:skin|body)|penetrat\w*|thrust\w*|straddl\w*|riding\s+him|intercourse|fellati\w*|cunnilingus|oral\s+sex|going\s+down\s+on|climax\w*|orgasm\w*|fucking|cock|pussy|genital\w*)\b/i;
+
+/**
+ * A bare chest, which only contradicts an outfit that covers one.
+ *
+ * Read apart from `UNDRESSED_ACT` because "topless in white shorts" is a
+ * complete wardrobe: flagging it offered to set the character nude, which
+ * would undo the shorts in every scene after.
+ */
+const TOPLESS = /\b(?:topless|bare[-\s](?:breasts?|chest)|nipples?)\b/i;
+const COVERS_CHEST =
+  /\b(?:bras?|bralettes?|bikinis?|swimsuits?|lingerie|corsets?|bustiers?|bodysuits?|teddy|camisoles?|tops?|tank|tees?|t-?shirts?|shirts?|blouses?|dress(?:es)?|gowns?|robes?|jackets?|coats?|sweaters?|hoodies?|cardigans?|vests?|bodices?|halters?)\b/i;
 
 /**
  * Scenes whose action reads as already undressed while the wardrobe still says
@@ -320,12 +331,13 @@ export function wardrobeContradictions(
     if (project.wardrobeChanges?.[scene.id]?.length) return [];
 
     const text = `${scene.visualDescription} ${scene.actionDescription} ${scene.storyBeat}`;
-    if (!UNDRESSED_ACT.test(text)) return [];
+    const whole = UNDRESSED_ACT.test(text);
+    if (!whole && !TOPLESS.test(text)) return [];
 
     const wardrobe = timeline.get(scene.id);
     const dressed = cast.filter((c) => {
       const outfit = wardrobe?.end[c.id];
-      return Boolean(outfit) && !isNudeState(outfit!);
+      return Boolean(outfit) && !isNudeState(outfit!) && (whole || COVERS_CHEST.test(outfit!));
     });
     if (dressed.length === 0) return [];
 
@@ -356,9 +368,16 @@ type SceneLike = {
  * exists to raise a warning for a person to rule on, while this one decides
  * something on its own. "Climax" or "thrust" in a scene proves nothing about
  * what anyone is wearing; "nude" does.
+ *
+ * Only *whole* nudity. "Topless", a bare chest and "half-naked" leave the rest
+ * of an outfit on, and recording them as "nude" erased it: a card reading
+ * "topless in white shorts" made the character nude from that scene on, so
+ * her shorts read as invented clothing in every later prompt — sent to the
+ * negative prompt, stripped by the repair, and answered with a sentence saying
+ * everyone in the act was naked.
  */
 const NUDITY_STATE =
-  /\b(?:nude|naked|undressed|topless|fully\s+exposed|bare[-\s](?:breasts?|chest|body|ass|buttocks)|pubic\s+hair)\b/i;
+  /(?<!\b(?:half|semi|partly|partially)[-\s]?)\b(?:nude|naked|undressed|fully\s+exposed|bare[-\s](?:body|ass|buttocks)|pubic\s+hair)\b/i;
 
 /**
  * Record the undressing the Storyboard Artist left out.

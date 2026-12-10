@@ -6,6 +6,7 @@ import { FILESYSTEM_READS_FLAG, WangpMcpTransport } from "@/lib/wangp/mcp/transp
 import { asRecord, normalizeJob, normalizeModel, normalizeModelSchema } from "@/lib/wangp/mcp/normalize";
 import { toWangpSettings, type FieldMap } from "@/lib/wangp/mcp/aliases";
 import { produces } from "@/lib/wangp/model-router";
+import { parseProfileSummaries, type AcceleratorProfileSummary } from "@/lib/wangp/accelerator-profile";
 import { logEvent } from "@/lib/telemetry";
 
 /** How long a catalogue listing stays good. Matches the LoRA catalogue. */
@@ -410,6 +411,31 @@ export class LiveWangpClient implements WangpClient {
       generatedFiles: [],
       errors: [],
     }));
+  }
+
+  async listAcceleratorProfiles(modelType: string): Promise<AcceleratorProfileSummary[]> {
+    // v1 servers predate the profiles action; they simply offer none.
+    if ((await this.getContractVersion()) !== 2) return [];
+    const result = await this.transport.call("wangp_model", {
+      model_type: modelType,
+      action: "profiles",
+      arguments: {},
+    });
+    return parseProfileSummaries(result);
+  }
+
+  async getAcceleratorProfile(
+    modelType: string,
+    profileId: string,
+  ): Promise<Record<string, unknown> | undefined> {
+    const offered = await this.listAcceleratorProfiles(modelType);
+    if (!offered.some((profile) => profile.id === profileId)) return undefined;
+    const result = await this.transport.call("wangp_model", {
+      model_type: modelType,
+      action: "profiles",
+      arguments: { setting_id: profileId },
+    });
+    return asRecord(asRecord(result)?.content);
   }
 
   private async getMetadata(modelType: string): Promise<Record<string, unknown> | undefined> {

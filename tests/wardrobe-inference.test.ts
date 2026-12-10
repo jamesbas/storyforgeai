@@ -109,6 +109,34 @@ describe("inferring the undressing the storyboard left out", () => {
     expect(refolded.wardrobeChanges?.["p-scene-004"]).toBeUndefined();
     expect(inferUndressChanges(refolded, clothed, [TLB]).wardrobeChanges).toEqual({});
   });
+
+  it("does not read a bare chest as nude, which would erase the rest of the outfit", () => {
+    const topless = [
+      scene(1, {
+        visualDescription: "TLBr3f stands at the bar, topless in white shorts.",
+        actionDescription: "Her bare chest catches the amber light.",
+      }),
+      scene(2, { actionDescription: "TLBr3f laughs, half-naked, at the bar." }),
+    ];
+    expect(inferUndressChanges(project(), topless, [TLB]).wardrobeChanges).toEqual({});
+  });
+});
+
+describe("the undressed-scene check and a partial outfit", () => {
+  const topless = [
+    scene(1, { actionDescription: "A man pinches each of TLBr3f's nipples; she stays topless." }),
+  ];
+  const wearing = (outfit: string) =>
+    ({ id: "p", wardrobeChanges: {}, characterWardrobe: { "c-1": outfit } }) as unknown as Project;
+
+  it("leaves a topless scene alone when the outfit covers nothing above the waist", () => {
+    expect(wardrobeContradictions(wearing("white shorts"), topless, [TLB])).toEqual([]);
+  });
+
+  it("still flags it when the outfit covers the chest", () => {
+    expect(wardrobeContradictions(wearing("black lace bra and panties"), topless, [TLB]))
+      .toHaveLength(1);
+  });
 });
 
 describe("a model that restates the outfit it was already given", () => {

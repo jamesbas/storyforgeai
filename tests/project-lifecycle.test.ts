@@ -70,6 +70,23 @@ describe("the image model a new project starts on", () => {
   });
 });
 
+describe("an accelerator profile", () => {
+  const PROFILE = "accelerator_profile:minimax_h3_anyflow2_ref2va/AnyFlow 2.0 Ref2VA 4 Steps.json";
+
+  it("is dropped when the video model it was listed for changes", async () => {
+    const created = await createProject({
+      concept: "Two climbers wait out a storm in a bothy.",
+      requestedDurationSeconds: 40,
+    });
+    await updateProjectModels(created.id, { videoModel: "wan_i2v_14b", videoAcceleratorProfile: PROFILE });
+    const kept = await updateProjectModels(created.id, { qcEnabled: true });
+    expect(kept.project.videoAcceleratorProfile).toBe(PROFILE);
+
+    const moved = await updateProjectModels(created.id, { videoModel: "ltx2_22B" });
+    expect(moved.project.videoAcceleratorProfile).toBeUndefined();
+  });
+});
+
 describe("renaming", () => {  it("changes the title and nothing else", async () => {
     const record = await seeded();
     const renamed = await renameProject(record.project.id, { title: "Lighthouse cut" });

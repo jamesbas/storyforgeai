@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.14** | 2026-12-10 | **A partly dressed character no longer loses the rest of their outfit for the rest of the project.** When a scene card described a character as only partly dressed, StoryForge recorded a wardrobe change to wearing nothing, which carried into every later scene and replaced the outfit set for the project. The garments the character was still meant to wear were then treated as clothing the model had invented: they were added to the negative prompt, removed from the keyframe prompt, and an extra wardrobe sentence was appended to keyframe prompts, even in shots with only one person in them. Partly dressed no longer counts as wearing nothing. The Storyboard screen's list of scenes whose action contradicts the outfit now lists such a scene only when the outfit covers what the card leaves uncovered, so it no longer offers to remove the whole outfit. An existing project keeps the change it already recorded: remove that wardrobe change from the scene where it was set, then regenerate the affected image prompts. **People the story introduced keep their appearance in keyframe prompts.** When a planning model wrote a character's look, clothes and actions into one visual-bible description, the character sheet appended to each keyframe lost the look: a sentence was thrown away whole for one clothing word, "wear" in "whisker-wear" or "shiny from wear" counted as clothing, and sentences saying what the person does were kept as if they were appearance. A bald man in suspenders was described only as "Approaches head-on at an unhurried pace…", and another only as "steps back with a satisfied nod". The sheet now keeps the appearance, drops only the clothing phrase rather than the sentence around it, and leaves out what the person does. An existing project picks this up through the Storyboard screen's **Repair prompts** banner, or when its image prompts are regenerated. |
+| **3.13** | 2026-12-10 | **Use WanGP's newest speed-ups from project Settings: accelerator profiles and H3 reference compression.** A new **Video speed-ups** section in a project's **Settings** lists the accelerator profiles WanGP publishes for the project's video model — its own recipes of accelerator LoRAs, step count and sampler, such as AnyFlow 2.0's four-step MiniMax H3 reference-mode profile — and applies the one you choose exactly as WanGP publishes it, including LoRAs that switch on and off from one step to the next, which StoryForge could not send before. Your style and character LoRAs still apply; accelerator LoRAs in your list (Lightning, Lightx2v, Turbo and the like) are left out while a profile is chosen, the video step count is not used, and changing the video model clears the profile. **Compress reference pictures** turns on WanGP's H3 reference compression, which leaves the flat and unchanging parts of the character photographs and frames out of the model's input for up to about twice as fast reference-mode clips; StoryForge turns WanGP's step skipping off for those clips, because WanGP cannot combine the two. Both appear only when WanGP offers them for the model — reference compression needs WanGP v21.10 or later, AnyFlow 2.0 v21.01 or later — so nothing changes on an older WanGP. Compare a scene before switching a long batch to either. |
 | **3.12** | 2026-12-10 | **Leaner planning requests, and a corrected system-prompt warning.** The World Builder, Director, Art Director, Visual Bible and Storyboard Artist now receive only each character's name, description and wardrobe. Face-swap prompts and reference-image and voice-sample file names no longer ride along on every call, where they used up context and gave the model nothing to plan with. The warning above **Settings → LM Studio system prompts** (and its Help page) no longer says the character library appends appearance to every scene: the prompt agents describe each visible character inline from the library, so appearance still does not belong in a system prompt. **Expand with AI** on the New Project form now follows your **Storyboard** system prompt and Storyboard stage model, the same as the agents that read the concept next; before, it ignored all three custom prompts. |
 | **3.11** | 2026-12-06 | **Corrected clothing prompting in keyframe prompts.** A wardrobe-correction sentence, meant only for the occasional frame that contradicted a scene's wardrobe, was showing up in almost every keyframe prompt. Ordinary words such as "coats", "suits" or "dress" used as verbs, clothing on waiters and other onlookers, and items described as missing ("no shoes") were all mistaken for wardrobe mistakes, and once one scene carried the sentence the model copied it into every scene after it. It is now added only when a frame really does put clothing on someone the scene's wardrobe doesn't dress, and it no longer carries over from one scene to the next. Regenerate a project's prompts to clear it from scenes written before this update. |
 | **3.10** | 2026-12-04 | **Trim the pauses out of your clips so scenes flow into each other, and start scene LoRA overrides from the storyboard's LoRAs.** WanGP clips often hold still for a beat as they start or before they end, so an assembled cut stuttered at every join. The Assembly page now has **Clip trims**: cut up to one second from the start and the end of every clip, in 0.05-second steps, or give a scene its own trim, which replaces the project trim for that scene until the scene is re-rendered — a new take starts untrimmed apart from the project trim. **Detect paused frames** scans each clip with ffmpeg and suggests a trim for every scene that holds still at either end — apply one suggestion or all of them, then save; nothing changes until you do. It needs `FFMPEG_ENABLED=true`, and its **Sensitivity** setting can also catch very slow movement or only near-frozen frames. **Preview** plays only the part of a clip that will be kept, each scene shows its length before and after trimming, and the page warns when the current cut was made with older settings. Trims apply the next time you assemble, and the cut gets shorter by what they remove. **Normalize loudness** brings the cut's audio to −14 LUFS, the level most streaming services play at. On the Storyboard screen, choosing **Override for this scene** in a scene's LoRAs panel now starts from the storyboard's LoRAs instead of an empty list, so you can add or swap one LoRA and keep the rest; **Pull in storyboard LoRAs** adds back any the scene is missing without changing the ones it has. Existing overrides are unchanged. |
-| **3.09** | 2026-12-02 | **Choose how much a new project talks before its storyboard is written.** Ticking **Dialogue** on a new project now shows a **Dialogue depth** choice. **Auto** works as before: the storyboard picks Full, Brief or Silent for each scene from its beat. **Full** gives every scene with someone on screen a conversation, and the Dialogue Writer writes each one toward the full length during the build — even when the storyboard's draft was already just long enough — so you no longer need a second Dialogue Writer pass afterwards to fill them out. It costs one more model call for each scene that would otherwise have been kept as drafted. **Brief** gives every scene with someone on screen a line or two. With Full or Brief, only scenes with nobody on screen stay silent, and the Dialogue Writer no longer scales a scene down from the depth you chose. The choice is also in the project's **Settings** under **Dialogue depth** and applies the next time the storyboard is generated; existing scenes keep their lines until you regenerate the storyboard or use the Dialogue Writer. |
-| **3.08** | 2026-11-25 | **Queue runs across projects and let them play out overnight.** A render that finished at 3 AM used to leave the GPU idle until morning. The new **Scheduler** tab lines up **Storyboard (Agentic Canvas)**, **Keyframes generation** and **Video generation** runs for any number of projects — or several runs of one project — on all scenes or picked scenes, and runs them one at a time, back to back, when you press **Start**. Press Start while a run you started by hand is still going and the first item waits for it. Each item does exactly what its button does: Video renders missing keyframes then clips and skips finished scenes unless **Redo finished scenes** is ticked; Keyframes renders only the scenes without keyframes unless you choose **Re-render every scene**. While a scheduled item runs, other run buttons are refused with a message naming it and a link to the Scheduler, so two jobs never share the GPU. A failed item skips only its own project's later items. A scheduled storyboard on a *Full auto* project no longer starts the media batch by itself. Before a storyboard that follows a render, a WanGP started with `wan2gp-mcp-launcher` is restarted to free GPU memory (launcher v1.5 adds `-NoClipboard` so this leaves your clipboard alone); a WanGP started from Pinokio is left running, with a warning. You can close the browser tab, but StoryForge must keep running and the PC must stay awake. After a restart the schedule comes back paused with the interrupted item marked, and nothing resumes until you press **Resume**. Keyframe items and **Redo finished scenes** are not available with durable tasks on yet. |
 
 ---
 
@@ -116,6 +116,10 @@ recent updates are kept below — every release ever made is in
   per-LoRA strengths. Search either catalog by label, filename or trigger word.
   Trigger words are read from WanGP's sidecar metadata and appended to prompts
   automatically when missing.
+- **Video speed-ups** — apply WanGP's own accelerator profiles (AnyFlow 2.0,
+  HyperFlow, DMAD, pi-H3) whole, and turn on MiniMax H3 reference compression for
+  up to about twice as fast reference-mode clips, wherever WanGP offers them. See
+  [Video speed-ups](#video-speed-ups).
 - **Editable scene cards and prompts** — correct a scene's objective, beat, visual,
   action or camera, then rewrite just that scene's prompts. Two model calls rather
   than the whole storyboard, with every other scene and its hand edits untouched.
@@ -1458,6 +1462,37 @@ client that copies them — which a complete settings payload requires — other
 inherits whichever LoRAs were last selected in the WanGP window, and the same
 project renders differently for no visible reason.
 
+## Video speed-ups
+
+The project's **Settings** screen offers two of WanGP's own speed-ups for the
+video model, under **Video speed-ups**. Both are read from WanGP for the model
+that will actually render, so the section shows only what that model offers —
+on an older WanGP it shows neither, and renders behave exactly as before.
+
+**Accelerator profile.** WanGP publishes per-model recipes for running fast:
+accelerator LoRAs, a step count and sampler settings that only work together
+(HyperFlow, DMAD, pi-H3 and, from WanGP v21.01, AnyFlow 2.0's four-step MiniMax
+H3 profiles). A chosen profile is applied whole, exactly as WanGP publishes it —
+including multipliers that switch a LoRA on and off from one step to the next
+(`1,0,0,0`), which a LoRA strength cannot express. The project's style and
+character LoRAs still apply after the profile's own; LoRAs whose names mark them
+as accelerators (Lightning, Lightx2v, Turbo and the like) are left out while a
+profile is chosen, so two accelerators never stack, and the **Video steps**
+setting is not used. A profile belongs to one model: changing the video model
+clears it, and a render is refused, with a message naming the profile, if WanGP
+stops offering it. Profiles need MCP v2.
+
+**Compress reference pictures** (MiniMax H3 reference mode, WanGP v21.10+)
+leaves the flat and unchanging parts of the character photographs and frames
+sent to H3 out of its input, for up to about twice as fast clips. Character
+photographs reach H3 with their backgrounds removed, which is exactly what it
+drops. WanGP downloads a small LoRA the first time it is used, and it cannot be
+combined with step skipping, so StoryForge turns WanGP's step skipping off for
+those clips. When the model offers the setting, StoryForge always writes it —
+off included — so a value left selected in WanGP's own window cannot change a
+project's renders. Fine detail in busy photographs can soften; render one
+scene both ways before committing a long batch.
+
 ## Editing a scene
 
 Each scene card exposes two panels.
@@ -1584,7 +1619,11 @@ An absence of clothing is held as a wardrobe state rather than as an outfit, bec
 phrasing it as `Wearing exactly: …` hands the model a garment to act on when there
 is none. The Storyboard Artist records a change to no outfit as a wardrobe change in
 its own right; for storyboards written before that, the Storyboard screen lists any
-scene whose action requires it while the wardrobe still says otherwise.
+scene whose action requires it while the wardrobe still says otherwise. Being
+partly dressed is not an absence of clothing: a card that leaves part of an outfit
+off never records a change to wearing nothing — that would erase the garments still
+worn — and such a scene is listed only against an outfit that covers what the card
+leaves uncovered.
 
 People who were never pinned to the library can be dressed the same way, by the
 name a prompt would use them under — "the two men". Without that they were locked

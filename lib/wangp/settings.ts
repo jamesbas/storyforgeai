@@ -4,6 +4,7 @@ import { ValidationError } from "@/lib/errors";
 import { SEGMENT_SECONDS } from "@/lib/types";
 import type { LoraSelection } from "@/lib/schemas/lora";
 import type { WangpModelSchema, WangpGenerationSettings, WangpPurpose } from "@/lib/schemas/wangp";
+import type { AppliedProfile } from "@/lib/wangp/accelerator-profile";
 
 /**
  * Frame count for a clip of `seconds` at `fps`, aligned to WanGP's 8-frame
@@ -115,6 +116,14 @@ export type ManifestOverrides = {
    * model carries one — the same treatment `batch_size` needs.
    */
   spatialUpsampling?: string;
+  /**
+   * A WanGP accelerator profile, applied whole: its sampler settings replace
+   * the model's saved ones, its step count is written as published, and its
+   * LoRAs go ahead of `loras` with their multipliers exactly as written —
+   * per-step schedules included. The caller has already removed any project
+   * LoRA the profile replaces.
+   */
+  acceleratorProfile?: AppliedProfile;
 };
 
 /**
@@ -156,6 +165,7 @@ function applyLoras(
   fieldNames: Set<string>,
   loras: LoraSelection[],
   loraCapable?: boolean,
+  profileLoras: AppliedProfile["loras"] = [],
 ): void {
   const declared =
     fieldNames.has("activated_loras") || "activated_loras" in schema.defaultSettings;
@@ -169,10 +179,11 @@ function applyLoras(
   if (!supported) {
     // Silently dropping a selection would render something plausible with no
     // LoRA applied and nothing to debug, so refuse instead.
-    if (loras.length) {
+    if (loras.length || profileLoras.length) {
+      const names = [...profileLoras, ...loras].map((l) => l.name);
       throw new Error(
-        `Model ${schema.modelType} accepts no LoRAs, but ${loras.length} ` +
-          `${loras.length === 1 ? "is" : "are"} selected: ${loras.map((l) => l.name).join(", ")}. ` +
+        `Model ${schema.modelType} accepts no LoRAs, but ${names.length} ` +
+          `${names.length === 1 ? "is" : "are"} selected: ${names.join(", ")}. ` +
           "Clear the LoRAs on the project settings screen, or on this scene if it overrides them, " +
           "and render again.",
       );
@@ -180,16 +191,20 @@ function applyLoras(
     return;
   }
 
-  settings.activated_loras = loras.map((lora) => lora.name);
+  settings.activated_loras = [...profileLoras.map((lora) => lora.name), ...loras.map((lora) => lora.name)];
 
   if (
     !declared ||
     fieldNames.has("loras_multipliers") ||
     "loras_multipliers" in schema.defaultSettings
   ) {
-    // A plain number per LoRA. WanGP also accepts phase (`;`) and step (`|`)
-    // syntax, which the UI does not model — see docs/LORA Use.md section 4.6.
-    settings.loras_multipliers = loras.map((lora) => String(lora.strength)).join(" ");
+    // A plain number per project LoRA. WanGP also accepts phase (`;`) and step
+    // (`|`) syntax, which the UI does not model — see docs/LORA Use.md section
+    // 4.6 — but a profile's own tokens are passed through exactly as written.
+    settings.loras_multipliers = [
+      ...profileLoras.map((lora) => lora.multiplier),
+      ...loras.map((lora) => String(lora.strength)),
+    ].join(" ");
   }
 }
 
@@ -272,6 +287,25 @@ function applyAudioReferences(
 ): WangpGenerationSettings {
   const settings: Record<string, unknown> = { ...schema.defaultSettings };
   const fieldNames = new Set(schema.fields.map((f) => f.name));
+
+   // The profile replaces saved sampler state before anything else is written,
+   // so the explicit per-job values below still have the last word.
+   const profile = overrides.acceleratorProfile;
+   if (profile) {
+     for (const [key, value] of Object.entries(profile.settings)) {
+       if (key === "custom_settings") {
+         const current = settings.custom_settings;
+         if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+         settings.custom_settings = {
+           ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}),
+           ...value,
+         };
+       } else {
+         settings[key] = value;
+       }
+     }
+     if (profile.steps !== undefined) settings.num_inference_steps = profile.steps;
+   }
 
   const setIf = (name: string, value: unknown) => {
     if (fieldNames.has(name) && value !== undefined) settings[name] = value;
@@ -509,7 +543,14 @@ function applyAudioReferences(
     settings.duration_seconds = seconds;
   }
 
-  applyLoras(settings, schema, fieldNames, overrides.loras ?? [], overrides.loraCapable);
+  applyLoras(
+    settings,
+    schema,
+    fieldNames,
+    overrides.loras ?? [],
+    overrides.loraCapable,
+    profile?.loras,
+  );
 
   return {
     id: randomUUID(),

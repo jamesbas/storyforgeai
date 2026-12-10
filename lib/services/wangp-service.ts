@@ -37,6 +37,18 @@ import {
 } from "@/lib/agents/h3-reference-prompt";
 import { clipLengthGuidance } from "@/lib/wangp/clip-length";
 import { resolveSteps } from "@/lib/wangp/steps";
+import {
+  parseAcceleratorProfile,
+  profileName,
+  splitForProfile,
+  type AcceleratorProfileSummary,
+  type AppliedProfile,
+} from "@/lib/wangp/accelerator-profile";
+import {
+  offersReferenceCompression,
+  REFERENCE_COMPRESSION_SETTING,
+  type ReferenceCompression,
+} from "@/lib/wangp/reference-compression";
 import { resolveResolution, stepFloorFor, clampPreset, videoResolutionCeiling } from "@/lib/wangp/resolution";
 import { appendTriggerWords, catalogForModel, reconcileLoras } from "@/lib/services/lora-service";
 import type { ResolvedLora } from "@/lib/services/lora-service";
@@ -644,13 +656,31 @@ export async function buildVideoManifest(args: {
    * speaker. Defaults to the dialogue carried in `validation`.
    */
   dialogue?: readonly SceneLine[];
+  /** WanGP accelerator profile id, applied whole. See `accelerator-profile.ts`. */
+  acceleratorProfile?: string;
+  /** H3 reference compression. Sent only to a model that offers it. */
+  referenceCompression?: ReferenceCompression;
 }): Promise<WangpGenerationSettings> {
   const client = getWangpClient();
   const videoModels = await client.listModels("video");
   const model = pickVideoModel(videoModels, args);
   const schema = await client.getModelSchema(model.modelType);
-  const loras = await lorasFor(model, args.loras, args.sceneId, "video");
   const context = { sceneId: args.sceneId, purpose: "video_segment" as const };
+  const profile = args.acceleratorProfile
+    ? await loadAcceleratorProfile(model, args.acceleratorProfile, context)
+    : undefined;
+  const selected = await lorasFor(model, args.loras, args.sceneId, "video");
+  const { kept: loras, replaced } = profile
+    ? splitForProfile(selected, profile)
+    : { kept: selected, replaced: [] };
+  if (profile && replaced.length) {
+    logEvent("wangp.accelerator_profile.loras_replaced", {
+      ...context,
+      modelType: model.modelType,
+      profile: profile.name,
+      replacedLoras: replaced.map((lora) => lora.name),
+    });
+  }
   const routed = routeNegative(
     model,
     withTriggerWords(args.prompt, loras),
@@ -797,7 +827,9 @@ export async function buildVideoManifest(args: {
     spatialUpsampling: clamped
       ? config.media.videoSpatialUpsampling
       : isMinimaxFamily(family) ? "" : undefined,
-    steps: stepsFor(
+    // A profile's step count is part of its recipe (AnyFlow refuses any other),
+    // so it is written by the profile and the automatic resolution is skipped.
+    steps: profile ? undefined : stepsFor(
       model.modelType,
       schema,
       loras,
@@ -805,7 +837,13 @@ export async function buildVideoManifest(args: {
       stepFloorFor(preset, config.wangp.minVideoSteps),
       context,
     ),
+    acceleratorProfile: profile,
+    customSettings: referenceCompressionFor(schema, args.referenceCompression, {
+      ...context,
+      modelType: model.modelType,
+    }),
   });
+  clearStepSkippingForCompression(manifest.settings, { ...context, modelType: model.modelType });
   if (args.validation) {
     manifest.promptWarnings = gateVideoPrompt(String(manifest.settings.prompt ?? ""), args.validation)
       .map((warning) => `video: ${warning}`);
@@ -883,6 +921,84 @@ function stepsFor(
     modelDefault: raw,
   });
   return resolution.steps;
+}
+
+/** The accelerator profiles WanGP offers for a model; none on servers that publish none. */
+export async function listAcceleratorProfiles(modelType: string): Promise<AcceleratorProfileSummary[]> {
+  return (await getWangpClient().listAcceleratorProfiles?.(modelType)) ?? [];
+}
+
+/**
+ * Read the project's accelerator profile from WanGP for the model that will
+ * actually render.
+ *
+ * Refused rather than skipped when the model does not offer it: without its
+ * LoRAs the job would run unaccelerated at an unaccelerated step count —
+ * several times slower, which looks like a stall rather than a setting.
+ */
+async function loadAcceleratorProfile(
+  model: WangpModel,
+  profileId: string,
+  context: { sceneId: string; purpose: WangpPurpose },
+): Promise<AppliedProfile> {
+  const content = await getWangpClient().getAcceleratorProfile?.(model.modelType, profileId);
+  if (!content) {
+    throw new ValidationError(
+      `The accelerator profile "${profileName(profileId)}" is not offered for ${model.name}. ` +
+        "Choose another profile, or None, under Video speed-ups in the project settings.",
+    );
+  }
+  const profile = parseAcceleratorProfile(profileId, content);
+  logEvent("wangp.accelerator_profile.applied", {
+    ...context,
+    modelType: model.modelType,
+    profile: profile.name,
+    loras: profile.loras.length,
+  });
+  logEvent("wangp.steps.resolved", {
+    ...context,
+    modelType: model.modelType,
+    steps: profile.steps,
+    reason: "accelerator_profile",
+  });
+  return profile;
+}
+
+/**
+ * The reference-compression custom setting for a model that offers it.
+ *
+ * Always written when offered — "off" included — so a value left selected in
+ * WanGP's own UI cannot change a project's renders. A model that does not
+ * offer it (an older WanGP, or an H3 variant it does not run on) is sent
+ * nothing, which is exactly how every render behaved before.
+ */
+function referenceCompressionFor(
+  schema: WangpModelSchema,
+  level: ReferenceCompression | undefined,
+  context: { sceneId: string; purpose: WangpPurpose; modelType: string },
+): Record<string, string> | undefined {
+  if (!offersReferenceCompression(schema)) {
+    if (level && level !== "off") logEvent("wangp.reference_compression.unavailable", { ...context, level });
+    return undefined;
+  }
+  return { [REFERENCE_COMPRESSION_SETTING]: level ?? "off" };
+}
+
+/**
+ * WanGP refuses reference compression combined with step skipping. Step
+ * skipping is saved WanGP UI state rather than a StoryForge setting, and the
+ * project asked for compression explicitly, so the cache gives way.
+ */
+function clearStepSkippingForCompression(
+  settings: Record<string, unknown>,
+  context: { sceneId: string; purpose: WangpPurpose; modelType: string },
+): void {
+  const custom = settings.custom_settings as Record<string, unknown> | undefined;
+  const level = custom?.[REFERENCE_COMPRESSION_SETTING];
+  if (level === undefined || level === "off") return;
+  const cleared = Boolean(settings.skip_steps_cache_type);
+  if (cleared) settings.skip_steps_cache_type = "";
+  logEvent("wangp.reference_compression.applied", { ...context, level, stepSkippingCleared: cleared });
 }
 
 export async function submitJob(settings: Record<string, unknown>): Promise<WangpJob> {

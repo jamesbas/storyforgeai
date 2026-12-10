@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { LoraSelector } from "@/components/settings/lora-selector";
+import { VideoSpeedups } from "@/components/settings/video-speedups";
+import type { ReferenceCompression } from "@/lib/wangp/reference-compression";
 import { ConceptImages } from "@/components/settings/concept-images";
 import { ClimaxSettings } from "@/components/settings/climax-settings";
 import { DialogueSyncPanel } from "@/components/storyboard/dialogue-sync-panel";
@@ -158,6 +160,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       videoTier?: "fl2va" | "ref2va";
       imageSteps?: number | null;
       videoSteps?: number | null;
+      videoAcceleratorProfile?: string | null;
+      referenceCompression?: ReferenceCompression;
       resolutionPreset?: ResolutionPreset;
       videoResolutionPreset?: ResolutionPreset;
       segmentSeconds?: number;
@@ -888,6 +892,15 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             ))}
           </div>
         </div>
+
+        <VideoSpeedups
+          modelType={choice?.video?.modelType ?? project.videoModel}
+          modelName={choice?.video?.name}
+          profileId={project.videoAcceleratorProfile}
+          compression={project.referenceCompression}
+          busy={busy}
+          onSave={(patch) => void save(patch)}
+        />
 
         <div className="space-y-2 border-t border-white/10 pt-4">
           <label className="flex items-start gap-3">

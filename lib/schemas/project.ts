@@ -3,6 +3,7 @@ import { loraSelectionSetSchema, sceneLoraMapSchema } from "@/lib/schemas/lora";
 import { clipTrimSchema, sceneTrimSchema } from "@/lib/schemas/assembly";
 import { sceneWardrobeChangesSchema } from "@/lib/schemas/wardrobe";
 import { MAX_REFERENCE_IMAGES } from "@/lib/schemas/character";
+import { REFERENCE_COMPRESSION_LEVELS } from "@/lib/wangp/reference-compression";
 import {
   ASPECT_RATIOS,
   CREATIVE_MODES,
@@ -110,6 +111,15 @@ export const projectSchema = z.object({
    */
   imageSteps: z.number().int().min(1).max(200).optional(),
   videoSteps: z.number().int().min(1).max(200).optional(),
+  /**
+   * A WanGP accelerator profile id for the pinned video model (WanGP's own
+   * recipe of accelerator LoRAs, steps and sampler). Absent means none: the
+   * project's LoRA stack decides. Cleared when the video model changes, since
+   * a profile belongs to one model.
+   */
+  videoAcceleratorProfile: z.string().min(1).optional(),
+  /** MiniMax H3 reference compression. Absent means off. */
+  referenceCompression: z.enum(REFERENCE_COMPRESSION_LEVELS).optional(),
   /**
    * Whether the QC agent grades finished scenes. Absent means off: it is a full
    * LLM round-trip per scene on the same GPU that just rendered them, and it

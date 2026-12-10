@@ -92,6 +92,35 @@ describe("a story character's identity", () => {
   it("lists only people the library does not pin", () => {
     expect(storyCharacters(bible, [TLB]).map((person) => person.name)).toEqual(["Leroy"]);
   });
+
+  /** A live bible mixed each man's look, clothes and role into one entry. */
+  it("keeps the look when a sentence also mentions clothing, and drops what he does", () => {
+    const eddie = storyIdentity(
+      "Heavyset man over forty, bald head, dark suspenders over a plain tee, matte unremarkable " +
+        "clothing that lets his bulk carry the frame. Approaches head-on at an unhurried pace " +
+        "\u2014 not a rush, a procession. Plants both hands on TLBr3f's breasts; eyes fixed on her face.",
+    );
+    expect(eddie).toBe("Heavyset man over forty, bald head, dark suspenders over a plain tee");
+  });
+
+  it("does not read wear as a garment being put on", () => {
+    expect(storyIdentity(
+      "Heavyset man over forty with round glasses and a red polo slightly shiny from wear. " +
+        "Does not rush the touch \u2014 settles into it.",
+    )).toBe("Heavyset man over forty with round glasses and a red polo slightly shiny from wear");
+    expect(storyIdentity("Largest of the four men, faded denim jacket with whisker-wear at the elbows"))
+      .toContain("Largest of the four men");
+  });
+
+  it("keeps an appearance sentence that opens on a plural noun", () => {
+    expect(storyIdentity("Wiry man in his thirties. Freckles across his nose and cheeks."))
+      .toBe("Wiry man in his thirties, Freckles across his nose and cheeks");
+  });
+
+  it("still drops an outfit he takes off later, not just the words saying so", () => {
+    expect(storyIdentity("Tall man with a shaved head; a grey suit, which he later strips off"))
+      .toBe("Tall man with a shaved head");
+  });
 });
 
 describe("composing a keyframe prompt", () => {

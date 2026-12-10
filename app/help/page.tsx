@@ -351,6 +351,17 @@ export default function HelpPage() {
             accelerator LoRA&apos;s filename (<code>Lightning-8steps</code> → 8) wins, and a
             distilled model keeps its own count. Override either on the project settings screen.
           </p>
+          <p className={p}>
+            <strong>Video speed-ups</strong>, also on the project settings screen, appear only when
+            WanGP offers them for the video model. An <em>accelerator profile</em> is WanGP&apos;s own
+            recipe — accelerator LoRAs, step count and sampler — applied whole, so its step count
+            replaces both the floor and any video step override, and accelerator LoRAs in your list
+            give way to its own while your style and character LoRAs still apply.{" "}
+            <em>Compress reference pictures</em> (MiniMax H3 reference mode, WanGP v21.10+) drops
+            the flat, unchanging parts of the photographs H3 is shown, for up to about twice as fast
+            clips, and turns WanGP&apos;s step skipping off for them because WanGP cannot combine the
+            two.
+          </p>
           <DocList docs={RESOLUTION_DOCS} />
 
           <h3 className={h3}>Changing the video model after the storyboard exists</h3>

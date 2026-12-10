@@ -42,7 +42,7 @@ const ACCELERATOR_PATTERNS = [
  */
 const STEP_HINT = /(\d{1,2})[\s_-]*steps?(?![a-z])/i;
 
-const isAccelerator = (name: string): boolean => {
+export const isAccelerator = (name: string): boolean => {
   const lower = name.toLocaleLowerCase();
   return ACCELERATOR_PATTERNS.some((pattern) => lower.includes(pattern));
 };

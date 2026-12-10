@@ -284,6 +284,15 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       videoModel,
       imageSteps: resolveSteps(patch.imageSteps, record.project.imageSteps),
       videoSteps: resolveSteps(patch.videoSteps, record.project.videoSteps),
+      // A profile belongs to the model it was listed for, so a new video pin
+      // drops it unless this same patch chooses one.
+      videoAcceleratorProfile:
+        patch.videoAcceleratorProfile !== undefined
+          ? (patch.videoAcceleratorProfile ?? undefined)
+          : videoModel !== record.project.videoModel
+            ? undefined
+            : record.project.videoAcceleratorProfile,
+      referenceCompression: patch.referenceCompression ?? record.project.referenceCompression,
       generationMode: patch.generationMode ?? record.project.generationMode,
       qcEnabled: patch.qcEnabled ?? record.project.qcEnabled,
       dialogueDepth: patch.dialogueDepth ?? record.project.dialogueDepth,

@@ -3,6 +3,7 @@ import { MockWangpClient } from "@/lib/wangp/mock-client";
 import { familyOf } from "@/lib/wangp/family";
 import { clipLengthGuidance } from "@/lib/wangp/clip-length";
 import { buildSettingsManifest } from "@/lib/wangp/settings";
+import { parseAcceleratorProfile, splitForProfile } from "@/lib/wangp/accelerator-profile";
 import { ref2vaAcceleratedMinutes, ref2vaEstimateMinutes } from "@/lib/wangp/render-estimate";
 import { inheritedOpeningDirective, videoPromptDirective } from "@/lib/agents/model-directives";
 import { echoesInstructions } from "@/lib/agents/media-prompt-normalise";
@@ -1362,4 +1363,171 @@ describe.each(H3_OMNI_MODEL_TYPES)("%s reference manifests", (modelType) => {
       );
     },
   );
+});
+
+const ANYFLOW = "accelerator_profile:minimax_h3_anyflow2_ref2va/AnyFlow 2.0 Ref2VA 4 Steps.json";
+const ANYFLOW_CONTENT = {
+  activated_loras: [
+    "https://hf.example/anyflow2_h3_ref2va_4step_body_bf16.safetensors",
+    "https://hf.example/anyflow2_h3_ref2va_4step_head1_bf16.safetensors",
+    "https://hf.example/anyflow2_h3_ref2va_4step_head2_bf16.safetensors",
+    "https://hf.example/anyflow2_h3_ref2va_4step_head3_bf16.safetensors",
+    "https://hf.example/anyflow2_h3_ref2va_4step_head4_bf16.safetensors",
+  ],
+  loras_multipliers: "1 1,0,0,0 0,1,0,0 0,0,1,0 0,0,0,1",
+  num_inference_steps: 4,
+  guidance_scale: 1,
+  sample_solver: "euler",
+  flow_shift: 12,
+  custom_sigmas: "",
+  skip_steps_cache_type: "",
+  custom_settings: { audio_refinement: "none" },
+  // StoryForge composes these per job; a profile must never carry them in.
+  prompt: "a profile's sample prompt",
+  resolution: "1920x1088",
+};
+
+/** A Ref2VA checkpoint as WanGP v21.10 publishes it: profiles, compression, saved UI state. */
+class SpeedupClient extends Ref2vaClient {
+  constructor(private readonly offers: { compression?: boolean; profiles?: boolean; skip?: string } = {}) {
+    super();
+  }
+
+  async getModelSchema(modelType: string): Promise<WangpModelSchema> {
+    const schema = await super.getModelSchema(modelType);
+    return {
+      ...schema,
+      defaultSettings: {
+        ...schema.defaultSettings,
+        num_inference_steps: 20,
+        sample_solver: "unipc",
+        flow_shift: 5,
+        skip_steps_cache_type: this.offers.skip ?? "",
+        custom_settings: { h3_mask_mode: "grouped_rows", h3_reference_compression: "on" },
+        activated_loras: ["left-in-the-wangp-ui.safetensors"],
+        loras_multipliers: "1",
+      },
+      fields: [...schema.fields, { name: "num_inference_steps", type: "number" }],
+      ...(this.offers.compression
+        ? { customSettings: [{ id: "h3_reference_compression", allowed: ["off", "on", "strong"] }] }
+        : {}),
+    } as WangpModelSchema;
+  }
+
+  async listAcceleratorProfiles() {
+    return this.offers.profiles ? [{ id: ANYFLOW, name: "AnyFlow 2.0 Ref2VA 4 Steps", recommended: false }] : [];
+  }
+
+  async getAcceleratorProfile(_modelType: string, profileId: string) {
+    return this.offers.profiles && profileId === ANYFLOW ? ANYFLOW_CONTENT : undefined;
+  }
+}
+
+describe("WanGP speed-ups on a Ref2VA clip", () => {
+  it("applies an accelerator profile whole, per-step multipliers included", async () => {
+    const manifest = await ref2vaManifest(
+      { acceleratorProfile: ANYFLOW, steps: 30 },
+      new SpeedupClient({ profiles: true }),
+    );
+    const settings = manifest.settings;
+    expect(settings.activated_loras).toEqual(ANYFLOW_CONTENT.activated_loras);
+    expect(settings.loras_multipliers).toBe("1 1,0,0,0 0,1,0,0 0,0,1,0 0,0,0,1");
+    // AnyFlow refuses any other count, so the project's step override yields.
+    expect(settings.num_inference_steps).toBe(4);
+    expect(settings).toMatchObject({ sample_solver: "euler", flow_shift: 12, guidance_scale: 1 });
+    expect(settings.custom_settings).toEqual({
+      h3_mask_mode: "grouped_rows",
+      h3_reference_compression: "on",
+      audio_refinement: "none",
+    });
+    expect(settings.prompt).not.toBe("a profile's sample prompt");
+    expect(settings.resolution).not.toBe("1920x1088");
+  });
+
+  it("refuses a profile the rendering model does not offer rather than render unaccelerated", async () => {
+    await expect(
+      ref2vaManifest({ acceleratorProfile: ANYFLOW }, new SpeedupClient()),
+    ).rejects.toThrow(/AnyFlow 2.0 Ref2VA 4 Steps" is not offered/);
+  });
+
+  it("writes reference compression only where the model offers it, off included", async () => {
+    const on = await ref2vaManifest({ referenceCompression: "on" }, new SpeedupClient({ compression: true }));
+    expect((on.settings.custom_settings as Record<string, unknown>).h3_reference_compression).toBe("on");
+
+    // Unset means off, written over whatever was left selected in WanGP's UI.
+    const unset = await ref2vaManifest({}, new SpeedupClient({ compression: true }));
+    expect((unset.settings.custom_settings as Record<string, unknown>).h3_reference_compression).toBe("off");
+
+    // An older WanGP: nothing is sent, and the saved state is not StoryForge's to validate.
+    const older = await ref2vaManifest({ referenceCompression: "on" }, new SpeedupClient());
+    expect(older.settings.custom_settings).toEqual({
+      h3_mask_mode: "grouped_rows",
+      h3_reference_compression: "on",
+    });
+  });
+
+  it("turns step skipping off when compression is on, since WanGP refuses the pair", async () => {
+    const on = await ref2vaManifest(
+      { referenceCompression: "on" },
+      new SpeedupClient({ compression: true, skip: "mag" }),
+    );
+    expect(on.settings.skip_steps_cache_type).toBe("");
+
+    const off = await ref2vaManifest(
+      { referenceCompression: "off" },
+      new SpeedupClient({ compression: true, skip: "mag" }),
+    );
+    expect(off.settings.skip_steps_cache_type).toBe("mag");
+  });
+});
+
+describe("a project's LoRAs beside an accelerator profile", () => {
+  const profile = parseAcceleratorProfile(ANYFLOW, ANYFLOW_CONTENT);
+
+  it("keeps style LoRAs and replaces accelerators", () => {
+    const { kept, replaced } = splitForProfile(
+      [
+        { name: "MysticXXX_MMH3-V5-ref2va.safetensors", strength: 0.85 },
+        { name: "minimax_h3_lightx2v_ref2v_turbo_8step_alpha8_v1.1_768p_bf16.safetensors", strength: 1 },
+        { name: "ANYFLOW2_H3_REF2VA_4STEP_BODY_BF16.safetensors", strength: 1 },
+      ],
+      profile,
+    );
+    expect(kept.map((lora) => lora.name)).toEqual(["MysticXXX_MMH3-V5-ref2va.safetensors"]);
+    expect(replaced).toHaveLength(2);
+  });
+
+  it("sends the profile's LoRAs first, each multiplier index-aligned", () => {
+    const manifest = buildSettingsManifest(
+      {
+        modelType: "minimax_h3_ref2va",
+        defaultSettings: { activated_loras: [], loras_multipliers: "" },
+        fields: [{ name: "prompt", type: "string" }],
+      },
+      {
+        sceneId: "s1",
+        purpose: "video_segment",
+        prompt: "x",
+        loras: [{ name: "MysticXXX_MMH3-V5-ref2va.safetensors", strength: 0.85 }],
+        acceleratorProfile: profile,
+      },
+    );
+    expect(manifest.settings.activated_loras).toEqual([
+      ...ANYFLOW_CONTENT.activated_loras,
+      "MysticXXX_MMH3-V5-ref2va.safetensors",
+    ]);
+    expect(manifest.settings.loras_multipliers).toBe("1 1,0,0,0 0,1,0,0 0,0,1,0 0,0,0,1 0.85");
+  });
+
+  it("reads a separator bar as a separator and names the profile from its file", () => {
+    const parsed = parseAcceleratorProfile("accelerator_profile:minimax_h3_ref2va/Fusion 8 Steps.json", {
+      activated_loras: ["a.safetensors", "b.safetensors"],
+      loras_multipliers: "1|0.5",
+    });
+    expect(parsed.name).toBe("Fusion 8 Steps");
+    expect(parsed.loras).toEqual([
+      { name: "a.safetensors", multiplier: "1" },
+      { name: "b.safetensors", multiplier: "0.5" },
+    ]);
+  });
 });

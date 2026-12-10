@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { loraSelectionSetSchema, sceneLoraMapSchema } from "@/lib/schemas/lora";
 import { MAX_REFERENCE_IMAGES } from "@/lib/schemas/character";
+import { REFERENCE_COMPRESSION_LEVELS } from "@/lib/wangp/reference-compression";
 import {
   ASPECT_RATIOS,
   CREATIVE_MODES,
@@ -128,6 +129,10 @@ export const updateProjectModelsSchema = z.object({
    */
   imageSteps: z.number().int().min(1).max(200).nullable().optional(),
   videoSteps: z.number().int().min(1).max(200).nullable().optional(),
+  /** WanGP accelerator profile id for the video model; null clears it. */
+  videoAcceleratorProfile: z.string().min(1).nullable().optional(),
+  /** MiniMax H3 reference compression. */
+  referenceCompression: z.enum(REFERENCE_COMPRESSION_LEVELS).optional(),
   /**
    * Frame quality. Editable because it is the usual draft-then-final dial:
    * rough out a storyboard cheaply, then re-render the keepers at high.

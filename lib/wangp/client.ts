@@ -3,6 +3,7 @@ import type {
   WangpModel,
   WangpModelSchema,
 } from "@/lib/schemas/wangp";
+import type { AcceleratorProfileSummary } from "@/lib/wangp/accelerator-profile";
 
 /**
  * WanGP MCP client interface. The application talks only to this interface; a
@@ -28,4 +29,11 @@ export interface WangpClient {
   allowsFilesystemPaths?(): Promise<boolean | undefined>;
   /** Discard any cached catalogue, so the next listing is re-read. */
   resetModelCache?(): void;
+  /**
+   * WanGP's accelerator profiles for a model. Optional: older servers and the
+   * test doubles have none, which reads as an empty list.
+   */
+  listAcceleratorProfiles?(modelType: string): Promise<AcceleratorProfileSummary[]>;
+  /** One profile's settings, or undefined when the model does not offer it. */
+  getAcceleratorProfile?(modelType: string, profileId: string): Promise<Record<string, unknown> | undefined>;
 }

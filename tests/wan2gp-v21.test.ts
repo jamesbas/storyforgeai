@@ -218,3 +218,38 @@ describe("WanGP MCP v2.1 compact job state", () => {
     })).toMatchObject({ status: "failed", errors: ["Out of memory"] });
   });
 });
+
+describe("WanGP accelerator profiles over MCP v2", () => {
+  it("lists a model's profiles and reads only one it offers", async () => {
+    const id = "accelerator_profile:minimax_h3_anyflow2_ref2va/AnyFlow 2.0 Ref2VA 4 Steps.json";
+    vi.spyOn(WangpMcpTransport.prototype, "findTool").mockResolvedValue("wangp_models");
+    const call = vi.spyOn(WangpMcpTransport.prototype, "call").mockImplementation(async (name, args) => {
+      if (name !== "wangp_model" || args?.action !== "profiles") throw new Error(`Unexpected tool ${name}`);
+      const settingId = (args.arguments as Record<string, unknown>).setting_id;
+      if (settingId) return { id: settingId, type: "accelerator profile", content: { num_inference_steps: 4 } };
+      return { status: "done", profiles: [{ id, profile_priority: 0 }] };
+    });
+    const client = new LiveWangpClient("http://127.0.0.1:1/mcp");
+
+    await expect(client.listAcceleratorProfiles("minimax_h3_ref2va")).resolves.toEqual([
+      { id, name: "AnyFlow 2.0 Ref2VA 4 Steps", recommended: false },
+    ]);
+    await expect(client.getAcceleratorProfile("minimax_h3_ref2va", id)).resolves.toEqual({
+      num_inference_steps: 4,
+    });
+    await expect(
+      client.getAcceleratorProfile("minimax_h3_ref2va", "accelerator_profile:other/Gone.json"),
+    ).resolves.toBeUndefined();
+    const reads = call.mock.calls.filter(([, args]) => (args?.arguments as Record<string, unknown>)?.setting_id);
+    expect(reads).toHaveLength(1);
+  });
+
+  it("offers none on a v1 server, which has no profiles action", async () => {
+    vi.spyOn(WangpMcpTransport.prototype, "findTool").mockResolvedValue("wangp_list_models");
+    const call = vi.spyOn(WangpMcpTransport.prototype, "call");
+    const client = new LiveWangpClient("http://127.0.0.1:1/mcp");
+
+    await expect(client.listAcceleratorProfiles("minimax_h3_ref2va")).resolves.toEqual([]);
+    expect(call).not.toHaveBeenCalled();
+  });
+});
