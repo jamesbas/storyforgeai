@@ -70,10 +70,14 @@ export const createProjectSchema = z.object({
   /** Reuse saved character descriptions for this project's cast. */
   useCharacterLibrary: z.boolean().default(false),
   characterIds: z.array(z.string()).default([]),
+  /** Use character photographs to condition the keyframes. */
+  useCharacterReferenceImages: z.boolean().default(false),
   /** Per-character wardrobe for this project, keyed by character id. */
   characterWardrobe: z.record(z.string()).default({}),
   /** How each scene joins the previous one. See DEFAULT_SCENE_CONTINUITY. */
   sceneContinuity: z.enum(SCENE_CONTINUITY_MODES).default(DEFAULT_SCENE_CONTINUITY),
+  /** Show the image model the start frame when it renders the closing frame. */
+  endFrameReferences: z.boolean().default(false),
   /** What the climax is. Blank means the Story Architect decides. */
   climax: climaxField.optional(),
   /** Closing scenes after the climax. Absent means the automatic budget. */

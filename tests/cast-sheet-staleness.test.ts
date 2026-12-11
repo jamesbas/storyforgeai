@@ -38,6 +38,37 @@ const project = (wardrobeChanges?: Project["wardrobeChanges"]) =>
   ({ id: "p1", characterWardrobe: { c1: "a black silk slip" }, wardrobeChanges }) as unknown as Project;
 
 describe("cast sheet staleness", () => {
+  /**
+   * Krea drew "her face and its mirror reflection" as a second woman in the
+   * room. The rebuild is how an existing storyboard picks up the clause, so it
+   * has to arrive once and then settle.
+   */
+  it("states a mirror reflection is the person, once, after the headcount", () => {
+    const body =
+      "Medium shot. Mara stands at the sink, her face and its mirror reflection in the upper third. " +
+      "Exactly one person is in frame. Soft light.";
+    const s = scene("s1", 1, "");
+    const mirrored = { ...s, prompts: { ...s.prompts, startFramePrompt: body } } as Scene;
+    const timeline = wardrobeTimeline(project(), [mirrored], [MARA]);
+
+    const once = rebuiltPrompts(mirrored, [MARA], timeline.get("s1")).startFramePrompt;
+    expect(once).toContain(
+      "Exactly one person is in frame. The mirror shows Mara's own reflection, mirror-reversed inside " +
+      "the glass and bounded by the mirror's frame, with the same face, hair and clothing as Mara. Soft light.",
+    );
+    const settled = { ...mirrored, prompts: { ...mirrored.prompts, ...rebuiltPrompts(mirrored, [MARA], timeline.get("s1")) } } as Scene;
+    expect(sheetIsStale(settled, [MARA], timeline.get("s1"))).toBe(false);
+  });
+
+  it("adds nothing for a mirror with no one's reflection in it", () => {
+    const s = scene("s1", 1, "");
+    const plain = {
+      ...s,
+      prompts: { ...s.prompts, startFramePrompt: "Mara stands below the mirror cabinet. Exactly one person is in frame." },
+    } as Scene;
+    expect(rebuiltPrompts(plain, [MARA], undefined).startFramePrompt).not.toContain("reflection");
+  });
+
   it("is not stale when the appended text already matches", () => {
     const s = scene("s1", 1, SHEET);
     const timeline = wardrobeTimeline(project(), [s], [MARA]);

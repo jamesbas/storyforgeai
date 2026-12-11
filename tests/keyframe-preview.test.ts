@@ -37,10 +37,11 @@ afterEach(() => setWangpClient(new MockWangpClient()));
  * leaked into `attempts` would mask a finished clip.
  */
 
-async function seeded() {
+async function seeded(endFrameReferences?: boolean) {
   const project = await createProject({
     concept: "A keeper argues with his daughter about leaving the island.",
     requestedDurationSeconds: 40,
+    endFrameReferences,
   });
   return generateStoryboard(project.id);
 }
@@ -247,7 +248,7 @@ describe("rendering a single keyframe", () => {
     }
 
     async function withBankedStart(options: { optOut?: boolean; imageModel?: string } = {}) {
-      const seed = await seeded();
+      const seed = await seeded(true);
       const scene = seed.storyboard!.scenes[0]!;
       if (options.optOut) await updateSceneFraming(seed.project.id, scene.id, { endFrameReference: false });
       if (options.imageModel) await updateProjectModels(seed.project.id, { imageModel: options.imageModel });
@@ -289,7 +290,7 @@ describe("rendering a single keyframe", () => {
         return super.generate(settings);
       }
     }
-    const seed = await seeded();
+    const seed = await seeded(true);
     const scenes = seed.storyboard!.scenes;
 
     const first = await generateSceneMedia(seed.project.id, scenes[0]!.id);

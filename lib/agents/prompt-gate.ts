@@ -210,6 +210,15 @@ const GARMENT_CLAUSE = new RegExp(
 /** How a prompt introduces what somebody has on. */
 const WORN_CLAUSE = /\b(?:wearing|dressed in|clad in|clothed in)\s+([^.,;]+)/gi;
 
+/** An outfit with something on the upper body. */
+const COVERS_UPPER_BODY =
+  /\b(?:bras?|bralettes?|bikini|swimsuits?|lingerie|corsets?|bustiers?|bodysuits?|teddy|camisoles?|tops?|tank|tees?|t-?shirts?|shirts?|blouses?|polos?|henleys?|dress(?:es)?|sundress|gowns?|robes?|jackets?|coats?|blazers?|sweaters?|jumpers?|hoodies?|cardigans?|vests?|bodices?|halters?|tunics?|uniforms?|jumpsuits?|overalls|pajamas?|pyjamas?)\b/i;
+/** An outfit that is already topless, whatever else it lists. */
+const TOPLESS_OUTFIT = /\b(?:topless|shirtless|bare[-\s](?:chest(?:ed)?|breast(?:s|ed)?))\b/i;
+/** A frame saying the upper body is bare. */
+const UPPER_BODY_BARE =
+  /\b(?:topless|shirtless|bare[-\s]chested|bare[-\s]breasted|bare (?:breasts?|chest)|(?:bare|naked|nude|unclothed) (?:above|from) the (?:waist(?:band|line)?|hips)(?: up)?|(?:bare|naked|nude) to the waist|breasts? (?:bare|exposed))\b/i;
+
 /**
  * A nudity word the rest of the sentence then dresses.
  *
@@ -577,6 +586,14 @@ export function wardrobeConflicts(
         : /;\s*|\.\s+/)[0];
       if (!bare && /\b(?:fully |completely |totally |entirely )?(?:naked|nude|unclothed|undressed)\b/i.test(clause) &&
           !/\b(?:not|never|no longer)\s+(?:fully |completely )?(?:naked|nude|unclothed|undressed)/i.test(clause)) {
+        findings.push(`${name}: unauthorized undressing; approved wardrobe is ${outfit}.`);
+        break;
+      }
+      // Live: "in fitted blue denim jeans …, bare above the waistband" against
+      // an approved "jeans and a white tank top" was not a conflict, because
+      // only whole nudity was read, and the frame rendered her topless.
+      if (!bare && COVERS_UPPER_BODY.test(outfit) && !TOPLESS_OUTFIT.test(outfit) &&
+          UPPER_BODY_BARE.test(clause) && !/\b(?:not|never|no longer)\s+(?:topless|shirtless|bare)/i.test(clause)) {
         findings.push(`${name}: unauthorized undressing; approved wardrobe is ${outfit}.`);
         break;
       }

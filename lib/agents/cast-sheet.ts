@@ -27,6 +27,35 @@ type Bible = { characters: readonly { name: string; description: string }[] };
 const CHARACTER_MARKER = " Character continuity — ";
 const WARDROBE_MARKER = " Wardrobe continuity — ";
 
+/** A person's reflection, as opposed to light glancing off chrome. */
+const PERSON_REFLECTION =
+  /\b(?:(?:her|his|their|its)\s+(?:own\s+)?(?:mirror(?:ed)?\s+)?reflection|mirror(?:'s|\u2019s)?\s+reflect(?:ion|ed\s+(?:face|figure|image|body|self))|reflection\s+of\s+(?:her|him|them)|reflected\s+(?:face|figure|image|body|self))\b/i;
+const MIRROR_CLAUSE = /\bThe mirror shows [^.]*own reflection|\bEvery reflection appears inside the mirror's glass/;
+const HEADCOUNT_SENTENCE = /\bExactly [^.]*\bin frame\b[^.]*\./i;
+
+/**
+ * Say that a person's mirror reflection is them.
+ *
+ * Krea read "her face and its mirror reflection" beside "Exactly one person is
+ * in frame" as a second woman: standing in the room with no mirror around her,
+ * in a different top, both holding the same box. Stated positively, because an
+ * encoder has no operator for "not a second person", and placed after the
+ * headcount it qualifies. Only where a mirror is in the prompt at all, so a
+ * lamp's reflection in a window is left alone.
+ */
+function withMirrorReflection(body: string, owner: string | undefined): string {
+  if (MIRROR_CLAUSE.test(body) || !/\bmirror/i.test(body)) return body;
+  const names = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}['\u2019]s\\s+(?:own\\s+)?reflection\\b`, "u");
+  if (!PERSON_REFLECTION.test(body) && !(owner && names(owner).test(body))) return body;
+  const clause = owner
+    ? ` The mirror shows ${owner}'s own reflection, mirror-reversed inside the glass and bounded by the mirror's frame, with the same face, hair and clothing as ${owner}.`
+    : " Every reflection appears inside the mirror's glass, bounded by its frame, and shows the person in front of it mirror-reversed with the same face, hair and clothing.";
+  const headcount = HEADCOUNT_SENTENCE.exec(body);
+  if (!headcount) return `${body.trimEnd()}${clause}`;
+  const at = headcount.index + headcount[0].length;
+  return `${body.slice(0, at)}${clause}${body.slice(at)}`;
+}
+
 /**
  * Everything appended to one keyframe prompt for the people in it.
  *
@@ -63,12 +92,13 @@ export function composeFrameCast(args: {
     (visible === undefined || visible.some((v) => v.toLocaleLowerCase() === person.name.toLocaleLowerCase())) &&
     named(person.name));
   const castSize = Math.max(1, cast.length + storyHere.length);
+  const present = visible ?? [...cast.map((c) => c.name), ...storyHere.map((p) => p.name)].filter(named);
 
   // Complexion first, beside the name, for everyone the body already describes.
   // Someone it does not describe gets the whole sheet, which carries it. Where
   // the only mentions are possessive ("Leroy's forearm") there is no grammatical
   // place beside the name, so a one-line entry in the sheet carries it instead.
-  let body = args.body;
+  let body = withMirrorReflection(args.body, present.length === 1 ? present[0]!.trim() : undefined);
   const complexionNotes: string[] = [];
   const stateComplexion = (name: string, complexion: ReturnType<typeof complexionOf>) => {
     const next = withComplexionBesideName(body, name, complexion);

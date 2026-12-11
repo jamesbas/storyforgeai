@@ -49,11 +49,12 @@ beforeEach(() => {
   setWangpClient(client);
 });
 
-async function chained(): Promise<ProjectRecord> {
+async function chained(endFrameReferences?: boolean): Promise<ProjectRecord> {
   const created = await createProject({
     concept: "A keeper argues with his daughter about leaving the island.",
     requestedDurationSeconds: 60,
     sceneContinuity: "reuse_end_frame",
+    endFrameReferences,
   });
   return generateStoryboard(created.id);
 }
@@ -64,8 +65,8 @@ const sceneIdsOf = (record: ProjectRecord) => record.storyboard!.scenes.map((s) 
 const conditioned = () => client.calls.filter((call) => call.prompt.includes(REFERENCE_MARKER));
 
 describe("turning the end-frame reference off for one scene", () => {
-  it("conditions every scene by default, scene 1 on its own start frame", async () => {
-    const record = await chained();
+  it("conditions every scene when enabled, scene 1 on its own start frame", async () => {
+    const record = await chained(true);
     await generateProjectMediaPhased(record.project.id, sceneIdsOf(record));
 
     // Scene 1 edits its own opening; every later scene edits the frame it inherits.
@@ -77,7 +78,7 @@ describe("turning the end-frame reference off for one scene", () => {
   });
 
   it("withholds the image and the instruction from the chosen scene only", async () => {
-    const record = await chained();
+    const record = await chained(true);
     const sceneIds = sceneIdsOf(record);
     await updateSceneFraming(record.project.id, sceneIds[1]!, { endFrameReference: false });
 
@@ -92,7 +93,7 @@ describe("turning the end-frame reference off for one scene", () => {
   });
 
   it("applies on the scene-at-a-time path too", async () => {
-    const record = await chained();
+    const record = await chained(true);
     const sceneIds = sceneIdsOf(record);
     await generateSceneMedia(record.project.id, sceneIds[0]!);
     await updateSceneFraming(record.project.id, sceneIds[1]!, { endFrameReference: false });
@@ -108,7 +109,7 @@ describe("turning the end-frame reference off for one scene", () => {
    * the agent-generated scene — a regenerated storyboard would discard it.
    */
   it("survives regenerating the storyboard", async () => {
-    const record = await chained();
+    const record = await chained(true);
     const sceneId = sceneIdsOf(record)[1]!;
     await updateSceneFraming(record.project.id, sceneId, { endFrameReference: false });
 
@@ -116,9 +117,9 @@ describe("turning the end-frame reference off for one scene", () => {
     expect(regenerated.project.sceneEndFrameRefs?.[sceneId]).toBe(false);
   });
 
-  /** On is the default, so re-enabling drops the key rather than storing `true`. */
+  /** With references enabled for the project, a matching scene needs no override. */
   it("stores nothing once the scene is put back to matching", async () => {
-    const record = await chained();
+    const record = await chained(true);
     const sceneId = sceneIdsOf(record)[1]!;
 
     await updateSceneFraming(record.project.id, sceneId, { endFrameReference: false });
@@ -131,7 +132,7 @@ describe("turning the end-frame reference off for one scene", () => {
   });
 
   it("leaves the face-in-frame flag alone", async () => {
-    const record = await chained();
+    const record = await chained(true);
     const sceneId = sceneIdsOf(record)[1]!;
     await updateSceneFraming(record.project.id, sceneId, { subjectFaceVisible: false });
     await updateSceneFraming(record.project.id, sceneId, { endFrameReference: false });
@@ -151,7 +152,7 @@ describe("turning the end-frame reference off for one scene", () => {
 
   /** Scene ids embed the project id, so a stale key would silently strand it. */
   it("is rekeyed onto the copy's scenes", async () => {
-    const record = await chained();
+    const record = await chained(true);
     const sceneId = sceneIdsOf(record)[1]!;
     await updateSceneFraming(record.project.id, sceneId, { endFrameReference: false });
 
@@ -197,9 +198,9 @@ describe("a batch that starts mid-project", () => {
  * still this scene's start frame — and identity still gets its face-swap pass.
  */
 describe("withholding the carried frame for the whole project", () => {
-  it("sends no reference image on any scene", async () => {
+  it("sends no carried frame on any scene by default in a new project", async () => {
     const record = await chained();
-    await updateProjectModels(record.project.id, { endFrameReferences: false });
+    expect(record.project.endFrameReferences).toBe(false);
 
     client.calls.length = 0;
     await generateProjectMediaPhased(record.project.id, sceneIdsOf(record));
@@ -211,7 +212,6 @@ describe("withholding the carried frame for the whole project", () => {
   /** The join is what inheritance does, and inheritance is not what this controls. */
   it("still carries each scene's ending into the next scene's opening", async () => {
     const record = await chained();
-    await updateProjectModels(record.project.id, { endFrameReferences: false });
     await generateProjectMediaPhased(record.project.id, sceneIdsOf(record));
 
     const after = await getProjectRecord(record.project.id);
@@ -228,15 +228,14 @@ describe("withholding the carried frame for the whole project", () => {
   });
 
   it("lets a model that accepts no reference images render every scene", async () => {
-    const record = await chained();
+    const record = await chained(true);
     await updateProjectModels(record.project.id, { endFrameReferences: false });
 
     expect(sendsFrameReferences((await getProjectRecord(record.project.id)).project)).toBe(false);
   });
 
-  it("is on unless it is turned off", async () => {
+  it("keeps the carried reference on for legacy settings that did not store a choice", async () => {
     const record = await chained();
-    expect(record.project.endFrameReferences).toBeUndefined();
-    expect(sendsFrameReferences(record.project)).toBe(true);
+    expect(sendsFrameReferences({ ...record.project, endFrameReferences: undefined })).toBe(true);
   });
 });

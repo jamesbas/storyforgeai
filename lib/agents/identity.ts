@@ -12,12 +12,12 @@
  * trait the description does not state.
  */
 
-const PERSON_NOUN =
+export const PERSON_NOUN =
   "(?:man|woman|men|women|male|female|guy|girl|boy|person|gentleman|lady|teen(?:ager)?|" +
   "husband|wife|patron|stranger|lover|boyfriend|girlfriend|father|mother|dad|mom|mum|" +
   "grandfather|grandmother|grandpa|grandma)";
 
-const ETHNICITY =
+export const ETHNICITY =
   "(?:Black|White|Asian|East[- ]Asian|South[- ]Asian|Southeast[- ]Asian|Latino|Latina|Latinx|" +
   "Hispanic|African[- ]American|Afro[- ]Caribbean|African|Caribbean|Caucasian|Indian|Arab|" +
   "Middle[- ]Eastern|Mixed[- ]race|Biracial|Pacific[- ]Islander|Native[- ]American|Indigenous|" +
@@ -34,7 +34,7 @@ const ETHNIC_PERSON = new RegExp(
 );
 
 /** Words that say what colour skin is, as opposed to its texture. */
-const SKIN_COLOUR = new Set([
+export const SKIN_COLOUR: ReadonlySet<string> = new Set([
   "dark", "deep", "light", "pale", "fair", "olive", "tan", "tanned", "bronze", "bronzed",
   "brown", "black", "ebony", "espresso", "mahogany", "chestnut", "caramel", "golden",
   "porcelain", "ivory", "freckled", "ruddy", "rosy", "umber", "cocoa", "chocolate", "honey",

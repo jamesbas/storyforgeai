@@ -37,6 +37,7 @@ async function twoScenesCarryingTheSeam() {
     requestedDurationSeconds: 40,
     generationMode: "keyframes_only",
     sceneContinuity: "reuse_end_frame",
+    endFrameReferences: true,
   });
   const withStoryboard = await generateStoryboard(created.id);
   for (const scene of withStoryboard.storyboard!.scenes) {

@@ -189,6 +189,12 @@ export const IMAGE_PROMPT_SYSTEM =
   "The headcount is a sentence of its own and carries counts and role nouns only: " +
   "no appearance, clothing, pose or placement belongs in it. Describe and place " +
   "each person in their own separate sentence. " +
+  // Krea drew "her face and its mirror reflection" as a second woman standing
+  // in the room, in a different top, with no mirror around her.
+  "A mirror reflection is not a person and is not counted. When a frame shows someone's " +
+  "reflection, name the mirror and where it hangs, and describe the reflection as that same " +
+  "person seen inside the glass, framed by the mirror's edge, with the same face, hair and " +
+  "clothing — never as a figure standing beside them. " +
   // A three-hander written as a close-up rendered the first person described
   // and dropped the other two: the frame had nowhere to put them. The model
   // does not refuse an impossible framing, it just crops until the shot fits.

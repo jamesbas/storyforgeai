@@ -170,6 +170,21 @@ describe("a nude state with detail after it", () => {
   });
 });
 
+/** Live: the frame rendered her topless while her approved outfit had a top in it. */
+describe("a frame that bares an upper body the outfit covers", () => {
+  const prompt =
+    "Medium wide shot. TLBr3f stands at the sink in fitted blue denim jeans, bare above the waistband.";
+
+  it("is a conflict", () => {
+    expect(wardrobeConflicts(prompt, { TLBr3f: "jeans and a white tank top" })).toHaveLength(1);
+  });
+
+  it("is not one when the outfit leaves the upper body bare too", () => {
+    expect(wardrobeConflicts(prompt, { TLBr3f: "faded jeans" })).toEqual([]);
+    expect(wardrobeConflicts(prompt, { TLBr3f: "topless in faded jeans" })).toEqual([]);
+  });
+});
+
 /** Clothes lying on the floor are props in the frame, not an outfit somebody wears. */
 describe("garments that are off the body", () => {
   it("are not counted as invented clothing", () => {

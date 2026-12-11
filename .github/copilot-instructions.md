@@ -31,6 +31,23 @@ that a row dropped from the README still exists in the changelog unchanged.
 Skip the bump only for changes that alter nothing a user could observe — a typo in
 a comment, a test-only refactor. When in doubt, bump.
 
+## Keep published text G-rated
+
+The README, the CHANGELOG, commit messages and anything pushed to GitHub (pull
+request titles and descriptions, release notes, issue text) are public. Keep them
+suitable for a general audience **every time, without being asked**:
+
+- No adult content, sexual themes, nudity or explicit vocabulary — not in a log
+  row, a commit subject, or a quoted example.
+- Describe a fix in that area by its mechanics in neutral wording: "a keyframe
+  could stray from the character's set outfit", "a wardrobe conflict", "a garment
+  moved or removed" — not what the frame showed.
+- Before committing, reread the new log row, the commit message and any push or
+  PR description against this rule and reword anything that would not pass a
+  "G" rating.
+
+Code, comments, tests and the in-app Help page are not covered by this rule.
+
 ## Verification before committing
 
 Run all three and expect them clean:

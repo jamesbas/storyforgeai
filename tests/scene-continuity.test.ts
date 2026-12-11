@@ -23,12 +23,13 @@ import { DEFAULT_SCENE_CONTINUITY } from "@/lib/types";
  * append to it.
  */
 
-async function projectWithStoryboard(mode: SceneContinuityMode): Promise<ProjectRecord> {
+async function projectWithStoryboard(mode: SceneContinuityMode, endFrameReferences?: boolean): Promise<ProjectRecord> {
   const project = await createProject({
     concept: "A courier crosses a flooded city.",
     requestedDurationSeconds: 60,
     videoModel: "ltx2_22B",
     sceneContinuity: mode,
+    endFrameReferences,
   });
   return generateStoryboard(project.id);
 }
@@ -123,7 +124,7 @@ describe("scene continuity", () => {
     const client = new RequestRecordingClient();
     setWangpClient(client);
 
-    let record = await projectWithStoryboard("reuse_end_frame");
+    let record = await projectWithStoryboard("reuse_end_frame", true);
     record = await withContinuousSeams(record);
     const sceneOneEdit = record.storyboard!.scenes[0]!.prompts.endFrameEditPrompt;
     expect(sceneOneEdit).toMatch(/^Edit the supplied reference frame/);

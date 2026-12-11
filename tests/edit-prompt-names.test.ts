@@ -68,6 +68,7 @@ describe("an edit prompt written without the name", () => {
       concept: "Mara puts her cup on a wooden table.",
       requestedDurationSeconds: 40,
       sceneContinuity: "reuse_end_frame",
+      endFrameReferences: true,
       generationMode: "keyframes_only",
     });
     const bible = buildVisualBible(p);
@@ -107,6 +108,7 @@ describe("an edit prompt written without the name", () => {
       concept: "A keeper argues with his daughter.",
       requestedDurationSeconds: 40,
       sceneContinuity: "reuse_end_frame",
+      endFrameReferences: true,
     });
     const record = await generateStoryboard(p.id);
     const scene = record.storyboard!.scenes[0]!;

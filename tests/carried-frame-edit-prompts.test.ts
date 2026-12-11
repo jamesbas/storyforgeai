@@ -46,10 +46,10 @@ async function project(endFrameReferences?: boolean, requestedDurationSeconds = 
     concept: "Mara puts her ceramic cup on a wooden table in a quiet room.",
     requestedDurationSeconds,
     sceneContinuity: "reuse_end_frame",
+    endFrameReferences,
     generationMode: "keyframes_only",
   });
-  return endFrameReferences === undefined ? p :
-    (await updateProjectModels(p.id, { endFrameReferences })).project;
+  return endFrameReferences === undefined ? { ...p, endFrameReferences: undefined } : p;
 }
 
 async function authored(endFrameReferences?: boolean, options: {

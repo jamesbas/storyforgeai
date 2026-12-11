@@ -45,6 +45,7 @@ async function project(options: {
   faceSwap: boolean;
   scenes?: number;
   continuity?: "cut" | "reuse_end_frame" | "continue_video";
+  endFrameReferences?: boolean;
   qcEnabled?: boolean;
 }): Promise<ProjectRecord> {
   const character = await characterWithPhoto(options.faceSwap);
@@ -53,6 +54,7 @@ async function project(options: {
     requestedDurationSeconds: (options.scenes ?? 3) * 20,
     useCharacterLibrary: true,
     characterIds: [character.id],
+    endFrameReferences: options.endFrameReferences,
     ...(options.qcEnabled ? { qcEnabled: true } : {}),
     ...(options.continuity ? { sceneContinuity: options.continuity } : {}),
   });
@@ -212,14 +214,14 @@ describe("running a phased batch", () => {
 
     const cutClient = new RequestRecordingClient();
     setWangpClient(cutClient);
-    const cut = await project({ faceSwap: false, continuity: "cut" });
+    const cut = await project({ faceSwap: false, continuity: "cut", endFrameReferences: true });
     await generateProjectMediaPhased(cut.project.id, sceneIdsOf(cut));
     // Nothing is inherited across a cut, so no frame is ever a reference.
     expect(cutClient.prompts.filter((p) => p.includes("supplied reference frame"))).toHaveLength(0);
 
     const chainClient = new RequestRecordingClient();
     setWangpClient(chainClient);
-    const chained = await project({ faceSwap: false, continuity: "reuse_end_frame" });
+    const chained = await project({ faceSwap: false, continuity: "reuse_end_frame", endFrameReferences: true });
     await generateProjectMediaPhased(chained.project.id, sceneIdsOf(chained));
     // Every scene but the first inherits, and only those are conditioned.
     const conditioned = chainClient.prompts.filter((p) => p.includes("supplied reference frame"));

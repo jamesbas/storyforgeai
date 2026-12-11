@@ -1011,7 +1011,9 @@ export default function HelpPage() {
             you only set it once, and you can choose whether the change is already done when the
             scene opens or happens on screen within it. The Storyboard Artist will also propose one
             when the story clearly calls for it; anything you set by hand takes precedence and a
-            regeneration will not overwrite it.
+            regeneration will not overwrite it. A proposal that only restates the outfit already
+            worn — the same garments, no colour stated differently, no garment moved or removed — is
+            not recorded, so it cannot lift the rule that both frames wear the same clothes.
           </p>
           <p className={p}>
             <strong>Already changed</strong> is the safer setting: both frames show the new outfit
@@ -1126,7 +1128,10 @@ export default function HelpPage() {
             actually in. The Storyboard Artist records who is visible in each shot; where it has not
             (any storyboard generated before this existed), presence is read from the scene card —
             a character is in the shot if the card names them in its title, objective, beat, visual
-            description, action or dialogue.
+            description, action or dialogue. New projects use <strong>Description and face swap
+            only</strong> for keyframes. Choose <strong>Reference photograph</strong> in Project
+            Settings to send character photos to the image model. This does not change the separate
+            character photo settings for reference-mode video.
           </p>
           <p className={p}>
             A scene naming nobody from the cast gets no character description, no reference image and
@@ -1145,18 +1150,18 @@ export default function HelpPage() {
           <h3 className={h3}>Keeping a scene consistent with itself</h3>
           <p className={p}>
             A scene&apos;s start and end frames are two independent renders, so without help the model
-            reinvents anything the prompt does not pin down. Three things hold them together. The{" "}
-            <strong>end frame is rendered with its inherited start frame as the edit source</strong>, which
-            carries wardrobe, styling, location and lighting across while the prompt still drives the
-            change in framing and action. The <strong>Image Prompt agent</strong> is instructed to
+            reinvents anything the prompt does not pin down. With <strong>Show it the carried
+            frame</strong> enabled, the end frame can use its start frame as an edit source. This
+            carries wardrobe, styling, location and lighting across while the prompt still drives
+            the change in framing and action. The <strong>Image Prompt agent</strong> is instructed to
             name specific garments and repeat that wording in both frames rather than writing a vague
             placeholder. And a character&apos;s <strong>wardrobe</strong> field states the outfit
             outright.
           </p>
           <p className={p}>
-            A frame carried over from the scene before is always the reference. A scene that renders
-            or imports its <em>own</em> start frame — scene 1, or the scene after a cut — is shown
-            it only together with that scene&apos;s edit prompt, and only on an image model that
+            When enabled, the reference is usually a frame carried over from the scene before. A
+            scene that renders or imports its <em>own</em> start frame — scene 1, or the scene after
+            a cut — is shown it only with that scene&apos;s edit prompt and on an image model that
             accepts a source image. Shown its own start under the old &ldquo;match this frame&rdquo;
             instruction, an edit model handed the picture straight back and both keyframes came out
             identical; the edit prompt names what changes instead. If a pair still comes back too
@@ -1192,10 +1197,10 @@ export default function HelpPage() {
             none renders the first scene and is quietly substituted for every scene after it, taking
             its LoRAs with it. Project settings therefore offers the same choice for the whole
             project: <strong>Show it the carried frame</strong>, or{" "}
-            <strong>Prompt and face swap only</strong>, which keeps your pinned model and its LoRAs
-            on every scene. The join is unaffected either way — a scene&apos;s end frame is still
-            the next scene&apos;s start frame — so what you trade is the set and wardrobe matching
-            frame to frame for the look of the model you chose.
+            <strong>Prompt and face swap only</strong>, the default for new projects, which keeps
+            your pinned model and its LoRAs on every scene. The join is unaffected either way —
+            a scene&apos;s end frame is still the next scene&apos;s start frame. The trade-off is
+            less exact matching of set and wardrobe in exchange for keeping the look of your model.
           </p>
           <p className={p}>
             With <strong>Show it the carried frame</strong>, new or rewritten image prompts include
@@ -1883,7 +1888,9 @@ export default function HelpPage() {
             <li className={li}>
               For keyframes: open with shot size and camera height, state an explicit headcount,
               give each person their own sentence, choose a shot size that can hold everyone, and
-              anchor every named body part to the body it belongs to.
+              anchor every named body part to the body it belongs to. A mirror reflection is not
+              counted; it is described as the same person inside the glass, and a sentence saying
+              so follows the headcount.
             </li>
             <li className={li}>
               The project style and tone, appended automatically at render time, and each present
@@ -2208,6 +2215,14 @@ export default function HelpPage() {
             its own default. A frame that still lacks it, after a hand edit say, is flagged{" "}
             <code>identity_missing</code>, and the <em>Repair prompts</em> offer on the Storyboard
             screen adds it to older projects without a model call.
+          </p>
+          <p className={p}>
+            Those traits usually start in the concept. Where it gives people outside the cast a
+            skin tone or ethnicity — &ldquo;two Black robbers&rdquo; — the phrase is quoted to the
+            World Builder and Visual Bible, which must keep it in each of those people&apos;s
+            descriptions. If the Visual Bible drops it, it is asked once more. A character named or
+            described with the concept&apos;s own word for them (&ldquo;Robber 1&rdquo;) gets it
+            added if the second answer still leaves it out.
           </p>
         </section>
 

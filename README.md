@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.16** | 2026-12-11 | **People the concept describes keep their skin tone, an outfit restated in other words is no longer a costume change, and a mirror reflection stays the same person.** A skin tone or ethnicity the concept gives people outside the cast — "two Black robbers", "an Asian bartender" — is now quoted to the World Builder and Visual Bible and required in those people's descriptions. If the Visual Bible still leaves it out, it is asked once more, and a character whose name or description uses the concept's own word for them, such as "Robber 1", gets it added. Before, it could be lost between the concept and the keyframes, so those people rendered with whatever skin tone the image model defaulted to. When the Storyboard Artist rewrote a character's existing outfit in fuller words and declared it a change on screen, the scene lost the rule that both frames wear the same clothes, and an opening frame could stray from the outfit set for the project. The same garments, with no colour stated differently and no garment moved or removed, no longer count as a change. A keyframe prompt that drops part of a character's set outfit is now treated as a wardrobe conflict, and the prompt agent is asked to rewrite it. A keyframe showing someone's mirror reflection now says the reflection is that same person inside the mirror's glass, with the same face, hair and clothing, so the image model no longer draws a second, different person. For an existing project: rerun the core agents or regenerate the storyboard to rebuild the Visual Bible, remove a restated wardrobe change from its scene card, and use **Repair prompts** on the Storyboard screen to add the mirror wording to stored prompts. |
+| **3.15** | 2026-12-11 | **New projects keep the pinned image model by default.** Keyframes start on **Description and face swap only** for character likeness and **Prompt and face swap only** for closing frames, so neither character photos nor the carried frame require a reference-capable image model. The previous scene's ending can still become the next scene's opening. Both references can be enabled in Project Settings; existing projects and video settings are unchanged. |
 | **3.14** | 2026-12-10 | **A partly dressed character no longer loses the rest of their outfit for the rest of the project.** When a scene card described a character as only partly dressed, StoryForge recorded a wardrobe change to wearing nothing, which carried into every later scene and replaced the outfit set for the project. The garments the character was still meant to wear were then treated as clothing the model had invented: they were added to the negative prompt, removed from the keyframe prompt, and an extra wardrobe sentence was appended to keyframe prompts, even in shots with only one person in them. Partly dressed no longer counts as wearing nothing. The Storyboard screen's list of scenes whose action contradicts the outfit now lists such a scene only when the outfit covers what the card leaves uncovered, so it no longer offers to remove the whole outfit. An existing project keeps the change it already recorded: remove that wardrobe change from the scene where it was set, then regenerate the affected image prompts. **People the story introduced keep their appearance in keyframe prompts.** When a planning model wrote a character's look, clothes and actions into one visual-bible description, the character sheet appended to each keyframe lost the look: a sentence was thrown away whole for one clothing word, "wear" in "whisker-wear" or "shiny from wear" counted as clothing, and sentences saying what the person does were kept as if they were appearance. A bald man in suspenders was described only as "Approaches head-on at an unhurried pace…", and another only as "steps back with a satisfied nod". The sheet now keeps the appearance, drops only the clothing phrase rather than the sentence around it, and leaves out what the person does. An existing project picks this up through the Storyboard screen's **Repair prompts** banner, or when its image prompts are regenerated. |
 | **3.13** | 2026-12-10 | **Use WanGP's newest speed-ups from project Settings: accelerator profiles and H3 reference compression.** A new **Video speed-ups** section in a project's **Settings** lists the accelerator profiles WanGP publishes for the project's video model — its own recipes of accelerator LoRAs, step count and sampler, such as AnyFlow 2.0's four-step MiniMax H3 reference-mode profile — and applies the one you choose exactly as WanGP publishes it, including LoRAs that switch on and off from one step to the next, which StoryForge could not send before. Your style and character LoRAs still apply; accelerator LoRAs in your list (Lightning, Lightx2v, Turbo and the like) are left out while a profile is chosen, the video step count is not used, and changing the video model clears the profile. **Compress reference pictures** turns on WanGP's H3 reference compression, which leaves the flat and unchanging parts of the character photographs and frames out of the model's input for up to about twice as fast reference-mode clips; StoryForge turns WanGP's step skipping off for those clips, because WanGP cannot combine the two. Both appear only when WanGP offers them for the model — reference compression needs WanGP v21.10 or later, AnyFlow 2.0 v21.01 or later — so nothing changes on an older WanGP. Compare a scene before switching a long batch to either. |
 | **3.12** | 2026-12-10 | **Leaner planning requests, and a corrected system-prompt warning.** The World Builder, Director, Art Director, Visual Bible and Storyboard Artist now receive only each character's name, description and wardrobe. Face-swap prompts and reference-image and voice-sample file names no longer ride along on every call, where they used up context and gave the model nothing to plan with. The warning above **Settings → LM Studio system prompts** (and its Help page) no longer says the character library appends appearance to every scene: the prompt agents describe each visible character inline from the library, so appearance still does not belong in a system prompt. **Expand with AI** on the New Project form now follows your **Storyboard** system prompt and Storyboard stage model, the same as the agents that read the concept next; before, it ignored all three custom prompts. |
-| **3.11** | 2026-12-06 | **Corrected clothing prompting in keyframe prompts.** A wardrobe-correction sentence, meant only for the occasional frame that contradicted a scene's wardrobe, was showing up in almost every keyframe prompt. Ordinary words such as "coats", "suits" or "dress" used as verbs, clothing on waiters and other onlookers, and items described as missing ("no shoes") were all mistaken for wardrobe mistakes, and once one scene carried the sentence the model copied it into every scene after it. It is now added only when a frame really does put clothing on someone the scene's wardrobe doesn't dress, and it no longer carries over from one scene to the next. Regenerate a project's prompts to clear it from scenes written before this update. |
-| **3.10** | 2026-12-04 | **Trim the pauses out of your clips so scenes flow into each other, and start scene LoRA overrides from the storyboard's LoRAs.** WanGP clips often hold still for a beat as they start or before they end, so an assembled cut stuttered at every join. The Assembly page now has **Clip trims**: cut up to one second from the start and the end of every clip, in 0.05-second steps, or give a scene its own trim, which replaces the project trim for that scene until the scene is re-rendered — a new take starts untrimmed apart from the project trim. **Detect paused frames** scans each clip with ffmpeg and suggests a trim for every scene that holds still at either end — apply one suggestion or all of them, then save; nothing changes until you do. It needs `FFMPEG_ENABLED=true`, and its **Sensitivity** setting can also catch very slow movement or only near-frozen frames. **Preview** plays only the part of a clip that will be kept, each scene shows its length before and after trimming, and the page warns when the current cut was made with older settings. Trims apply the next time you assemble, and the cut gets shorter by what they remove. **Normalize loudness** brings the cut's audio to −14 LUFS, the level most streaming services play at. On the Storyboard screen, choosing **Override for this scene** in a scene's LoRAs panel now starts from the storyboard's LoRAs instead of an empty list, so you can add or swap one LoRA and keep the rest; **Pull in storyboard LoRAs** adds back any the scene is missing without changing the ones it has. Existing overrides are unchanged. |
 
 ---
 
@@ -69,18 +69,18 @@ recent updates are kept below — every release ever made is in
   with retry/regeneration, QC results, and human approval.
 - **Imported keyframes** — a scene's start or end frame can be supplied as an image
   file instead of rendered, for a picture you already have or a render you edited
-  outside the app. The clip, the end-frame reference and the next scene's
+  outside the app. The clip, the end-frame reference (when enabled) and the next scene's
   carried-over start frame all read the imported image. Regenerating a scene's media
   re-renders both frames and discards it; rebuilding only the clip keeps it.
 - **Character library** — reusable cast with up to four reference images each,
   a separable facial description that steps aside for a photo, and an optional
   face-swap pass over generated keyframes. Description, photograph and face swap
-  apply only to the scenes a character is actually in, and a project can decline
-  the photograph entirely and let the description and face swap carry the likeness.
-  Keyframes use the selected character's saved photos up to the resolved model's
-  capacity, reserving capacity for a carried frame when one is supplied. The carried
-  frame uses the model's Control Image input when available, separate from the
-  character-photo references; reference-only models receive it as their first reference.
+  apply only to scenes a character is in. New projects use **Description and face
+  swap only** for keyframes. With **Reference photograph** enabled in Project
+  Settings, keyframes use the selected character's saved photos up to the resolved
+  model's capacity, reserving capacity for a carried frame when one is supplied.
+  The carried frame uses the model's Control Image input when available, separate
+  from the character photos; reference-only models receive it as their first reference.
   An optional voice sample gives the character the same voice in every MiniMax H3
   reference-mode clip they speak in.
 - **Wardrobe timeline** — costume is a starting outfit rather than a constant.
@@ -88,10 +88,12 @@ recent updates are kept below — every release ever made is in
   outfit is a wardrobe state rather than an outfit itself, and people who were never pinned to the
   library can be dressed by name ("the two men").
 - **Scene continuity you can override** — a scene can start from the previous scene's
-  end frame, and that frame is handed to the end-frame render as a reference so
-  wardrobe, location and lighting carry across the seam. Scene 1, and a scene after a
-  cut, edit their own start frame instead — including one you import — when the image
-  model accepts a source image. The reference outranks the
+  end frame. New projects use **Prompt and face swap only**, so this join doesn't
+  require sending the frame back to the image model. Enable **Show it the carried
+  frame** in Project Settings to use that frame as a reference for the closing render
+  and help wardrobe, location and lighting carry across the seam. Scene 1 and a
+  scene after a cut can edit their own start frame instead, including one you import,
+  when the image model accepts a source image. The reference outranks the
   prompt, though, so **Match the carried-over frame** should be cleared on any scene
   whose end frame has to show something the reference does not already contain — a
   different part of the set, or a person who is not in it. Asked to walk two
@@ -1242,6 +1244,15 @@ describing them. A stated skin tone or ethnicity is required for everyone: a pro
 that describes someone by build and age alone has it placed beside the name, because
 an image model fills an unstated skin tone with its own default. A frame still missing
 it is flagged `identity_missing`, and **Repair prompts** fixes older projects.
+The concept is where such traits usually start: "two Black robbers" is quoted to the
+World Builder and Visual Bible, which must keep it in each robber's description. The
+Visual Bible is asked once more if it drops it, and a character named or described
+with the concept's own word ("Robber 1") gets it added.
+
+**A mirror reflection is the same person.** A keyframe that shows someone's reflection
+gets a sentence after its headcount saying the reflection is that person inside the
+mirror's glass, with the same face, hair and clothing. Without it, Krea drew the
+reflection as a second, different person standing in the room.
 
 **Face swap.** Optional per character. After each keyframe renders, an image-edit
 pass replaces the head in the generated frame with the head from the character's
@@ -1330,10 +1341,10 @@ start frame, so a shared frame is swapped only when **every** scene using it wan
 the swap. A missing correction can be applied by hand afterwards; a face invented
 in a frame nobody asked for cannot be taken back out.
 
-**A carried frame has to show everyone's head.** It is the only picture the next
-scene has of these people, and an edit model carries forward a person it can see
-while quietly deleting one it cannot — a man cropped at the neck in a carried
-frame was dropped from the scene that inherited him, and his stated wardrobe
+**When used as a reference, a carried frame has to show everyone's head.** It is
+the only picture the next scene has of these people. An edit model carries forward
+a person it can see while quietly deleting one it cannot — a man cropped at the
+neck in a carried frame was dropped from the scene that inherited him, and his stated wardrobe
 arrived on somebody else. The face swap cannot rescue that, since it can only
 correct a face that is in shot. So an end frame the next scene will inherit is
 asked for a frame wide enough to hold everyone, with every head inside it and

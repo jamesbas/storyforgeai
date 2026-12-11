@@ -519,14 +519,14 @@ export function foldWardrobeChanges(
   const wearing = new Map<string, string>();
   for (const character of cast) {
     const outfit = wardrobeOf(project, character);
-    if (outfit) wearing.set(character.id, sameOutfitKey(outfit));
+    if (outfit) wearing.set(character.id, outfit);
   }
 
   for (const draft of drafts) {
     const existing = merged[draft.id] ?? [];
     const byHand = existing.filter((change) => change.origin !== "story");
     const spokenFor = new Set(byHand.map(wardrobeKeyOf));
-    for (const change of byHand) wearing.set(wardrobeKeyOf(change), sameOutfitKey(change.wardrobe));
+    for (const change of byHand) wearing.set(wardrobeKeyOf(change), change.wardrobe);
     const fromStory = (draft.wardrobeChanges ?? []).flatMap<WardrobeChange>((proposed) => {
       const subject = proposed.character.trim();
       const wardrobe = proposed.newWardrobe.trim();
@@ -537,8 +537,9 @@ export function foldWardrobeChanges(
         ? { characterId: character.id, wardrobe, mode, origin: "story" }
         : { subject, wardrobe, mode, origin: "story" };
       if (spokenFor.has(wardrobeKeyOf(change))) return [];
-      if (wearing.get(wardrobeKeyOf(change)) === sameOutfitKey(wardrobe)) return [];
-      wearing.set(wardrobeKeyOf(change), sameOutfitKey(wardrobe));
+      const current = wearing.get(wardrobeKeyOf(change));
+      if (current !== undefined && restatesOutfit(current, wardrobe)) return [];
+      wearing.set(wardrobeKeyOf(change), wardrobe);
       return [change];
     });
 
@@ -555,6 +556,81 @@ export function foldWardrobeChanges(
 
 function sameOutfitKey(outfit: string): string {
   return outfit.toLocaleLowerCase().replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim();
+}
+
+const GARMENT_TOKEN = new RegExp(`^${GARMENT_WORD.source.replace(/\\b/g, "")}$`, "i");
+/**
+ * Not an outfit on their own, so `GARMENT_WORD` leaves them out — but adding a
+ * garter belt or heels is a visible change, not a restatement.
+ */
+const ACCESSORY_TOKEN =
+  /^(?:garters?|suspenders|belts?|heels|shoes|sneakers|trainers|boots|sandals|slippers|stockings|tights|socks|hats?|caps?|beanies?|scarf|scarves|gloves|ties?|necklaces?|earrings?|bracelets?|chokers?|bandanas?|masks?|sunglasses|glasses)$/i;
+const isOutfitToken = (token: string) => GARMENT_TOKEN.test(token) || ACCESSORY_TOKEN.test(token);
+const GARMENT_SYNONYM: Record<string, string> = {
+  tee: "t-shirt", tshirt: "t-shirt", pants: "trousers", slacks: "trousers",
+};
+const OUTFIT_COLOUR =
+  /^(?:black|white|grey|gray|red|blue|green|yellow|purple|pink|orange|brown|navy|cream|beige|tan|khaki|olive|ivory|maroon|burgundy|indigo|silver|gold|charcoal|crimson|teal|turquoise)$/i;
+
+/**
+ * Garments in an outfit, each with the colour stated for it.
+ *
+ * A garment word straight before another is a modifier — "denim jeans", "tank
+ * top" — so only the last of a run counts. Colours are read within the
+ * garment's own clause, so "white tank top and blue jeans" does not give the
+ * jeans a white.
+ */
+function garmentsOf(outfit: string): Map<string, string | undefined> {
+  const garments = new Map<string, string | undefined>();
+  for (const clause of outfit.toLocaleLowerCase().split(/[,;.:()\u2014\u2013]|\band\b|\bwith\b|\bover\b|\bunder\b/)) {
+    const tokens = clause.match(/[a-z]+(?:-[a-z]+)*/g) ?? [];
+    let colour: string | undefined;
+    tokens.forEach((token, index) => {
+      if (OUTFIT_COLOUR.test(token)) colour = token === "gray" ? "grey" : token;
+      if (!isOutfitToken(token) || isOutfitToken(tokens[index + 1] ?? "")) return;
+      const base = ACCESSORY_TOKEN.test(token) && !/glasses$/.test(token)
+        ? token.replace(/ves$/, "f").replace(/s$/, "")
+        : token;
+      const garment = GARMENT_SYNONYM[base.replace(/-/g, "")] ?? base;
+      garments.set(garment, colour ?? garments.get(garment));
+      colour = undefined;
+    });
+  }
+  return garments;
+}
+
+/** Wording that leaves part of the body uncovered or a garment out of place. */
+const OUTFIT_EXPOSURE =
+  /\b(?:topless|shirtless|bottomless|bare[-\s](?:breasts?|breasted|chest(?:ed)?|buttocks|ass|bottom)|nipples?|breasts?\s+(?:bare|exposed|out|visible|free)|naked|nude|undressed|unbuttoned|unzipped|unhooked|unfastened|undone|lowered|removed|open(?:ed)?|(?:pulled|pushed|hiked|rolled|yanked|tugged|slipped)\s+(?:down|up|aside|off|open)|around\s+(?:her|his|their)\s+(?:ankles|knees|thighs))\b|(?<![\w-])off(?![\w-])/gi;
+
+function exposureTerms(outfit: string): Set<string> {
+  return new Set((outfit.toLocaleLowerCase().match(OUTFIT_EXPOSURE) ?? []).map((term) => term.replace(/\s+/g, " ")));
+}
+
+/**
+ * Whether a proposed outfit is the one already worn, in other words.
+ *
+ * The Storyboard Artist rewrites the opening outfit in its own fuller words and
+ * declares it a change — live, "jeans and a white tank top" came back as "fitted
+ * blue denim jeans … and a white thin-cotton jersey tank top now pulled on",
+ * marked as happening on screen. That made the scene a costume change, which
+ * lifts the rule that both frames wear the same clothes, and the opening frame
+ * was written with her top not yet on. Same garments, no colour stated
+ * differently and nothing newly uncovered is the same outfit.
+ */
+export function restatesOutfit(current: string, proposed: string): boolean {
+  if (sameOutfitKey(current) === sameOutfitKey(proposed)) return true;
+  if (isNudeState(current) || isNudeState(proposed)) return false;
+  const was = garmentsOf(current);
+  const now = garmentsOf(proposed);
+  if (!was.size || was.size !== now.size) return false;
+  for (const [garment, colour] of now) {
+    if (!was.has(garment)) return false;
+    const before = was.get(garment);
+    if (colour && before && colour !== before) return false;
+  }
+  const exposedBefore = exposureTerms(current);
+  return [...exposureTerms(proposed)].every((term) => exposedBefore.has(term));
 }
 
 function sameChanges(a: readonly WardrobeChange[], b: readonly WardrobeChange[]): boolean {

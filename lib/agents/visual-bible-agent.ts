@@ -3,6 +3,14 @@ import { buildVisualBible } from "@/lib/agents/mock-agents";
 import { castSystemDirective } from "@/lib/agents/cast";
 import { plainClothing } from "@/lib/agents/clothing-wording";
 import { conceptVisualsDirective, conceptVisualsPayload } from "@/lib/agents/concept-visuals";
+import {
+  conceptPeople,
+  conceptPeopleDirective,
+  conceptPeoplePayload,
+  conceptPeopleRepairDirective,
+  missingConceptPeople,
+  withConceptPeople,
+} from "@/lib/agents/concept-people";
 import { planningCast, planningProject, precedenceDirective } from "@/lib/agents/creative-context";
 import { planningPayloadOutline } from "@/lib/agents/segment-windows";
 import { executeArtifact, providerCall } from "@/lib/agents/provenance";
@@ -30,17 +38,26 @@ export async function visualBibleAgent(
   provider: PlanningProvider | null,
 ): Promise<VisualBible> {
   const cast = ctx.cast ?? [];
+  const people = conceptPeople(ctx.project.concept, cast.map((c) => c.name));
 
   // The plan documents are handed over with their per-scene entries condensed:
   // this writes one project-level bible, and the full maps grow with the piece.
   const conceptVisuals = conceptVisualsPayload(ctx.conceptVisuals);
+  const conceptPeopleQuoted = conceptPeoplePayload(people);
   const user = JSON.stringify({
     project: planningProject(ctx.project),
     brief: ctx.brief,
     cast: planningCast(cast),
     plans: planningPayloadOutline(ctx.plans),
     ...(conceptVisuals ? { conceptVisuals } : {}),
+    ...(conceptPeopleQuoted ? { conceptPeople: conceptPeopleQuoted } : {}),
   });
+  const system =
+    VISUAL_BIBLE_SYSTEM +
+    castSystemDirective(cast) +
+    precedenceDirective(cast, ctx.plans) +
+    conceptVisualsDirective(ctx.conceptVisuals) +
+    conceptPeopleDirective(people);
 
   const { value, execution } = await executeArtifact<VisualBible>({
     artifact: "visual_bible",
@@ -51,22 +68,36 @@ export async function visualBibleAgent(
     provider,
     onExecution: ctx.onExecution,
     llm: provider
-      ? providerCall(
-          provider,
-          VISUAL_BIBLE_SYSTEM +
-            castSystemDirective(cast) +
-            precedenceDirective(cast, ctx.plans) +
-            conceptVisualsDirective(ctx.conceptVisuals),
-          user,
-          visualBibleSchema,
-          { systemPromptScope: "storyboard" },
-        )
+      ? async () => {
+          const options = { systemPromptScope: "storyboard" as const };
+          const first = await providerCall(provider, system, user, visualBibleSchema, options)();
+          if (!first.ok) return first;
+          const missing = missingConceptPeople(people, first.value.characters, cast);
+          if (!missing.length) return first;
+          // One retry naming what was dropped. A local model told the rule once
+          // in a long system prompt drops it; told which phrase it lost, it
+          // puts it back.
+          const retried = await providerCall(
+            provider,
+            system + conceptPeopleRepairDirective(missing),
+            `${user}\nPrevious answer to rewrite:\n${JSON.stringify(first.value)}`,
+            visualBibleSchema,
+            options,
+          )();
+          return retried.ok &&
+            missingConceptPeople(people, retried.value.characters, cast).length < missing.length
+            ? retried
+            : first;
+        }
       : undefined,
     fallback: () => buildVisualBible(ctx.project, cast, ctx.plans),
   });
 
   return execution.source === "llm"
-    ? withPinnedCast(withPlainClothing({ ...value, projectId: ctx.project.id }, cast), cast)
+    ? withPinnedCast(
+        withConceptPeople(withPlainClothing({ ...value, projectId: ctx.project.id }, cast), people, cast),
+        cast,
+      )
     : value;
 }
 

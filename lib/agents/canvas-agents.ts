@@ -25,6 +25,7 @@ import { repairVariantSet, type VariantSetRepair } from "@/lib/agents/variant-se
 import { executeArtifact, providerCall, type ExecutionCollector } from "@/lib/agents/provenance";
 import { BUILDER_VERSION, PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
 import { conceptVisualsDirective, conceptVisualsPayload } from "@/lib/agents/concept-visuals";
+import { conceptPeople, conceptPeopleDirective, conceptPeoplePayload } from "@/lib/agents/concept-people";
 import { explicitnessDirective } from "@/lib/agents/explicitness";
 import { cameraContinuityDirective } from "@/lib/agents/continuity";
 import { withSegmentGapsFilled } from "@/lib/agents/segment-gaps";
@@ -323,12 +324,15 @@ export async function worldBuilderAgent(
   ctx: CanvasContext = {},
 ): Promise<WorldBible> {
   const conceptVisuals = conceptVisualsPayload(ctx.conceptVisuals);
+  const people = conceptPeople(project.concept, (ctx.cast ?? []).map((c) => c.name));
+  const conceptPeopleQuoted = conceptPeoplePayload(people);
   const user = JSON.stringify({
     project: planningProject(project),
     selectedDirection: directionOf(ctx.selectedVariant),
     cast: planningCast(ctx.cast ?? []),
     storyPlan: ctx.storyPlan,
     ...(conceptVisuals ? { conceptVisuals } : {}),
+    ...(conceptPeopleQuoted ? { conceptPeople: conceptPeopleQuoted } : {}),
   });
 
   const { value } = await executeArtifact<WorldBible>({
@@ -344,7 +348,8 @@ export async function worldBuilderAgent(
           provider,
           WORLD_BUILDER_SYSTEM +
             castSystemDirective(ctx.cast ?? []) +
-            conceptVisualsDirective(ctx.conceptVisuals),
+            conceptVisualsDirective(ctx.conceptVisuals) +
+            conceptPeopleDirective(people),
           user,
           worldBibleSchema,
           { systemPromptScope: "agentic_canvas" },

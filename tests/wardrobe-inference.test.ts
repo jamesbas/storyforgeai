@@ -165,6 +165,39 @@ describe("a model that restates the outfit it was already given", () => {
     );
     expect(folded.wardrobeChanges).toEqual({});
   });
+
+  /**
+   * Live: a "getting dressed" scene restated the project's outfit in fuller
+   * words as an on-screen change, which lifted the same-clothes rule, and the
+   * opening frame was written with her top not yet on.
+   */
+  it("recognises the same outfit in other words, even when depicted on screen", () => {
+    const dressed = { ...TLB, wardrobe: "jeans and a white tank top" } as Character;
+    const folded = foldWardrobeChanges(project(), [{
+      id: "p-scene-001",
+      wardrobeChanges: [{
+        character: "TLBr3f",
+        newWardrobe:
+          "Fitted blue denim jeans buttoned closed under her belly, and a white thin-cotton jersey tank top " +
+          "now pulled on with its straps over both shoulders \u2014 bare arms and belly uncovered above the waistband.",
+        depictedOnScreen: true,
+      }],
+    }], [dressed]);
+    expect(folded.wardrobeChanges).toEqual({});
+  });
+
+  it.each([
+    ["a different colour", "jeans and a black tank top"],
+    ["something added", "jeans, a white tank top and a denim jacket"],
+    ["something uncovered", "jeans and a white tank top pulled down to her waist"],
+  ])("still records %s", (_label, newWardrobe) => {
+    const dressed = { ...TLB, wardrobe: "jeans and a white tank top" } as Character;
+    const folded = foldWardrobeChanges(project(), [{
+      id: "p-scene-001",
+      wardrobeChanges: [{ character: "TLBr3f", newWardrobe, depictedOnScreen: true }],
+    }], [dressed]);
+    expect(folded.wardrobeChanges?.["p-scene-001"]).toHaveLength(1);
+  });
 });
 
 describe("the cast sheet and a prompt that says the character is naked", () => {

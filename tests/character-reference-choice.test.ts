@@ -59,7 +59,7 @@ const pngFile = () =>
       PIXEL.buffer.slice(PIXEL.byteOffset, PIXEL.byteOffset + PIXEL.byteLength),
   }) as unknown as File;
 
-async function pokerProject(env: Env, useRefs: boolean) {
+async function pokerProject(env: Env, useCharacterReferenceImages?: boolean) {
   const character = await env.characters.createCharacter({
     name: "Mara",
     description: "A woman in her fifties.",
@@ -70,10 +70,11 @@ async function pokerProject(env: Env, useRefs: boolean) {
   const project = await env.projects.createProject({
     concept: "Four men play poker while Mara watches from the doorway.",
     requestedDurationSeconds: 40,
+    generationMode: "keyframes_only",
     useCharacterLibrary: true,
     characterIds: [character.id],
+    useCharacterReferenceImages,
   });
-  await env.projects.updateProjectModels(project.id, { useCharacterReferenceImages: useRefs });
   await env.projects.generateStoryboard(project.id);
   return env.projects.getProjectRecord(project.id);
 }
@@ -93,9 +94,9 @@ async function refsSent(env: Env, record: Awaited<ReturnType<typeof pokerProject
 }
 
 describe("choosing how a likeness reaches the frame", () => {
-  it("stores the choice and leaves it editable", async () => {
+  it("stores the description-only default and leaves it editable", async () => {
     const env = await isolated();
-    const record = await pokerProject(env, false);
+    const record = await pokerProject(env);
     expect(record.project.useCharacterReferenceImages).toBe(false);
 
     await env.projects.updateProjectModels(record.project.id, {
@@ -105,31 +106,14 @@ describe("choosing how a likeness reaches the frame", () => {
     expect(back.project.useCharacterReferenceImages).toBe(true);
   });
 
-  /** Absent means the behaviour every project had before the choice existed. */
-  it("defaults to sending the photograph", async () => {
-    const env = await isolated();
-    const project = await env.projects.createProject({
-      concept: "A quiet street.",
-      requestedDurationSeconds: 20,
-    });
-    const record = await env.projects.getProjectRecord(project.id);
-    expect(record.project.useCharacterReferenceImages).toBeUndefined();
-  });
-
-  /**
-   * The point of the setting: with it off, nothing of hers reaches the frame to
-   * bleed onto the people beside her. Compared rather than matched by filename,
-   * because a scene frame is also a reference and only the count separates them
-   * reliably.
-   */
-  it("stops sending the photograph when the choice is off", async () => {
+  it("sends a character photo to the keyframes only when opted in", async () => {
     const withRefs = await isolated();
     const on = await refsSent(withRefs, await pokerProject(withRefs, true));
     expect(on.length).toBeGreaterThan(0);
 
     const without = await isolated();
-    const off = await refsSent(without, await pokerProject(without, false));
-    expect(off.length).toBeLessThan(on.length);
+    const off = await refsSent(without, await pokerProject(without));
+    expect(off).toEqual([]);
   });
 
   /**
@@ -158,6 +142,7 @@ describe("choosing how a likeness reaches the frame", () => {
       requestedDurationSeconds: 20,
       useCharacterLibrary: true,
       characterIds: [mara.id, dane.id],
+      useCharacterReferenceImages: true,
     });
     const built = await env.projects.generateStoryboard(project.id);
     const scene = built.storyboard!.scenes[0]!;
@@ -214,6 +199,7 @@ describe("choosing how a likeness reaches the frame", () => {
       requestedDurationSeconds: 20,
       useCharacterLibrary: true,
       characterIds: [mara.id, dane.id],
+      useCharacterReferenceImages: true,
     });
     const built = await env.projects.generateStoryboard(project.id);
     const scene = built.storyboard!.scenes[0]!;
@@ -261,6 +247,7 @@ describe("choosing how a likeness reaches the frame", () => {
       requestedDurationSeconds: 20,
       useCharacterLibrary: true,
       characterIds: [mara.id],
+      useCharacterReferenceImages: true,
     });
     const built = await env.projects.generateStoryboard(project.id);
 
@@ -337,6 +324,7 @@ async function fourPhotoProject(modelType: string, options: { maxItems?: number;
     concept: "Mara sits at a wooden table and sets down a cup.",
     requestedDurationSeconds: 40, generationMode: "keyframes_only", sceneContinuity: "reuse_end_frame",
     useCharacterLibrary: true, characterIds: [mara.id], imageModel: modelType,
+    useCharacterReferenceImages: true, endFrameReferences: true,
   });
   const record = await env.projects.generateStoryboard(project.id);
   const ids = record.storyboard!.scenes.map((scene) => scene.id);

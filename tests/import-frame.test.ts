@@ -52,12 +52,13 @@ function upload(type = "image/png", bytes = new Uint8Array([137, 80, 78, 71])): 
 
 const sceneIdsOf = (record: ProjectRecord) => record.storyboard!.scenes.map((s) => s.id);
 
-async function chained(concept: string) {
+async function chained(concept: string, endFrameReferences?: boolean) {
   const { projects, media } = await isolated();
   const created = await projects.createProject({
     concept,
     requestedDurationSeconds: 60,
     sceneContinuity: "reuse_end_frame",
+    endFrameReferences,
   });
   const record = await projects.generateStoryboard(created.id);
   return { projects, media, projectId: created.id, sceneIds: sceneIdsOf(record) };
@@ -70,7 +71,7 @@ describe("importing a keyframe", () => {
    * fresh picture of somebody else.
    */
   it("previews scene 1's end frame as an edit of an imported start frame", async () => {
-    const { media, projectId, sceneIds } = await chained("A lighthouse keeper repaints the lamp room.");
+    const { media, projectId, sceneIds } = await chained("A lighthouse keeper repaints the lamp room.", true);
     const { MockWangpClient } = await import("@/lib/wangp/mock-client");
     const { setWangpClient } = await import("@/lib/wangp/factory");
     await media.generateSceneMedia(projectId, sceneIds[0]!);
