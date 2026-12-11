@@ -32,4 +32,7 @@ docs/quality-assessment/
 .schemaprobe.ts
 .commitmsg
 
+# local LLM benchmarks (LM Studio vs Wan2GP's engine): machine-specific, kept local
+scripts/bench/
+
 .next-e2e-degraded
