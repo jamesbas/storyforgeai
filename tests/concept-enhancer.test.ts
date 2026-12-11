@@ -171,3 +171,58 @@ describe("conceptWordTarget", () => {
     expect(conceptWordTarget(600)).toEqual({ minimum: 300, maximum: 500 });
   });
 });
+
+/**
+ * Live: "There are two black robbers waiting for her" came back as "two
+ * robbers are already waiting", and everything downstream reads only the
+ * expanded concept.
+ */
+describe("a skin tone the concept states", () => {
+  const robbers: EnhanceConceptInput = {
+    ...input,
+    concept: "TLBr3f walks into her bedroom. There are two black robbers waiting for her. They take her purse and run.",
+  };
+  const DROPPED =
+    "TLBr3f comes inside and walks straight into her bedroom, unaware that two robbers are already waiting " +
+    "between the closet and the window. One is thirty-five and muscular; the other is twenty-five and keeps " +
+    "glancing at the door. The older man blocks the doorway while his partner snatches her purse off the bed, " +
+    "and both men run out through the house, leaving the front door open behind them as she watches.";
+
+  function sequence(...answers: string[]) {
+    const calls: { system: string; user: string }[] = [];
+    const provider = {
+      name: "fake",
+      generateJson: async () => null,
+      generate: async (system: string, user: string) => {
+        calls.push({ system, user });
+        return { ok: true, value: { concept: answers[Math.min(calls.length - 1, answers.length - 1)]! }, provider: "fake" };
+      },
+    } as unknown as PlanningProvider;
+    return { provider, calls };
+  }
+
+  it("is quoted to the model as something to keep", async () => {
+    const { provider, calls } = sequence(DROPPED.replace("two robbers", "two Black robbers"));
+    await enhanceConcept(robbers, provider);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.system).toContain('"two black robbers"');
+    expect(JSON.parse(calls[0]!.user).conceptPeople).toEqual(["two black robbers"]);
+  });
+
+  it("is asked for again when dropped, and put back beside the role word if dropped twice", async () => {
+    const { provider, calls } = sequence(DROPPED, DROPPED);
+    const result = await enhanceConcept(robbers, provider);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.system).toContain('The previous answer dropped what the note says about "two black robbers"');
+    expect(result).toEqual({ ok: true, concept: DROPPED.replace("two robbers", "two Black robbers") });
+  });
+
+  it("is reported rather than guessed when the concept only says 'man'", async () => {
+    const { provider } = sequence(DROPPED, DROPPED);
+    const result = await enhanceConcept(
+      { ...robbers, concept: "TLBr3f walks into her bedroom where a Black man waits. He takes her purse and runs." },
+      provider,
+    );
+    expect(result.ok === false && result.reason).toMatch(/dropped what your concept says about "a Black man"/);
+  });
+});

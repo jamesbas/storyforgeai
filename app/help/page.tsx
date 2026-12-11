@@ -208,7 +208,11 @@ export default function HelpPage() {
             escalation or a turn, and a visibly changed ending sized to the running time. It may add
             compatible connective details, but not names, brands, dialogue, a separate subplot,
             moral, camera direction or a new outcome. A short paraphrase is rejected rather than
-            offered as an expansion. The result appears underneath as a suggestion: nothing changes
+            offered as an expansion. A skin tone or ethnicity you give someone — &ldquo;two Black
+            robbers&rdquo; — is quoted to the model as something to keep. If the expansion drops it,
+            the model is asked once more, and if it is still missing it is put back beside your own
+            word for those people. Where you only wrote &ldquo;man&rdquo; or &ldquo;woman&rdquo;,
+            which does not say who in the expansion is meant, you are told instead. The result appears underneath as a suggestion: nothing changes
             until you press <em>Use this</em>, and <em>Keep mine</em> discards it. It needs a planning
             model configured; without one the button says so rather than failing quietly.
           </p>

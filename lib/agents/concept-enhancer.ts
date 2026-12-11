@@ -2,6 +2,14 @@ import { z, type ZodType, type ZodTypeDef } from "zod";
 import type { GenerateOptions, PlanningProvider } from "@/lib/agents/llm/provider";
 import type { EnhanceConceptInput } from "@/lib/schemas/intake";
 import { CREATIVE_MODE_DOCS } from "@/lib/presets";
+import {
+  conceptPeople,
+  conceptPeopleDirective,
+  conceptPeoplePayload,
+  droppedConceptPeople,
+  restoreConceptPeople,
+  type ConceptPeople,
+} from "@/lib/agents/concept-people";
 
 /**
  * No `.min()` or `.max()` here, deliberately.
@@ -62,6 +70,9 @@ export const CONCEPT_ENHANCER_SYSTEM = [
   "Preserve the writer's story:",
   "- Every concrete thing already in the note is a decision, not a suggestion: subjects, setting,",
   "  period, relationships, objects, events, outcome, genre, intensity and maturity level.",
+  "- That includes how the people look: keep every skin tone, ethnicity, age and build the note",
+  "  gives someone, in the same words and beside the word for that person. Never drop one to",
+  "  shorten or smooth a sentence.",
   "- Never contradict the premise or quietly correct it, however odd it seems.",
   "- Do not sanitize, euphemize, moralize, or make the premise safer or more conventional. Match",
   "  the supplied tone and audience while remaining direct and specific.",
@@ -225,6 +236,10 @@ export async function enhanceConcept(
   }
 
   const targetWords = conceptWordTarget(input.requestedDurationSeconds);
+  // Live: "two black robbers" came back as "two robbers", and every agent after
+  // this reads only the expanded concept, so the trait was gone for good.
+  const people = fromImages ? [] : conceptPeople(input.concept);
+  const peopleQuoted = conceptPeoplePayload(people);
 
   // The vision model only reads; the planning model writes from what it read.
   let reading: string | undefined;
@@ -245,6 +260,7 @@ export async function enhanceConcept(
     ...(input.audience ? { audience: input.audience } : {}),
     creativeMode: input.creativeMode,
     creativeModeGuidance: CREATIVE_MODE_DOCS[input.creativeMode],
+    ...(peopleQuoted ? { conceptPeople: peopleQuoted } : {}),
   });
 
   const base = fromImages
@@ -252,7 +268,7 @@ export async function enhanceConcept(
     : images.length
       ? CONCEPT_ENHANCER_SYSTEM + "\n" + CONCEPT_ENHANCER_VISUAL
       : CONCEPT_ENHANCER_SYSTEM;
-  const system = reading ? base + "\n" + CONCEPT_READING_NOTE : base;
+  const system = (reading ? base + "\n" + CONCEPT_READING_NOTE : base) + conceptPeopleDirective(people);
   // The expanded concept is what Intake and the Story Architect read next, so the
   // writer carries the same custom policy they do. The reader below stays
   // unscoped: it only describes pictures, and a story policy invites invention.
@@ -261,10 +277,59 @@ export async function enhanceConcept(
     ...(images.length && !reading ? { images } : {}),
   };
 
-  const result = await run(provider, system, user, enhancedConceptSchema, callOptions, "planning model");
-  if (!result.ok) return result;
+  const first = await run(provider, system, user, enhancedConceptSchema, callOptions, "planning model");
+  if (!first.ok) return first;
+  const firstChecked = checkExpansion(first.value.concept, input, targetWords, fromImages);
+  const dropped = firstChecked.ok ? droppedConceptPeople(people, firstChecked.concept) : [];
+  if (!firstChecked.ok || !dropped.length) return firstChecked;
 
-  const concept = result.value.concept.trim();
+  // One retry naming the phrase that was lost. If that also drops it, the
+  // concept's own word for those people is where it goes back.
+  const retried = await run(
+    provider,
+    system + droppedPeopleDirective(dropped),
+    `${user}\nPrevious answer to rewrite:\n${JSON.stringify({ concept: firstChecked.concept })}`,
+    enhancedConceptSchema,
+    callOptions,
+    "planning model",
+  );
+  const retryChecked = retried.ok ? checkExpansion(retried.value.concept, input, targetWords, fromImages) : retried;
+  const best = retryChecked.ok &&
+    droppedConceptPeople(people, retryChecked.concept).length <= dropped.length
+    ? retryChecked.concept
+    : firstChecked.concept;
+  const restored = restoreConceptPeople(best, people);
+  if (restored.missing.length) {
+    return {
+      ok: false,
+      reason: `The planning model dropped what your concept says about ${
+        restored.missing.map((person) => `"${person.phrase}"`).join(", ")
+      }. Try again, or keep your own concept.`,
+    };
+  }
+  if (restored.text.length > MAX_CONCEPT_CHARS) {
+    return { ok: false, reason: "The planning model returned more text than the concept field holds." };
+  }
+  return { ok: true, concept: restored.text };
+}
+
+function droppedPeopleDirective(dropped: readonly ConceptPeople[]): string {
+  return (
+    `\n\nThe previous answer dropped what the note says about ${
+      dropped.map((person) => `"${person.phrase}"`).join(", ")
+    }. Rewrite it so those people are described with that trait, beside the word for them, ` +
+    "exactly as the note states it. Change nothing else."
+  );
+}
+
+/** The checks every answer must pass before it is offered to the writer. */
+function checkExpansion(
+  raw: string,
+  input: EnhanceConceptInput,
+  targetWords: { minimum: number; maximum: number },
+  fromImages: boolean,
+): ConceptEnhancement {
+  const concept = raw.trim();
   if (!concept) return { ok: false, reason: "The planning model returned an empty answer." };
   if (concept.length > MAX_CONCEPT_CHARS) {
     return { ok: false, reason: "The planning model returned more text than the concept field holds." };

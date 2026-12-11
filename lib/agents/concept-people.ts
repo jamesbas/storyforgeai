@@ -244,3 +244,44 @@ export function withConceptPeople<B extends { characters: { name: string; descri
   });
   return changed ? { ...bible, characters } : bible;
 }
+
+const sameTrait = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
+
+/**
+ * The concept's phrases a rewrite of the concept no longer carries.
+ *
+ * Kept when the rewrite gives anyone the same trait beside a word for a person
+ * — "two Black robbers" may come back as "two Black men" — or states the same
+ * skin colour in its own words.
+ */
+export function droppedConceptPeople(people: readonly ConceptPeople[], text: string): ConceptPeople[] {
+  if (!people.length) return [];
+  const now = conceptPeople(text);
+  return people.filter((person) =>
+    !now.some((kept) => sameTrait(kept.trait, person.trait)) &&
+    !(person.complexion.skin && conveysComplexion(text, { ...person.complexion, ethnicity: undefined })));
+}
+
+/**
+ * Put a dropped trait back beside the first mention of the concept's own word
+ * for those people: "two robbers" becomes "two Black robbers".
+ *
+ * Only for a role word. "Man" or "woman" does not say which person in the
+ * rewrite the concept meant, so those are returned as still missing.
+ */
+export function restoreConceptPeople(
+  text: string,
+  people: readonly ConceptPeople[],
+): { text: string; missing: ConceptPeople[] } {
+  let next = text;
+  const missing: ConceptPeople[] = [];
+  for (const person of droppedConceptPeople(people, text)) {
+    const mention = PERSON_ONLY.test(person.role) ? null : roleMention(person.role).exec(next);
+    if (!mention) {
+      missing.push(person);
+      continue;
+    }
+    next = `${next.slice(0, mention.index)}${person.trait} ${next.slice(mention.index)}`;
+  }
+  return { text: next, missing };
+}
