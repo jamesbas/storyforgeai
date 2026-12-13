@@ -82,20 +82,39 @@ function withoutSpans(text: string, spans: readonly Span[]): string {
 
 const ADVERB = "(?:(?:quietly|softly|loudly|gently|slowly|quickly|calmly|then|now)\\s+)*";
 const SPEECH = SPEECH_VERB_PATTERN;
+/**
+ * A description set off between a name and what that person does: "Leroy, a
+ * heavyset man in black jeans, answers" or "Dale — late 40s, no beard — turns".
+ *
+ * The Ref2VA directive asks for exactly this, a name bound to an identifying
+ * phrase, and the gate read only "Name says" and "Name turns": on a live
+ * 30-scene run it flagged 26 first attempts for unclear speakers and missing
+ * actions that were plainly written.
+ */
+const APPOSITIVE = "\\s*[,—–][^.!?;\\n\"“]{1,300}?[,—–]";
 
 function speechCues(text: string, cast: readonly Person[], quotes: readonly Span[]): SpeechCue[] {
   const narrative = withoutSpans(text, quotes);
   return cast.flatMap((person) => {
     const others = cast.filter((other) => other !== person);
-    const direct = `${person.pattern}(?:['’]s\\s+voice)?\\s*(?::|\\s+${ADVERB}${SPEECH}\\b)`;
+    const direct = `${person.pattern}(?:['’]s\\s+voice)?\\s*\\s+${ADVERB}${SPEECH}\\b`;
+    // "Name:" labels a line, but "says over his shoulder at Dale:" addresses one.
+    const label = `(?<!\\b(?:at|to|toward|towards|over|on|for|with|from|of|past|behind|beside)\\s+)${person.pattern}(?:['’]s\\s+voice)?\\s*:`;
     const continued = `${person.pattern}\\s+${ADVERB}[\\p{L}]+(?:s|ed|ing)\\b[^.!?;\\n]{0,160}?\\b(?:and|then)\\s+${ADVERB}${SPEECH}\\b`;
     // "Juan keeps pulling while he speaks low:" — the pronoun is Juan only when
     // nobody else is named in between, so such a match is dropped otherwise.
     const subordinate = `${person.pattern}\\s+${ADVERB}[\\p{L}]+(?:s|ed|ing)\\b[^.!?;\\n]{0,160}?\\b(?:while|as)\\s+(?:he|she|they)\\s+${ADVERB}${SPEECH}\\b`;
-    return [direct, continued, subordinate].flatMap((pattern, index) =>
+    // The same forms with a description after the name. Somebody else named
+    // inside the description could be the speaker, so those are dropped; a
+    // name in the action that follows ("eyes on Juan's wrist, and says") is not.
+    const describedDirect = `${person.pattern}(${APPOSITIVE})\\s*${ADVERB}${SPEECH}\\b`;
+    const describedContinued = `${person.pattern}(${APPOSITIVE})\\s*${ADVERB}[\\p{L}]+(?:s|ed|ing)\\b[^.!?;\\n]{0,160}?\\b(?:and|then)\\s+${ADVERB}${SPEECH}\\b`;
+    const describedLabel = `${person.pattern}(\\s*[,—–][^.!?;\\n"“:]{1,200}):`;
+    const plainForms = [direct, label, continued];
+    return [...plainForms, subordinate, describedDirect, describedContinued, describedLabel].flatMap((pattern, index) =>
       [...narrative.matchAll(new RegExp(pattern, "giu"))]
-        .filter((match) => index < 2 ||
-          !others.some((other) => mentions(match[0].replace(new RegExp(person.pattern, "giu"), " "), other)))
+        .filter((match) => index < plainForms.length ||
+          !others.some((other) => mentions((match[1] ?? match[0]).replace(new RegExp(person.pattern, "giu"), " "), other)))
         .map((match) => ({
           name: person.name, start: match.index, end: match.index + match[0].length,
         })),
@@ -105,17 +124,28 @@ function speechCues(text: string, cast: readonly Person[], quotes: readonly Span
 
 /**
  * The speaker of a quotation introduced by a colon after an action clause —
- * `Juan holds her gaze, jaw tight: "…"` — when that sentence names exactly one
- * known person. Two named people leave it unresolved rather than guessed.
+ * `Juan holds her gaze, jaw tight: "…"`. One named person settles it. With more
+ * than one, the person the sentence opens on is its subject and the speaker —
+ * `Dale … hooks two fingers at Lee, pitching it flatly: "…"` — unless a
+ * relative clause could hand the line to someone else.
  */
 function colonSpeaker(text: string, quoteStart: number, quotes: readonly Span[], cast: readonly Person[]): string | undefined {
   const lead = text.slice(0, quoteStart);
   if (!/:\s*$/.test(lead)) return undefined;
   const narrative = withoutSpans(lead, quotes.filter((span) => span.end <= quoteStart));
   const boundaries = [...narrative.matchAll(/[.!?;\n]/g)];
-  const sentence = narrative.slice((boundaries.at(-1)?.index ?? -1) + 1);
+  // A quoted line that has just ended closes the sentence before it, so "…:
+  // "Say it." TLBr3f, both hands on his wrist: "…"" is about TLBr3f alone.
+  const lastQuote = quotes.filter((span) => span.end <= quoteStart).at(-1)?.end ?? 0;
+  const sentence = narrative.slice(Math.max((boundaries.at(-1)?.index ?? -1) + 1, lastQuote));
   const named = cast.filter((person) => mentions(sentence, person));
-  return named.length === 1 ? named[0]!.name : undefined;
+  if (named.length === 1) return named[0]!.name;
+  // "while he speaks" hands the line to a pronoun, which could be either person.
+  if (named.length < 2 || /\b(?:who|whom|whose)\b/i.test(sentence) ||
+      new RegExp(`\\b(?:he|she|they)\\s+${ADVERB}${SPEECH}\\b`, "iu").test(sentence)) return undefined;
+  const opener = named.find((person) =>
+    new RegExp(`^\\s*(?:(?:then|now|and|but|still)\\s+)?${person.pattern}`, "iu").test(sentence));
+  return opener?.name;
 }
 
 function speakerFor(
@@ -136,8 +166,14 @@ function speakerFor(
   const cue = cues.filter((candidate) => candidate.end <= anchor).at(-1);
   if (cue) {
     const gap = text.slice(cue.end, anchor);
-    if (gap.length <= 100 && !/[.!?;\n]/.test(gap) &&
-        !/\b(?:not|never|to (?:say|repeat)|asks? .+ to)\b/i.test(gap)) return cue.name;
+    // Negation only disqualifies the cue when it negates the speaking itself.
+    // "Says, not looking up," and "his gaze never on her face" describe how the
+    // line is delivered, and rejecting them left plainly attributed lines
+    // flagged as having no speaker.
+    if (gap.length <= 180 && !/[.!?;\n]/.test(gap) &&
+        !/\b(?:not|never)\s+(?:\w+\s+)?(?:say|says|said|speak|speaks|spoke|tell|tells|told|repeat|repeats|utter|utters)\b|\bto (?:say|repeat)\b|\basks? .+ to\b/i.test(gap)) {
+      return cue.name;
+    }
   }
   return quote ? colonSpeaker(text, quote.start, quotes, cast) : undefined;
 }
@@ -177,11 +213,20 @@ function content(text: string, cast: readonly Person[]): Set<string> {
 }
 
 function actorClauses(text: string, person: Person, cast: readonly Person[]): string[] {
+  // "Dale's right thumb presses" and "Marisol, a slim woman in a jacket, stops"
+  // are both the person acting; the possessive's noun and the description are
+  // dropped so only what they do is compared.
+  const lead = new RegExp(
+    `^(?:['’]s(?:\\s+[\\p{L}-]+){1,2})?(?:${APPOSITIVE})?(?=\\s*(?:(?:is|are|will|can)\\s+)?${ADVERB}[\\p{L}]+(?:s|ed|ing)\\b)`,
+    "iu",
+  );
   return [...text.matchAll(new RegExp(person.pattern, "giu"))].flatMap((match) => {
-    const tail = text.slice(match.index + match[0].length).split(/[.!?;\n]/)[0];
+    const after = text.slice(match.index + match[0].length);
+    const opening = lead.exec(after);
     // A recipient ("Ben hands Ada a folder") is not an explicit actor clause.
-    if (!new RegExp(`^\\s+(?:(?:is|are|will|can)\\s+)?${ADVERB}[\\p{L}]+(?:s|ed|ing)\\b`, "iu").test(tail) ||
-        /^\s+(?:does\s+not|never|is\s+not)\b/i.test(tail)) return [];
+    if (!opening || (opening[0] === "" && !/^\s/.test(after))) return [];
+    const tail = after.slice(opening[0].length).split(/[.!?;\n]/)[0];
+    if (/^\s*(?:does\s+not|never|is\s+not)\b/i.test(tail)) return [];
     const next = cast.flatMap((other) => [...tail.matchAll(new RegExp(other.pattern, "giu"))])
       .map((other) => other.index).sort((a, b) => a - b)[0];
     return [next === undefined ? tail : tail.slice(0, next)];
@@ -406,8 +451,65 @@ export function essentialVideoSentences(text: string, context: VideoGateContext)
   });
 }
 
+/**
+ * Put the speaker's name where the model introduced a card line with "she" or
+ * "he".
+ *
+ * The directive asks for a name before every line and the model still wrote
+ * "she says it in a strained pitch, "…"" for about one line in fourteen on a
+ * live run. The line is the card's verbatim line, so whose it is is already
+ * known; the pronoun is the speaker, and naming them changes nothing else.
+ *
+ * Only an unattributed line is touched, only the last "she"/"he" (or "her
+ * voice"/"his voice") in its sentence, and only when nobody else is named
+ * between that pronoun and the line as anything but the object of a
+ * preposition ("says toward Dale" still leaves the pronoun the speaker's).
+ */
+export function nameUnattributedSpeakers(text: string, context: VideoGateContext): string {
+  const expected = people([...context.participants, ...(context.scene.dialogue ?? []).map((line) => line.character)]);
+  let out = text;
+  for (const dialogue of context.scene.dialogue ?? []) {
+    if (!plain(dialogue.line)) continue;
+    const quotes = quotesIn(out);
+    const cues = speechCues(out, expected, quotes);
+    const found = occurrences(out, dialogue.line);
+    if (!found.length || found.some((span) => speakerFor(out, span, quotes, cues, expected))) continue;
+    const span = found[0]!;
+    const anchor = quotes.find((quote) => quote.start < span.start && quote.end >= span.end)?.start ?? span.start;
+    const lead = withoutSpans(out.slice(0, anchor), quotes.filter((quote) => quote.end <= anchor));
+    const lastQuote = quotes.filter((quote) => quote.end <= anchor).at(-1)?.end ?? 0;
+    const from = Math.max(([...lead.matchAll(/[.!?;\n]/g)].at(-1)?.index ?? -1) + 1, lastQuote);
+    const sentence = lead.slice(from);
+    const pronoun = [...sentence.matchAll(/\b(?:(she|he)|(her|his)\s+voice)\b/gi)].at(-1);
+    if (!pronoun) continue;
+    const between = sentence.slice(pronoun.index + pronoun[0].length);
+    const interloper = expected.some((person) => plain(person.name) !== plain(dialogue.character) &&
+      [...between.matchAll(new RegExp(person.pattern, "giu"))].some((match) =>
+        !/\b(?:toward|towards|to|at|on|over|round|around|against|with|beside|behind|for|from|past|of|by)\s+$/i
+          .test(between.slice(Math.max(0, match.index - 14), match.index))));
+    if (interloper) continue;
+    const at = from + pronoun.index;
+    const name = pronoun[1] ? dialogue.character : `${dialogue.character}'s voice`;
+    out = out.slice(0, at) + name + out.slice(at + pronoun[0].length);
+  }
+  return out;
+}
+
 /** Optional model retry text. Empty findings do not add an instruction. */
 export function videoGateRetryDirective(warnings: readonly string[]): string {
-  if (!warnings.length) return "";
-  return `Revise only the flagged video details; preserve the scene, speakers and approved wardrobe. Advisory checks may be incomplete: verify against the scene and frames.\n${[...new Set(warnings)].map((warning) => `- ${warning}`).join("\n")}`;
+  const actionable = warnings.filter((warning) => !isAdvisoryVideoWarning(warning));
+  if (!actionable.length) return "";
+  return `Revise only the flagged video details; preserve the scene, speakers and approved wardrobe. Advisory checks may be incomplete: verify against the scene and frames.\n${[...new Set(actionable)].map((warning) => `- ${warning}`).join("\n")}`;
+}
+
+/**
+ * Findings shown to a person but never worth a retry on their own.
+ *
+ * Both compare content words between a person's clause in the card and in the
+ * prompt, which cannot tell a paraphrase from a substitution. On a live run they
+ * were the most common reason for a video retry and every one checked was a
+ * faithful rewording, so they are reported and left for review.
+ */
+export function isAdvisoryVideoWarning(warning: string): boolean {
+  return /^Possible (?:missing|unrelated) action\b/.test(warning);
 }

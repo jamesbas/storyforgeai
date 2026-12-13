@@ -149,6 +149,11 @@ export type SeamBreak = {
   detail: string;
 };
 
+/** Whether a scene's transition names a new shot rather than continuous action. */
+export function isNewShotTransition(transition: string | undefined): boolean {
+  return Boolean(transition && NEW_SHOT_TRANSITION.test(transition));
+}
+
 /**
  * A scene card as this check needs it — prompts optional, because the same
  * question is asked before they are written and after.

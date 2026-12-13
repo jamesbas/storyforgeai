@@ -565,7 +565,15 @@ const GARMENT_TOKEN = new RegExp(`^${GARMENT_WORD.source.replace(/\\b/g, "")}$`,
  */
 const ACCESSORY_TOKEN =
   /^(?:garters?|suspenders|belts?|heels|shoes|sneakers|trainers|boots|sandals|slippers|stockings|tights|socks|hats?|caps?|beanies?|scarf|scarves|gloves|ties?|necklaces?|earrings?|bracelets?|chokers?|bandanas?|masks?|sunglasses|glasses)$/i;
-const isOutfitToken = (token: string) => GARMENT_TOKEN.test(token) || ACCESSORY_TOKEN.test(token);
+/**
+ * Garments `GARMENT_WORD` leaves out because they are ambiguous in a scene
+ * description, but which an outfit sentence only ever uses as clothing. Without
+ * "bottoms", "bikini bottoms" read as "bikini", and taking them off looked like
+ * a restatement of wearing them.
+ */
+const LOWER_GARMENT_TOKEN = /^(?:bottoms|thong|g-string|knickers|underwear)$/i;
+const isOutfitToken = (token: string) =>
+  GARMENT_TOKEN.test(token) || ACCESSORY_TOKEN.test(token) || LOWER_GARMENT_TOKEN.test(token);
 const GARMENT_SYNONYM: Record<string, string> = {
   tee: "t-shirt", tshirt: "t-shirt", pants: "trousers", slacks: "trousers",
 };
@@ -607,6 +615,60 @@ function exposureTerms(outfit: string): Set<string> {
   return new Set((outfit.toLocaleLowerCase().match(OUTFIT_EXPOSURE) ?? []).map((term) => term.replace(/\s+/g, " ")));
 }
 
+/** A garment described as no longer on the body: in a lap, dropped, on the floor. */
+const OFF_BODY =
+  /\b(?:lying|lies|dropped|drops|discarded|tossed|thrown|removed|(?:taken|pulled|stripped|peeled|kicked|slipped)\s+off|in\s+(?:her|his|their)\s+lap|on\s+the\s+(?:floor|seat|ground|carpet|bed)|in\s+a\s+heap|hanging\s+from\s+(?:her|his|their)\s+(?:wrists?|hands?|fingers?))\b/i;
+
+/**
+ * The garments an outfit still has on the body.
+ *
+ * `garmentsOf` reads every garment the sentence names, so "the bikini top lying
+ * in her lap" counted as wearing it. Live, scene 10 had the bottoms pushed aside
+ * on her hips and scene 11 had them dropped in her lap: the same garments named,
+ * the same skin described, so scene 11 was folded away as a restatement and
+ * every keyframe after it was told she still had them on.
+ *
+ * A garment is off when the text after it, up to the next garment or the end of
+ * the clause, places it off the body. One joined to the next by "and" shares
+ * that garment's fate: "the top and the bottoms both lying in a heap".
+ */
+function wornGarmentsOf(outfit: string): Map<string, string | undefined> {
+  const text = outfit.toLocaleLowerCase();
+  const mentions: { garment: string; end: number; start: number }[] = [];
+  const tokens = [...text.matchAll(/[a-z]+(?:-[a-z]+)*/g)];
+  tokens.forEach((match, index) => {
+    const token = match[0];
+    if (!isOutfitToken(token) || isOutfitToken(tokens[index + 1]?.[0] ?? "")) return;
+    // "dropped on top of it" places a garment; it does not name one.
+    if (token === "top" && tokens[index - 1]?.[0] === "on" && tokens[index + 1]?.[0] === "of") return;
+    const base = ACCESSORY_TOKEN.test(token) && !/glasses$/.test(token)
+      ? token.replace(/ves$/, "f").replace(/s$/, "")
+      : token;
+    mentions.push({
+      garment: GARMENT_SYNONYM[base.replace(/-/g, "")] ?? base,
+      start: match.index!,
+      end: match.index! + token.length,
+    });
+  });
+  const off = new Array<boolean>(mentions.length).fill(false);
+  const joined = new Array<boolean>(mentions.length).fill(false);
+  mentions.forEach((mention, i) => {
+    const stop = mentions[i + 1]?.start ?? text.length;
+    const window = text.slice(mention.end, Math.min(stop, mention.end + 160)).split(/[.;]/)[0] ?? "";
+    off[i] = OFF_BODY.test(window);
+    joined[i] = i + 1 < mentions.length && window.length === stop - mention.end &&
+      /^[^.;,]*\b(?:and|&)\b[^.;,]*$/.test(window) && !OFF_BODY.test(window);
+  });
+  for (let i = mentions.length - 2; i >= 0; i -= 1) if (joined[i]) off[i] = off[i + 1]!;
+
+  const all = garmentsOf(outfit);
+  const worn = new Map<string, string | undefined>();
+  mentions.forEach((mention, i) => {
+    if (!off[i] && all.has(mention.garment)) worn.set(mention.garment, all.get(mention.garment));
+  });
+  return worn;
+}
+
 /**
  * Whether a proposed outfit is the one already worn, in other words.
  *
@@ -621,9 +683,11 @@ function exposureTerms(outfit: string): Set<string> {
 export function restatesOutfit(current: string, proposed: string): boolean {
   if (sameOutfitKey(current) === sameOutfitKey(proposed)) return true;
   if (isNudeState(current) || isNudeState(proposed)) return false;
-  const was = garmentsOf(current);
-  const now = garmentsOf(proposed);
-  if (!was.size || was.size !== now.size) return false;
+  const was = wornGarmentsOf(current);
+  const now = wornGarmentsOf(proposed);
+  // Everything named is off the body in both: the same state, however worded.
+  const bothShed = !was.size && !now.size && garmentsOf(current).size > 0 && garmentsOf(proposed).size > 0;
+  if (!bothShed && (!was.size || was.size !== now.size)) return false;
   for (const [garment, colour] of now) {
     if (!was.has(garment)) return false;
     const before = was.get(garment);

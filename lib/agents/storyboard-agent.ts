@@ -5,7 +5,7 @@ import { castSystemDirective } from "@/lib/agents/cast";
 import { seamDirective } from "@/lib/agents/continuity";
 import { creativeModeDirective } from "@/lib/agents/look";
 import { explicitnessDirective } from "@/lib/agents/explicitness";
-import { planningCast, planningPayloadForSegments, planningProject, precedenceDirective } from "@/lib/agents/creative-context";
+import { planningCast, planningProject, precedenceDirective, splitPlansForSegments } from "@/lib/agents/creative-context";
 import { castWardrobeAfter } from "@/lib/agents/wardrobe";
 import { revealUnstated, VISIBLE_RESULT_DIRECTIVE } from "@/lib/agents/clothing-wording";
 import { composeExecution, executeArtifact, providerCall } from "@/lib/agents/provenance";
@@ -17,6 +17,7 @@ import type { Project } from "@/lib/schemas/project";
 import type { Character } from "@/lib/schemas/character";
 import type { AgentContext } from "@/lib/agents/types";
 import type { PlanningProvider } from "@/lib/agents/llm/provider";
+import { config } from "@/lib/config";
 import { logEvent } from "@/lib/telemetry";
 
 /**
@@ -144,9 +145,23 @@ export const STORYBOARD_SYSTEM = storyboardSystem(SEGMENT_SECONDS);
  * prompt agents never had this problem because they already run per scene, so
  * the fix is to make this agent look more like them. Small enough that the
  * model finishes the batch, large enough that consecutive scenes are written
- * with each other in view.
+ * with each other in view. Four by default; STORYBOARD_CARDS_PER_CALL lowers it
+ * for a reasoning model whose capped thinking budget is spread across every
+ * card in the batch.
  */
-const CARDS_PER_CALL = 4;
+const cardsPerCall = (): number => config.openai.storyboardCardsPerCall;
+
+/**
+ * Points the fixed system prompt at the per-batch instructions.
+ *
+ * Those instructions used to be appended to the system prompt, which made it
+ * differ from the first batch to the next and forced a local server to reprocess
+ * the whole ~20K-token prompt on every call. They now travel at the end of the
+ * user message, after the material every batch shares.
+ */
+const BATCH_INSTRUCTIONS_POINTER =
+  " Each request ends with batchInstructions saying which scenes it covers and how they connect " +
+  "to the scenes around them. They are part of these instructions: follow them exactly.";
 
 /** Names the slice this call owns, so the model does not try to cover the rest. */
 function batchDirective(from: number, to: number, total: number): string {
@@ -300,7 +315,8 @@ export async function storyboardAgent(
     explicitnessDirective(ctx.project, "plan") +
     seamDirective(ctx.project) +
     castSystemDirective(cast) +
-    precedenceDirective(cast, ctx.plans);
+    precedenceDirective(cast, ctx.plans) +
+    BATCH_INSTRUCTIONS_POINTER;
 
   const fallbackDrafts = built();
   const scenes: SceneDraft[] = [];
@@ -311,9 +327,26 @@ export async function storyboardAgent(
   // It was blank, which left a per-stage model choice impossible to confirm
   // from the storyboard itself.
   const modelsUsed = new Set<string>();
+  const perCall = cardsPerCall();
 
-  for (let start = 0; start < wanted; start += CARDS_PER_CALL) {
-    const end = Math.min(start + CARDS_PER_CALL, wanted);
+  // Identical in every batch and always first, so each call opens with these
+  // exact bytes. Built once so nothing can make one batch's copy differ.
+  const sharedPayload = {
+    project: planningProject(ctx.project),
+    brief,
+    visualBible,
+    plans: splitPlansForSegments(ctx.plans, []).shared,
+  };
+  if (wanted > perCall) {
+    // The serialized object minus its closing brace: a strict prefix of every
+    // batch's user message, which continues with the cast.
+    await provider.prime?.(system, JSON.stringify(sharedPayload).slice(0, -1), sceneDraftsSchema, {
+      systemPromptScope: "storyboard",
+    });
+  }
+
+  for (let start = 0; start < wanted; start += perCall) {
+    const end = Math.min(start + perCall, wanted);
     const previous = scenes[start - 1];
     const segmentNumbers = Array.from({ length: end - start }, (_, i) => start + i + 1);
     // Segment 1 has nothing before it to continue, whatever the plan claims.
@@ -321,16 +354,17 @@ export async function storyboardAgent(
     // The cast is re-sent with every batch, so it has to show what everyone is
     // wearing now rather than what the project started them in.
     const now = castWardrobeAfter(cast, scenes);
+    // Scoped to this batch. Handed over whole, the per-scene maps gave a call
+    // writing four scenes the Director's notes for the whole film, and it
+    // wrote them: one card came back as three later intents merged.
+    const plans = splitPlansForSegments(ctx.plans, segmentNumbers);
+    // Ordered from what never changes to what changes every batch, so each
+    // call opens with the same bytes as the last and the server's prompt cache
+    // covers everything above the cast.
     const user = JSON.stringify({
-      project: planningProject(ctx.project),
-      brief,
-      visualBible,
+      ...sharedPayload,
       cast: planningCast(now.cast),
       othersWardrobe: Object.keys(now.others).length ? now.others : undefined,
-      // Scoped to this batch. Handed over whole, the per-scene maps gave a call
-      // writing four scenes the Director's notes for the whole film, and it
-      // wrote them: one card came back as three later intents merged.
-      plans: planningPayloadForSegments(ctx.plans, segmentNumbers),
       // Only this batch's beats, so the model is not tempted to cover the rest.
       segmentNumbers,
       segmentBeats: storyPlan.segmentBeats.slice(start, end),
@@ -340,6 +374,8 @@ export async function storyboardAgent(
       beatsBySegment: Object.fromEntries(
         segmentNumbers.map((n) => [String(n), storyPlan.segmentBeats[n - 1] ?? ""]),
       ),
+      sceneIntent: plans.sceneIntent,
+      sceneShotPlans: plans.sceneShotPlans,
       continuedSegments: continuedHere.length ? continuedHere : undefined,
       previousScene: previous
         ? {
@@ -352,14 +388,16 @@ export async function storyboardAgent(
             narrationText: previous.narrationText,
           }
         : undefined,
+      batchInstructions: (
+        batchDirective(start + 1, end, wanted) +
+        continuationDirective(continuedHere) +
+        carriedWardrobeDirective(cast, now)
+      ).trim(),
     });
 
     const result = await providerCall(
       provider,
-      system +
-        batchDirective(start + 1, end, wanted) +
-        continuationDirective(continuedHere) +
-        carriedWardrobeDirective(cast, now),
+      system,
       user,
       sceneDraftsSchema,
       { systemPromptScope: "storyboard" },

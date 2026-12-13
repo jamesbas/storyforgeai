@@ -591,8 +591,8 @@ sequenceDiagram
 
     OR->>SB: storyboardAgent(ctx, provider)
     Note right of SB: throws if brief, storyPlan,<br/>or visualBible are missing
-    loop every CARDS_PER_CALL scenes
-        SB->>LLM: generateJson(system + batchDirective, {this batch's beats,<br/>plans scoped to these segments, previous scene})
+    loop every STORYBOARD_CARDS_PER_CALL scenes (default 4)
+        SB->>LLM: generateJson(system, {shared project, brief, visual bible, plans,<br/>then this batch's beats, scene intents, shot plans,<br/>previous scene, batchInstructions})
         Note right of SB: a card the batch omits is filled<br/>from the builder, not the whole batch
     end
     SB-->>OR: ctx.sceneDrafts
@@ -629,7 +629,7 @@ sequenceDiagram
 | Intake Producer | `INTAKE_SYSTEM` | parses as `creativeBriefSchema` | `buildCreativeBrief` |
 | Story Architect | `storyArchitectSystem(segmentSeconds, segmentCount)` + directives ‡ | parses, **and** `segmentBeats.length === segmentCount` *after* the continuation rounds | `buildStoryPlan` |
 | Visual Bible | `VISUAL_BIBLE_SYSTEM` | parses as `visualBibleSchema` | `buildVisualBible` |
-| Storyboard Artist | `storyboardSystem(segmentSeconds, dialogueRequired)` + directives † | parses, per batch of `CARDS_PER_CALL`; a dialogue mode it cannot read is dropped and inferred, not rejected | `buildSceneDrafts`, per missing card |
+| Storyboard Artist | `storyboardSystem(segmentSeconds, dialogueRequired)` + directives † | parses, per batch of `STORYBOARD_CARDS_PER_CALL`; a dialogue mode it cannot read is dropped and inferred, not rejected | `buildSceneDrafts`, per missing card |
 | Dialogue Writer | `dialogueWriterSystem(project, targets, speakers, lockMode)` | every speaker resolves to someone in the scene, the mode is an allowed demotion (never a promotion, never when the creator locked it), and `lintDialogue` passes for that mode | the closest usable attempt (`hybrid`), else the storyboard's draft |
 | Image Prompt | `IMAGE_PROMPT_SYSTEM` + directives † | parses the picked subset of `scenePromptsSchema` **and** clears the acceptance gate ([§4.3](#43-the-prompt-acceptance-gate)) | `buildImagePrompts` |
 | Video Prompt | `videoPromptSystem(segmentSeconds)` + directives † | parses the picked subset | `buildVideoPrompts` |
@@ -734,7 +734,7 @@ flowchart TD
 ```
 
 **Why this matters more than any other fallback.** The Storyboard Artist writes
-cards in batches of four (`CARDS_PER_CALL`), each batch handed the beats for its
+cards in batches of four by default (`STORYBOARD_CARDS_PER_CALL`), each batch handed the beats for its
 own slice. Given template beats it has no story to divide, so it invents one as
 it goes — and by the last batch of a long project it has run out of invention and
 repeats itself. Observed live on a 24-scene project: five consecutive scenes
@@ -754,6 +754,27 @@ two maps down to the batch's own segments while leaving the project-level fields
 to apply everywhere. The batch also receives `beatsBySegment`, the same beats
 keyed by number, so a card cannot be written against the wrong one by miscounting
 two parallel arrays.
+
+**The shared material leads, so a local server can cache it.** The project, brief,
+Visual Bible and project-wide plans are about 85% of every batch and identical
+from one batch to the next. `splitPlansForSegments()` keeps the scoped
+`sceneIntent` and `sceneShotPlans` apart from the shared plans, the user payload
+puts the shared part first, and the per-batch directives travel as the payload's
+last field, `batchInstructions`, rather than being appended to the system prompt.
+Every batch therefore opens with the same bytes, and llama.cpp-based servers such
+as LM Studio can reuse the prefix they already processed instead of re-reading
+~20K tokens per batch. On models whose cache can only resume from a checkpoint
+near the end of the previous prompt (the Inkling 2 build measured here, architecture
+`inkling2_loop`, is one), that
+reuse never happens between batches, because each diverges at the cast a few
+thousand tokens before its end. So before the first batch the agent calls the
+provider's `prime()` with the shared payload serialized minus its closing brace —
+a strict prefix of every batch — and a one-token answer; the checkpoint it leaves
+is what later batches resume from. Measured on Inkling: ~2.6 s per batch's prompt
+instead of 10–20 s. `OPENAI_PRIME_PROMPT_CACHE=false` turns it off; it never runs
+against a hosted API. A reasoning model with a capped thinking budget spreads that
+budget across every card in the batch; `STORYBOARD_CARDS_PER_CALL=2` gives each
+card twice the share and halves the answer length, at the cost of more calls.
 
 Two rules follow, and both are enforced in `project-service.ts`:
 
@@ -1529,7 +1550,7 @@ model can draw was described.
 | `position_unstated` | The bodies have no arrangement to hold | No — a template cannot choose |
 | `motion_in_still` | Rhythm, camera travel or duration in a single frame | No |
 | `wardrobe_contradicts_act` | Clothing on a body the act undresses | Yes, `withoutInventedGarments` |
-| `framing_too_tight` | A shot size too tight to hold the people named in it | Yes, `widenShotSize` |
+| `framing_too_tight` | A shot size too tight to hold the people named in it | Yes — `withFramingFloor` widens the shot phrase before the gate (and the framing the agent is told to open with), recorded as `repaired=framing_too_tight` |
 | `focal_point_hidden` | The camera is on the wrong side of the body part the frame is about | Yes, three-quarter rear |
 | `headcount_mismatch` | The closing frame adds somebody the opening frame has not got | No — pair-level |
 

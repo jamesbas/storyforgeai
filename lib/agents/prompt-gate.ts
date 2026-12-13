@@ -6,6 +6,8 @@ import {
   minimumShotSizeFor,
   shotSizeOf,
   statedHeadcount,
+  widenShotSize,
+  type ShotSize,
 } from "@/lib/media/seam";
 import { focalSide, sideVisibleIn } from "@/lib/media/viewpoint";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
@@ -178,14 +180,24 @@ const GENITAL_ANATOMY =
 /**
  * What is inside, against or around what.
  *
- * Two forms, because a prompt states contact either way round: an explicit
- * insertion word, or a preposition governing a named part. The preposition
- * form allows at most two words between the two, so "performs oral sex on
- * Mara; his mouth" cannot be read as contact — an early version matched on
- * proximity alone and did exactly that.
+ * Three forms, because a prompt states contact more than one way: an explicit
+ * insertion word, a preposition governing a named part, or a verb of touch
+ * acting on one. The preposition and verb forms allow only a few words between
+ * the two, so "performs oral sex on Mara; his mouth" cannot be read as contact —
+ * an early version matched on proximity alone and did exactly that.
+ *
+ * "On", "over" and the breasts were missing: "his thumb pressed flat over her
+ * clit" and "palms planted over her breasts" were rejected as stating no
+ * contact, and four scenes of a live run spent a retry on a frame that was right.
  */
-const CONTACT =
-  /\b(?:inserted|insertion|penetrat\w*|impaled|buried|sheathed|balls[- ]deep|to the base|half withdrawn|vaginal|anal|inside (?:her|him|them)|deep (?:in|into|inside))\b|\b(?:in|into|inside|against|around|between|down)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:[\w']+\s+){0,2}?(?:mouth|throat|lips|pussy|cunt|vagina|vulva|labia|clitoris|clit|anus|asshole|arsehole|buttocks|cocks?|penis|shafts?|balls)\b/i;
+const CONTACT_PART =
+  "(?:mouth|throat|lips|pussy|cunt|vagina|vulva|labia|clitoris|clit|anus|asshole|arsehole|buttocks|cocks?|penis|shafts?|balls|breasts?|nipples?|tits?)";
+const CONTACT = new RegExp(
+  "\\b(?:inserted|insertion|penetrat\\w*|impaled|buried|sheathed|balls[- ]deep|to the base|half withdrawn|vaginal|anal|inside (?:her|him|them)|deep (?:in|into|inside))\\b" +
+    "|\\b(?:in|into|inside|against|around|between|down|on|onto|over|across|under)\\s+(?:the\\s+|her\\s+|his\\s+|their\\s+)?(?:[\\w'-]+\\s+){0,2}?" + CONTACT_PART + "\\b" +
+    "|\\b(?:cup|pinch|squeez|grip|grabb?|fondl|knead|strok|rubb?|lick|suck|press|finger|grind|tweak|massag)\\w*\\s+(?:[\\w'-]+\\s+){0,4}?" + CONTACT_PART + "\\b",
+  "i",
+);
 
 /**
  * An arrangement the bodies can be held in.
@@ -567,6 +579,44 @@ const ACTION_COVERAGE = 1 / 3;
  */
 const PARAPHRASE_OVERLAP = 0.7;
 
+/**
+ * Whether a bare or nude phrase in this person's clause is about them.
+ *
+ * The clause runs from the name to the next person named, so it routinely
+ * describes someone else: "Lee, in his late 50s, … his thick fingers pinching
+ * one of her bare breasts". Read whole, that undressed Lee, and five of a live
+ * run's nine wardrobe conflicts were men flagged for the woman they touched.
+ *
+ * A phrase owned by a possessive ("her bare breasts") belongs to whoever that
+ * pronoun is: the person's own pronoun is the first possessive after their name,
+ * and a different one is somebody else. Without either pronoun it stays theirs.
+ */
+function describesSubject(clause: string, pattern: RegExp): boolean {
+  const global = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+  for (const match of clause.matchAll(global)) {
+    const before = clause.slice(0, match.index);
+    const owner = /\b(her|his|their)\s+(?:[\w-]+\s+){0,2}$/i.exec(before);
+    if (!owner) return true;
+    const own = /\b(her|his|their)\b/i.exec(before.slice(0, owner.index))?.[1];
+    if (!own || own.toLowerCase() === owner[1]!.toLowerCase()) return true;
+  }
+  return false;
+}
+
+/** Where the sentence names this person as someone acting, or -1 if only as an object. */
+function subjectMention(sentence: string, name: string): number {
+  const pattern = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
+  for (const match of sentence.matchAll(pattern)) {
+    const before = sentence.slice(Math.max(0, match.index - 14), match.index);
+    const relative = /^\s*,?\s*who\b/i.test(sentence.slice(match.index + match[0].length));
+    if (relative || !OBJECT_LEAD.test(before)) return match.index;
+  }
+  return -1;
+}
+
+const OBJECT_LEAD =
+  /\b(?:toward|towards|to|at|on|onto|over|round|around|against|with|beside|behind|for|from|into|under|near|past|of|by)\s+$/i;
+
 /** Only explicit clothing claims bound to a named person are compared. */
 export function wardrobeConflicts(
   text: string,
@@ -578,13 +628,19 @@ export function wardrobeConflicts(
     const bare = /\b(?:nude|naked|unclothed|undressed)\b/i.test(outfit);
     const relevant = splitSentences(text).filter((sentence) => mentionsParticipant(sentence, name));
     for (const sentence of relevant) {
-      const after = sentence.slice(sentence.toLowerCase().indexOf(name.toLowerCase()) + name.length);
+      // A person named as the object of someone else's action — "toward Juan",
+      // "round Juan's wrist" — is not who the rest of the sentence describes.
+      // Live: "TLBr3f has lifted her hips toward Juan, … her fist round Juan's
+      // wrist, … her bare breasts" undressed Juan.
+      const at = subjectMention(sentence, name);
+      if (at < 0) continue;
+      const after = sentence.slice(at + name.length);
       const otherNames = knownPeople.filter((person) => person.toLowerCase() !== name.toLowerCase())
         .map((person) => person.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       const clause = after.split(otherNames.length
         ? new RegExp(`;\\s*|\\.\\s+|\\b(?:${otherNames.join("|")})\\b`, "i")
         : /;\s*|\.\s+/)[0];
-      if (!bare && /\b(?:fully |completely |totally |entirely )?(?:naked|nude|unclothed|undressed)\b/i.test(clause) &&
+      if (!bare && describesSubject(clause, /\b(?:fully |completely |totally |entirely )?(?:naked|nude|unclothed|undressed)\b/i) &&
           !/\b(?:not|never|no longer)\s+(?:fully |completely )?(?:naked|nude|unclothed|undressed)/i.test(clause)) {
         findings.push(`${name}: unauthorized undressing; approved wardrobe is ${outfit}.`);
         break;
@@ -593,7 +649,7 @@ export function wardrobeConflicts(
       // an approved "jeans and a white tank top" was not a conflict, because
       // only whole nudity was read, and the frame rendered her topless.
       if (!bare && COVERS_UPPER_BODY.test(outfit) && !TOPLESS_OUTFIT.test(outfit) &&
-          UPPER_BODY_BARE.test(clause) && !/\b(?:not|never|no longer)\s+(?:topless|shirtless|bare)/i.test(clause)) {
+          describesSubject(clause, UPPER_BODY_BARE) && !/\b(?:not|never|no longer)\s+(?:topless|shirtless|bare)/i.test(clause)) {
         findings.push(`${name}: unauthorized undressing; approved wardrobe is ${outfit}.`);
         break;
       }
@@ -615,6 +671,48 @@ export function wardrobeConflicts(
   }
   return findings;
 }
+
+/**
+ * The widest shot size this frame needs and the prompt does not already give,
+ * or undefined when its framing holds everyone. The stated headcount is the
+ * better source where the prompt gives one: it counts everybody in shot, while
+ * `participants` only knows the cast pinned from the library.
+ */
+function framingFloorShortfall(
+  prompt: string,
+  frame: "start" | "end",
+  ctx: ImageGateContext,
+): ShotSize | undefined {
+  const expected = ctx.frameParticipants?.[frame];
+  const participants = expected?.names ?? ctx.participants;
+  const people = Math.max(statedHeadcount(prompt) ?? 0, expected?.people ?? participants.length);
+  const floor = minimumShotSizeFor(people);
+  const size = shotSizeOf(prompt);
+  return floor && size && isTighterThan(size, floor) ? floor : undefined;
+}
+
+function framingTooTight(prompt: string, frame: "start" | "end", ctx: ImageGateContext): boolean {
+  return framingFloorShortfall(prompt, frame, ctx) !== undefined;
+}
+
+/**
+ * The prompt with its opening shot size widened to the tightest framing that
+ * holds everyone in the frame, and nothing else changed.
+ *
+ * The shot plan routinely asks for a medium close-up of a frame the scene card
+ * fills with four people. The image agent follows the plan, the gate rejects
+ * it, and the retry follows the plan again — on a live 30-scene project that
+ * was 26 of 30 keyframes, each paying for a retry that could not succeed. The
+ * people are the point of the frame and the size is only how much of them
+ * shows, so the size gives way, before the gate sees the prompt.
+ */
+export function withFramingFloor(prompt: string, frame: "start" | "end", ctx: ImageGateContext): string {
+  const floor = framingFloorShortfall(prompt, frame, ctx);
+  return floor ? widenShotSize(prompt, floor) : prompt;
+}
+
+/** Spelled out, as the prompts state them: "Exactly three people are in frame." */
+const HEADCOUNT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
 /** What is wrong with this keyframe prompt, as codes. Empty means it passes. */
 export function gateImagePrompt(
@@ -638,9 +736,14 @@ export function gateImagePrompt(
   // description of them entirely.
   const expected = ctx.frameParticipants?.[frame];
   const participants = expected?.names ?? ctx.participants;
+  // Only the prose can put somebody in the frame. The continuity blocks appended
+  // after it describe the people already listed, and a description may name
+  // someone else in passing — live, "a jogger … behind Lee" flagged Lee in a
+  // frame he was not in and the prompt never put him in.
+  const prose = text.split(/ (?:Character|Wardrobe) continuity [—-]/)[0] ?? text;
   if (expected && ctx.knownParticipants?.some((name) =>
     !participants.some((person) => person.toLowerCase() === name.toLowerCase()) &&
-    mentionsParticipant(text, name))) codes.push("participant_unexpected");
+    mentionsParticipant(prose, name))) codes.push("participant_unexpected");
   if (wardrobeConflicts(text, ctx.wardrobeByPerson?.[frame] ?? {}, ctx.knownParticipants).length) {
     codes.push("wardrobe_state_conflict");
   }
@@ -660,13 +763,8 @@ export function gateImagePrompt(
   if (describesMotion(text)) codes.push("motion_in_still");
 
   // A frame cannot hold more people than its shot size has room for, and the
-  // ones it cannot hold are simply not drawn. The stated headcount is the
-  // better source where the prompt gives one: it counts everybody in shot,
-  // while `participants` only knows the cast pinned from the library.
-  const people = Math.max(headcount ?? 0, expected?.people ?? participants.length);
-  const floor = minimumShotSizeFor(people);
-  const size = shotSizeOf(text);
-  if (floor && size && isTighterThan(size, floor)) codes.push("framing_too_tight");
+  // ones it cannot hold are simply not drawn.
+  if (framingTooTight(text, frame, ctx)) codes.push("framing_too_tight");
 
   // Size, lens, height and movement are all stated and all describe the same
   // axis of placement. Nothing names where the camera stands *around* the
@@ -952,6 +1050,18 @@ export function repairImagePrompt(
         "the point of contact on it both face the lens.",
     );
     if (stated) additions.push(stated);
+  }
+  // Repairable from the frame's own roster, but only when the prompt already
+  // names everyone on it: then the count is a fact the prose implies and simply
+  // left unsaid. A crowded frame with no stated count is the one most likely to
+  // come back a person short.
+  if (codes.includes("headcount_missing")) {
+    const expected = ctx.frameParticipants?.[frame];
+    if (expected && expected.people > 1 && expected.names.length === expected.people &&
+        expected.names.every((name) => mentionsParticipant(body, name))) {
+      const stated = unsaid(`Exactly ${HEADCOUNT_WORDS[expected.people] ?? expected.people} people are in frame.`);
+      if (stated) additions.push(stated);
+    }
   }
   if (codes.includes("prompt_blank") && !body) {
     const opening = unsaid(ctx.scene.visualDescription ?? "");

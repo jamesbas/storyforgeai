@@ -1,6 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { seamBreak, statedHeadcount } from "@/lib/media/seam";
 import { seamDirective } from "@/lib/agents/continuity";
+import { attachScenePrompts } from "@/lib/agents/prompt-agents";
+import {
+  buildCreativeBrief,
+  buildSceneDrafts,
+  buildStoryPlan,
+  buildVisualBible,
+} from "@/lib/agents/mock-agents";
+import { createProject } from "@/lib/services/project-service";
 import type { Scene } from "@/lib/schemas/storyboard";
 import type { Project } from "@/lib/schemas/project";
 
@@ -180,5 +188,33 @@ describe("telling the agents how an arrival is written", () => {
 
   it("says nothing for a project that cuts", () => {
     expect(seamDirective({ ...continuous, sceneContinuity: "cut" } as Project)).toBe("");
+  });
+});
+
+/**
+ * Live: a background jogger was in one scene's closing frame and missing from
+ * the next scene's opening, and another scene's opening listed two people the
+ * frame before it did not have. Each continuing scene opens on the previous
+ * closing image, so its opening roster is that image's roster.
+ */
+describe("the people a continuing scene opens with", () => {
+  async function twoScenes(transitionIn: string) {
+    const project = await createProject({ concept: "Four friends meet at a park bench.", requestedDurationSeconds: 40 });
+    const drafts = buildSceneDrafts(
+      project, buildStoryPlan(project), buildCreativeBrief(project), buildVisualBible(project),
+    ).slice(0, 2);
+    drafts[0] = { ...drafts[0]!, frameVisibility: { start: ["Ana", "Ben"], end: ["Ana", "Ben", "Devon"] } };
+    drafts[1] = { ...drafts[1]!, transitionIn, frameVisibility: { start: ["Ana", "Ben", "Cal"], end: ["Ana", "Ben"] } };
+    return attachScenePrompts({ ...project, sceneContinuity: "reuse_end_frame" }, drafts, null);
+  }
+
+  it("are the people the previous scene closed on, and a card's arrival happens during the scene", async () => {
+    const [, second] = await twoScenes("Continuous");
+    expect(second!.frameVisibility).toEqual({ start: ["Ana", "Ben", "Devon"], end: ["Ana", "Ben", "Cal"] });
+  });
+
+  it("are left as the card has them after a cut", async () => {
+    const [, second] = await twoScenes("Cut to");
+    expect(second!.frameVisibility).toEqual({ start: ["Ana", "Ben", "Cal"], end: ["Ana", "Ben"] });
   });
 });

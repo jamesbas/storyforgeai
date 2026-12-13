@@ -183,6 +183,20 @@ export const config = {
      * reject `json_object` (LM Studio) to skip the wasted probe call.
      */
     responseFormat: str(process.env.OPENAI_RESPONSE_FORMAT, "auto"),
+    /**
+     * Scene cards written per storyboard call. Fewer cards give each scene a
+     * larger share of a capped reasoning budget and a shorter answer, at the
+     * cost of more calls.
+     */
+    storyboardCardsPerCall: Math.min(8, Math.max(1, int(process.env.STORYBOARD_CARDS_PER_CALL, 4))),
+    /**
+     * Before a batched agent's calls, send the part they share once with a
+     * one-token answer. Some local models only resume a cached prompt from a
+     * checkpoint near the end of the previous one, so calls that diverge a few
+     * thousand tokens early re-read all of it. The primed prefix leaves a
+     * checkpoint they can resume from. Local servers only.
+     */
+    primePromptCache: bool(process.env.OPENAI_PRIME_PROMPT_CACHE, true),
   },
   /**
    * Control over a local LM Studio runtime.

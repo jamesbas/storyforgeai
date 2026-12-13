@@ -172,6 +172,30 @@ describe("per-stage planning models", () => {
     expect(result).toMatchObject({ ok: true, model: "vision-planner" });
   });
 
+  it("primes with the stage's model, the real call's system message and format, and one token", async () => {
+    const requests = (await endpoint()) as unknown as {
+      model: string;
+      max_tokens: number;
+      messages: { role: string; content: string }[];
+      response_format?: unknown;
+    }[];
+    const service = await import("@/lib/services/planning-model-settings-service");
+    await service.savePlanningModelSettings({ model: null, stages: { storyboard: STORY } });
+    const { getPlanningProvider } = await import("@/lib/agents/llm/provider");
+    const provider = getPlanningProvider()!;
+    const schema = z.object({ ok: z.boolean() });
+
+    await provider.prime!("Agent", '{"shared":1', schema, { systemPromptScope: "storyboard" });
+    await provider.generate!("Agent", '{"shared":1,"batch":2}', schema, { systemPromptScope: "storyboard" });
+
+    const [prime, real] = requests;
+    expect(prime).toMatchObject({ model: STORY, max_tokens: 1 });
+    expect(prime!.messages[0]).toEqual(real!.messages[0]);
+    expect(prime!.messages[1]!.content).toBe('{"shared":1');
+    expect(prime!.response_format).toEqual(real!.response_format);
+    expect(real!.max_tokens).toBeGreaterThan(1);
+  });
+
   it("offers the server's text models as suggestions, without embedding models", async () => {
     await endpoint();
     const { GET } = await import("@/app/api/settings/planning-model/route");

@@ -53,6 +53,20 @@ export interface PlanningProvider {
     schema: ZodType<T, ZodTypeDef, unknown>,
     options?: GenerateOptions,
   ): Promise<ProviderResult<T>>;
+  /**
+   * Have a local server process the start of a prompt without answering, so
+   * the calls that open with it can resume from there instead of re-reading it.
+   *
+   * Pass exactly the system prompt, schema and options the real calls will use,
+   * and a `user` that is a byte-for-byte prefix of theirs. Best effort: a
+   * failure is logged and otherwise ignored, and it is a no-op for hosted APIs.
+   */
+  prime?<T>(
+    system: string,
+    user: string,
+    schema: ZodType<T, ZodTypeDef, unknown>,
+    options?: GenerateOptions,
+  ): Promise<void>;
 }
 
 export type GenerateOptions = {
@@ -231,6 +245,76 @@ async function jsonSchemaFormat<T>(schema: ZodType<T>, name: string): Promise<Re
 function createOpenAiProvider(): PlanningProvider {
   const label = config.openai.baseUrl ? "openai-compatible" : "openai";
 
+  const loadClient = async (): Promise<OpenAiClient | null> => {
+    const specifier = "openai";
+    const imported = await import(/* webpackIgnore: true */ specifier).catch(() => null);
+    const mod = imported as { default?: OpenAiCtor; OpenAI?: OpenAiCtor } | null;
+    const Ctor = mod?.default ?? mod?.OpenAI;
+    if (!Ctor) return null;
+    return new Ctor({
+      // Local servers ignore the key but the SDK requires a non-empty value.
+      apiKey: config.openai.apiKey || "local",
+      ...(config.openai.baseUrl ? { baseURL: config.openai.baseUrl } : {}),
+      timeout: config.openai.timeoutMs,
+      maxRetries: 1,
+    });
+  };
+
+  // Shared by generate and prime: a primed prefix only helps if the system
+  // message it was processed with is the one the real call sends.
+  const systemMessage = async <T,>(
+    system: string,
+    schema: ZodType<T, ZodTypeDef, unknown>,
+    scope: SystemPromptScope | undefined,
+  ): Promise<ChatMessage> => ({
+    role: "system",
+    content: withSchemaHint(await resolveSystemPrompt(system, scope), schema),
+  });
+
+  const prime = async <T,>(
+    system: string,
+    user: string,
+    schema: ZodType<T, ZodTypeDef, unknown>,
+    options: GenerateOptions = {},
+  ): Promise<void> => {
+    if (!config.openai.baseUrl || !config.openai.primePromptCache) return;
+    const startedAt = Date.now();
+    try {
+      const client = await loadClient();
+      if (!client) return;
+      const model = await getPlanningModel(options.systemPromptScope);
+      const unsupported = unsupportedFormats(model);
+      // The first format the real call will try, so the request matches it.
+      let format: ResponseFormat | null = null;
+      for (const kind of FORMAT_LADDER) {
+        if (unsupported.has(kind)) continue;
+        format = kind === "json_schema"
+          ? await jsonSchemaFormat(schema, system.slice(0, 40))
+          : ({ type: kind } as ResponseFormat);
+        if (format) break;
+      }
+      await client.chat.completions.create(
+        {
+          model,
+          messages: [
+            await systemMessage(system, schema, options.systemPromptScope),
+            { role: "user", content: user },
+          ],
+          ...(format ? { response_format: format } : {}),
+          temperature: config.openai.temperature,
+          max_tokens: 1,
+        },
+        { timeout: config.openai.timeoutMs },
+      );
+      logEvent("agent.llm.primed", { provider: label, model, chars: user.length, ms: Date.now() - startedAt });
+    } catch (err) {
+      logEvent("agent.llm.prime_failed", {
+        provider: label,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   const generate = async <T,>(
     system: string,
     user: string,
@@ -249,19 +333,8 @@ function createOpenAiProvider(): PlanningProvider {
     };
 
     try {
-      const specifier = "openai";
-      const imported = await import(/* webpackIgnore: true */ specifier).catch(() => null);
-      const mod = imported as { default?: OpenAiCtor; OpenAI?: OpenAiCtor } | null;
-      const Ctor = mod?.default ?? mod?.OpenAI;
-      if (!Ctor) return fail("sdk_missing");
-
-        const client = new Ctor({
-          // Local servers ignore the key but the SDK requires a non-empty value.
-          apiKey: config.openai.apiKey || "local",
-          ...(config.openai.baseUrl ? { baseURL: config.openai.baseUrl } : {}),
-          timeout: config.openai.timeoutMs,
-          maxRetries: 1,
-        });
+      const client = await loadClient();
+      if (!client) return fail("sdk_missing");
 
         // A vision model is a separate deployment, so images decide the model.
         const images = options.images ?? [];
@@ -283,12 +356,11 @@ function createOpenAiProvider(): PlanningProvider {
           });
         }
 
-        const resolvedSystem = await resolveSystemPrompt(system, options.systemPromptScope);
         const messages: ChatMessage[] = [
           // Agent prompts name a schema the model has never seen, so spell out
           // the expected keys. Without this, small local models return
           // plausible JSON with the wrong shape.
-          { role: "system", content: withSchemaHint(resolvedSystem, schema) },
+          await systemMessage(system, schema, options.systemPromptScope),
           {
             role: "user",
             content: useVision
@@ -433,6 +505,7 @@ function createOpenAiProvider(): PlanningProvider {
   return {
     name: label,
     generate,
+    prime,
     async generateJson<T>(
       system: string,
       user: string,
@@ -502,6 +575,16 @@ export function getPlanningProvider(): PlanningProvider | null {
             schema: ZodType<T, ZodTypeDef, unknown>,
             options?: GenerateOptions,
           ) => enqueuePlanning(() => provider.generate!(system, user, schema, options)),
+        }
+      : {}),
+    ...(provider.prime
+      ? {
+          prime: <T,>(
+            system: string,
+            user: string,
+            schema: ZodType<T, ZodTypeDef, unknown>,
+            options?: GenerateOptions,
+          ) => enqueuePlanning(() => provider.prime!(system, user, schema, options)),
         }
       : {}),
   };

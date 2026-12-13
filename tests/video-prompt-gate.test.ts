@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   essentialVideoSentences,
   gateVideoPrompt,
+  nameUnattributedSpeakers,
   videoGateRetryDirective,
   type VideoGateContext,
 } from "@/lib/agents/video-prompt-gate";
@@ -149,11 +150,62 @@ describe("gateVideoPrompt dialogue", () => {
       },
     );
 
-    it("attributes a colon after an action clause to the one person that sentence names", () => {
+    it("attributes a colon after an action clause to the person that sentence opens on", () => {
       const ctx = context({ participants: ["Ada", "Ben"] });
       expect(unclear('Ada holds his gaze, jaw tight: "The records are ready." Ben carries the blue folder.', ctx))
         .toEqual([]);
-      expect(unclear('Ada holds Ben\'s gaze, jaw tight: "The records are ready."', ctx)).toHaveLength(1);
+      // Live: "Dale … hooks two fingers at Lee …, pitching it flatly: "…"" is Dale's line.
+      expect(unclear('Ada holds Ben\'s gaze, jaw tight: "The records are ready."', ctx)).toEqual([]);
+      // A relative clause hands the line to the person it describes.
+      expect(gateVideoPrompt('Ada nods at Ben, who answers flatly: "The records are ready."', ctx))
+        .toContainEqual(expect.stringContaining("appears assigned to Ben"));
+    });
+
+    /**
+     * Live: the Ref2VA directive asks for a name bound to an identifying phrase,
+     * and lines written that way were reported as having no speaker.
+     */
+    it("finds the speaker past a description set off after the name", () => {
+      const ctx = context({ participants: ["Ada", "Ben"] });
+      expect(unclear('Ada, a tall archivist in a grey wool coat, says, "The records are ready."', ctx)).toEqual([]);
+      expect(unclear('Ada — grey coat, reading glasses — sits at the desk and answers, "The records are ready."', ctx))
+        .toEqual([]);
+      // Somebody else named inside the description could be the speaker.
+      expect(unclear('Ada, beside Ben, says, "The records are ready."', ctx)).toHaveLength(1);
+    });
+
+    it("reads not and never in the delivery as manner, not as a line left unsaid", () => {
+      const ctx = context({ participants: ["Ada", "Ben"] });
+      expect(unclear('Ada says, not looking up, her eyes never leaving the page, "The records are ready."', ctx))
+        .toEqual([]);
+      expect(unclear('Ada tells Ben not to say "The records are ready."', ctx)).toHaveLength(1);
+    });
+
+    /** Live: "says over Leroy's shoulder at Dale: "…"" was read as Dale's line. */
+    it("does not read the person a line is addressed to as its speaker", () => {
+      const warnings = gateVideoPrompt(
+        'Ada opens the archive door. Ben carries the blue folder. Ada, on screen, says over the desk at Ben: "The records are ready."',
+        context(),
+      );
+      expect(warnings.filter((warning) => /^(?:Speaker is unclear|Dialogue for)/.test(warning))).toEqual([]);
+    });
+
+    it("reads a described name followed by a colon as the speaker after another line ends", () => {
+      const ctx = context({
+        participants: ["Ada", "Ben"],
+        scene: {
+          actionDescription: "", visualDescription: "",
+          dialogue: [{ character: "Ben", line: "Say it." }, { character: "Ada", line: "The records are ready." }],
+        },
+      });
+      expect(unclear('Ben, low in his throat: "Say it." Ada, both hands on the desk: "The records are ready."', ctx))
+        .toEqual([]);
+    });
+
+    it("keeps a described speaker when another person is named only in the action", () => {
+      const ctx = context({ participants: ["Ada", "Ben"] });
+      expect(unclear('Ada, in a grey coat, keeps her eyes on Ben\'s folder and says, "The records are ready."', ctx))
+        .toEqual([]);
     });
 
     it("attributes a while-clause pronoun only when nobody else is named in between", () => {
@@ -458,5 +510,61 @@ describe("essentialVideoSentences", () => {
   it("returns an empty selection for blank text or details with no essential evidence", () => {
     expect(essentialVideoSentences("", context())).toEqual([]);
     expect(essentialVideoSentences("Soft shadows on a textured wall.", context())).toEqual([]);
+  });
+});
+
+/**
+ * Live: a 30-scene run flagged 26 first attempts for missing or unrelated
+ * actions that were plainly written as "Name, a description, verb" or as
+ * "Name's hand verb".
+ */
+describe("gateVideoPrompt actions written the way Ref2VA prompts write them", () => {
+  const action = (text: string) => gateVideoPrompt(text, context())
+    .filter((warning) => /^Possible (?:missing|unrelated) action for Ada/.test(warning));
+
+  it("reads the action past a description after the name", () => {
+    expect(action('Ada, a tall archivist in a grey wool coat, opens the archive door. Ben carries the blue folder. Ada says, "The records are ready."'))
+      .toEqual([]);
+  });
+
+  it("reads a possessive subject as the person acting", () => {
+    expect(action('Ada\'s right hand opens the archive door. Ben carries the blue folder. Ada says, "The records are ready."'))
+      .toEqual([]);
+  });
+
+  it("never asks for a retry on the action-overlap advisories alone", () => {
+    expect(videoGateRetryDirective([
+      "Possible missing action for Ada; the scene gives this actor a physical beat.",
+      "Possible unrelated action for Ben: no clear action-word overlap.",
+    ])).toBe("");
+    expect(videoGateRetryDirective(['Speaker is unclear for Ada: "x"; explicitly label Ada.'])).toContain("Speaker is unclear");
+  });
+});
+
+/** Live: about one line in fourteen was introduced with "she says" despite the directive. */
+describe("naming a card line's speaker the model left as a pronoun", () => {
+  const line = '"The records are ready."';
+  const named = (text: string) => nameUnattributedSpeakers(text, context());
+
+  it("puts the speaker's name in place of the pronoun, and nothing else", () => {
+    const text = `Ada opens the archive door. Ben carries the blue folder. She says, low and even, ${line}`;
+    expect(named(text)).toBe(`Ada opens the archive door. Ben carries the blue folder. Ada says, low and even, ${line}`);
+    expect(gateVideoPrompt(named(text), context()).filter((w) => w.startsWith("Speaker is unclear"))).toEqual([]);
+  });
+
+  it("names a voice the same way, and keeps a pronoun followed by someone addressed", () => {
+    expect(named(`Ada opens the archive door. Her voice comes from off-frame: ${line}`))
+      .toContain(`Ada's voice comes from off-frame: ${line}`);
+    expect(named(`Ada opens the archive door. She says toward Ben, ${line}`))
+      .toContain(`Ada says toward Ben, ${line}`);
+  });
+
+  it("leaves a line alone when someone else acts between the pronoun and the line", () => {
+    const text = `Ada opens the archive door. She glances up while Ben shrugs, ${line}`;
+    expect(named(text)).toBe(text);
+  });
+
+  it("leaves an attributed line alone", () => {
+    expect(named(faithful)).toBe(faithful);
   });
 });

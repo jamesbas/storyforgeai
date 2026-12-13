@@ -506,13 +506,27 @@ export default function HelpPage() {
             as the card. Once either list is edited, an empty list means no people in that frame.
             A scene can hold two people while a closing close-up shows just one. These lists also
             control continuity additions, reference photographs and face swaps; an unrecognized
-            identity no longer adds the whole cast.
+            identity no longer adds the whole cast. Under continuity that reuses the previous end
+            frame, a scene that continues without a cut opens on that frame, so when its prompts are
+            written its opening list is set to the previous scene&apos;s closing list. Anyone the card
+            had appearing at the opening is moved to the closing list instead — they arrive during
+            the scene rather than between scenes.
           </p>
           <p className={p}>
             Current wardrobe and declared changes are authoritative. Prompt generation retries
-            contradictions with targeted instructions rather than adding people or widening the
-            shot. Final prompts are checked after composition and again after model formatting,
-            including video actions and dialogue speakers. Findings appear under Prompts and on
+            contradictions with targeted instructions rather than adding people. The exception is a
+            shot size too tight for the people a frame holds: the shot plan often asks for one, and
+            the model follows it every time it is asked again, so the frame is widened to the
+            smallest size that holds everyone — a medium close-up for two people, a medium shot for
+            three, a medium wide shot for four or more — and shown under Prompts as a repaired
+            framing. Final prompts are checked after composition and again after model formatting,
+            including video actions and dialogue speakers. A speaker may be named with a short
+            description first (&quot;Leroy, in black jeans, answers…&quot;). When the model
+            introduces one of the card&apos;s lines with &quot;she says&quot; or &quot;he says&quot;, the
+            line&apos;s speaker is named in place of the pronoun automatically; a line with no
+            speaker the card can settle is still flagged. The video warnings that a person&apos;s
+            action may be missing or unrelated compare wording only, so they are shown for review
+            but never trigger a rewrite on their own. Findings appear under Prompts and on
             rendered attempts. Generation remains allowed even with unresolved warnings, so review
             them before spending GPU time. These are conservative text checks: they cannot prove
             physical correctness or guarantee what an image or video model draws.

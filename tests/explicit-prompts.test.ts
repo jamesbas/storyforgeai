@@ -579,6 +579,16 @@ describe("the scene that came back repeating itself", () => {
     expect(noContact).toContain("close to Mara");
   });
 
+  /** Live: four scenes were retried for contact written with "over" or a verb of touch. */
+  it("reads contact written with on, over or a verb of touch", () => {
+    const over = "Medium shot, eye level. Man 1 kneels beside Mara on the bed, his thumb pressed flat over her clit.";
+    const touch = "Medium shot, eye level. Man 1 stands beside Mara, his fingers pinching one of her bare breasts.";
+    expect(gateImagePrompt(over, "end", ctx)).not.toContain("contact_unstated");
+    expect(gateImagePrompt(touch, "end", ctx)).not.toContain("contact_unstated");
+    expect(gateImagePrompt("Medium shot, eye level. Man 1 stands close to Mara by the bed.", "end", ctx))
+      .toContain("contact_unstated");
+  });
+
   /**
    * Defence in depth: even when a repair is warranted, nothing may be said
    * twice. A diffusion model weights a repeated sentence twice, which is the

@@ -1,7 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { gateImagePrompt, repairImagePrompt, withoutInventedGarments } from "@/lib/agents/prompt-gate";
+import { gateImagePrompt, repairImagePrompt, withFramingFloor, withoutInventedGarments } from "@/lib/agents/prompt-gate";
 import { minimumShotSizeFor, shotSizeOf, widenShotSize } from "@/lib/media/seam";
 import { positiveConstraintClause, withActGuards } from "@/lib/agents/negative-prompt";
+import { attachScenePrompts } from "@/lib/agents/prompt-agents";
+import {
+  buildCreativeBrief,
+  buildSceneDrafts,
+  buildStoryPlan,
+  buildVisualBible,
+} from "@/lib/agents/mock-agents";
+import { createProject } from "@/lib/services/project-service";
+import type { PlanningProvider } from "@/lib/agents/llm/provider";
+import type { ArtifactExecution } from "@/lib/schemas/provenance";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
 
 /**
@@ -100,6 +110,85 @@ describe("a shot size that cannot hold the people in it", () => {
 
   it("says nothing about a prompt that never states a size", () => {
     expect(widenShotSize("Mara waits by the door.", "medium")).toBe("Mara waits by the door.");
+  });
+});
+
+/**
+ * The shot plan asks for tight framing on frames the card fills with people.
+ * The image agent follows the plan, the gate rejects it, and the retry follows
+ * the plan again: on a live 30-scene project, 26 of 30 keyframes ended with
+ * framing_too_tight unresolved after paying for that retry.
+ */
+describe("a keyframe answer framed too tight for its people", () => {
+  it("is widened to the size its headcount needs, and nothing else changes", () => {
+    const held = withFramingFloor(SHIPPED, "end", ctx);
+    expect(shotSizeOf(held)).toBe("medium");
+    expect(held).toBe(SHIPPED.replace("Close-Up", "Medium shot"));
+    expect(gateImagePrompt(held, "end", ctx)).not.toContain("framing_too_tight");
+  });
+
+  it("leaves a frame that already holds everyone alone", () => {
+    const wide = SHIPPED.replace("Close-Up", "Medium wide shot");
+    expect(withFramingFloor(wide, "end", ctx)).toBe(wide);
+    const single = "Close-up, eye level. Mara looks at the door.";
+    expect(withFramingFloor(single, "end", { ...ctx, participants: ["Mara"] })).toBe(single);
+  });
+
+  it("is widened before the gate, so the retry is not spent on it, and is recorded as a repair", async () => {
+    const project = await createProject({
+      concept: "Four friends crowd round a table to read a letter.",
+      requestedDurationSeconds: 20,
+    });
+    const people = ["Ana", "Ben", "Cal", "Dee"];
+    const [draft] = buildSceneDrafts(
+      project, buildStoryPlan(project), buildCreativeBrief(project), buildVisualBible(project),
+    ).map((d) => ({
+      ...d,
+      visualDescription: "Medium close-up, eye level. Ana, Ben, Cal and Dee lean over a kitchen table.",
+      actionDescription: "Ana, Ben, Cal and Dee lean over the kitchen table reading the letter.",
+      cameraMovement: "Static medium close-up.",
+      charactersPresent: [],
+      frameVisibility: { start: people, end: people },
+    }));
+    const tight = (lead: string) =>
+      `${lead}, eye level. Ana, Ben, Cal and Dee lean over the kitchen table reading the letter. ` +
+      "Exactly four people are in frame.";
+    const systems: string[] = [];
+    const users: string[] = [];
+    const provider: PlanningProvider = {
+      name: "framing-test",
+      async generateJson(system, user, schema) {
+        if (system.includes("Image Prompt Agent")) {
+          systems.push(system);
+          users.push(user);
+          return schema.parse({
+            startFramePrompt: tight("Medium close-up"),
+            endFramePrompt: tight("Close-up"),
+            imageNegativePrompt: "blur",
+          });
+        }
+        return schema.parse({
+          videoPromptSegment: "Ana, Ben, Cal and Dee read the letter.",
+          videoNegativePrompt: "flicker",
+          promptQualityChecklist: [],
+        });
+      },
+    };
+    const executions: ArtifactExecution[] = [];
+    const [scene] = await attachScenePrompts(project, [draft!], provider, {
+      onExecution: (e) => executions.push(e),
+    });
+
+    expect(shotSizeOf(scene!.prompts.startFramePrompt)).toBe("medium_wide");
+    expect(shotSizeOf(scene!.prompts.endFramePrompt)).toBe("medium_wide");
+    // The instruction already asked for it, so a model that follows it is not rejected.
+    const framing = (JSON.parse(users[0]!) as { frameFraming: { start: string; instruction: string } }).frameFraming;
+    expect(shotSizeOf(framing.start)).toBe("medium_wide");
+    expect(framing.instruction).toContain("never go tighter");
+    expect(systems.some((s) => s.includes("the shot is too tight"))).toBe(false);
+    const image = executions.find((e) => e.artifact.endsWith(".image_prompt"));
+    expect(image?.detail).toContain("repaired=framing_too_tight");
+    expect(image?.detail ?? "").not.toMatch(/unresolved=[^;]*framing_too_tight/);
   });
 });
 

@@ -185,6 +185,34 @@ describe("a frame that bares an upper body the outfit covers", () => {
   });
 });
 
+/**
+ * Live: five of nine wardrobe conflicts in one run were dressed men flagged for
+ * the bare skin of the woman they were touching or looking at.
+ */
+describe("bare skin that belongs to somebody else in the sentence", () => {
+  const LEE = "red shorts and a black t-shirt";
+
+  it("is not counted against the dressed person touching it", () => {
+    const prompt =
+      "Medium shot. Lee, a heavyset man in his late 50s, in red shorts and a black t-shirt, " +
+      "reaches in through the window, his thick fingers pinching one of her bare breasts.";
+    expect(wardrobeConflicts(prompt, { Lee: LEE })).toEqual([]);
+  });
+
+  it("is not counted against the person looking at it either", () => {
+    const prompt =
+      "Medium shot. Juan, in his mid-30s, in a white tank top and blue jeans, stands with his " +
+      "eyeline straight on her bare chest.";
+    expect(wardrobeConflicts(prompt, { Juan: "blue jeans and a white tank top" })).toEqual([]);
+  });
+
+  it("still counts when the bare skin is the person's own", () => {
+    const prompt =
+      "Medium shot. Juan, in his mid-30s, pulls his tank top over his head, his bare chest slick with sweat.";
+    expect(wardrobeConflicts(prompt, { Juan: "blue jeans and a white tank top" })).toHaveLength(1);
+  });
+});
+
 /** Clothes lying on the floor are props in the frame, not an outfit somebody wears. */
 describe("garments that are off the body", () => {
   it("are not counted as invented clothing", () => {
@@ -198,5 +226,22 @@ describe("garments that are off the body", () => {
     expect(inventedGarments("Sara stands in a white shirt.", "nude")).toContain("shirt");
     expect(inventedGarments("A white shirt is buttoned to his throat.", "nude")).toContain("shirt");
     expect(inventedGarments("She lies on the bed in silk shorts.", "nude")).toContain("shorts");
+  });
+});
+
+/** Live: a sentence about her, naming him only as where her hips and fist went, undressed him. */
+describe("a person named only as the object of someone else's action", () => {
+  const JUAN = "blue jeans and a white tank top";
+
+  it("is not described by the rest of that sentence", () => {
+    const prompt =
+      "Medium shot. TLBr3f lifts her hips toward Juan, her fist locked round Juan's wrist, " +
+      "her bare breasts heaving.";
+    expect(wardrobeConflicts(prompt, { Juan: JUAN })).toEqual([]);
+  });
+
+  it("still is when a relative clause turns back to them", () => {
+    const prompt = "Medium shot. TLBr3f leans toward Juan, who is shirtless and grinning.";
+    expect(wardrobeConflicts(prompt, { Juan: JUAN })).toHaveLength(1);
   });
 });

@@ -97,6 +97,8 @@ export type TelemetryEvent =
   | "qc.image_skipped"
   | "image.skipped"
   | "agent.llm.images_dropped"
+  | "agent.llm.primed"
+  | "agent.llm.prime_failed"
   | "scene.continuity"
   | "scene.keyframe_preview"
   | "scene.keyframe_preview_cleared"

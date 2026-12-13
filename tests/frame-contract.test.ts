@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sceneFrameParticipants, physicalContradictions } from "@/lib/agents/frame-contract";
-import { gateImagePrompt, gateFramePair } from "@/lib/agents/prompt-gate";
+import { gateImagePrompt, gateFramePair, repairImagePrompt } from "@/lib/agents/prompt-gate";
 import { imageConstraintSentences } from "@/lib/agents/prompt-concision";
 import { trimToBudget } from "@/lib/agents/media-prompt-renderers";
 import { sceneDraftSchema } from "@/lib/schemas/storyboard";
@@ -117,6 +117,32 @@ describe("frame participant contracts", () => {
     expect(gateImagePrompt(prompt, "end", context)).toContain("headcount_missing");
   });
 
+  /**
+   * Live: a five-person frame named all five and never said how many there
+   * were. The count is implied by the prose, so it is stated rather than retried.
+   */
+  it("states a missing headcount when the prompt already names everyone", () => {
+    const card = scene("Ana and Ben stand at the table.");
+    const context = {
+      scene: card, participants: ["Ana", "Ben"], explicit: false,
+      frameParticipants: sceneFrameParticipants(card, [ana, ben]),
+    };
+    const prompt = "Medium shot, eye level. Ana and Ben stand at the table.";
+    const repaired = repairImagePrompt(prompt, "end", ["headcount_missing"], context);
+    expect(repaired).toContain("Exactly two people are in frame.");
+    expect(gateImagePrompt(repaired, "end", context)).not.toContain("headcount_missing");
+  });
+
+  it("does not state a count for a frame that leaves someone unnamed", () => {
+    const card = scene("Ana and Ben stand at the table.");
+    const context = {
+      scene: card, participants: ["Ana", "Ben"], explicit: false,
+      frameParticipants: sceneFrameParticipants(card, [ana, ben]),
+    };
+    const prompt = "Medium shot, eye level. Ana stands at the table.";
+    expect(repairImagePrompt(prompt, "end", ["headcount_missing"], context)).toBe(prompt);
+  });
+
   it("checks supporting people by whole name, not a substring", () => {
     const card = scene("Ana and Ben stand together.");
     const context = {
@@ -180,5 +206,25 @@ describe("preserving physical constraints", () => {
     expect(physicalContradictions(
       "Ana's right hand holds a toolbox. Ana's right hand is free.", ["Ana"],
     )).toEqual([]);
+  });
+});
+
+/** Live: a jogger's appended description, "… behind Lee", flagged Lee in a frame he was not in. */
+describe("a name inside an appended continuity description", () => {
+  const card = scene("Ana stands at the table.");
+  const context = {
+    scene: card, participants: ["Ana"], explicit: false,
+    frameParticipants: sceneFrameParticipants(card, [ana]),
+    knownParticipants: ["Ana", "Ben"],
+  };
+
+  it("does not put that person in the frame", () => {
+    const prompt = "Medium shot, eye level. Ana stands at the table. Character continuity — Ana: a woman who works beside Ben.";
+    expect(gateImagePrompt(prompt, "end", context)).not.toContain("participant_unexpected");
+  });
+
+  it("still flags someone the prose itself puts there", () => {
+    const prompt = "Medium shot, eye level. Ana stands at the table while Ben watches.";
+    expect(gateImagePrompt(prompt, "end", context)).toContain("participant_unexpected");
   });
 });

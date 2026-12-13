@@ -198,6 +198,21 @@ describe("a model that restates the outfit it was already given", () => {
     }], [dressed]);
     expect(folded.wardrobeChanges?.["p-scene-001"]).toHaveLength(1);
   });
+
+  /**
+   * Live: scene 10 pushed the bikini bottoms aside on her hips and scene 11
+   * dropped them in her lap. The same garments were named and the same skin
+   * described, so scene 11 was folded away and every later keyframe was told
+   * the bottoms were still on.
+   */
+  it("records a garment coming off even when the sentence still names it", () => {
+    const folded = foldWardrobeChanges(project(), [
+      draft("p-scene-010", "Topless; the bikini top lying in her lap, and the blue bikini bottoms pushed sideways on her hips."),
+      draft("p-scene-011", "Topless; the bikini top lying in her lap with the blue bikini bottoms pulled out from under her and dropped on top of it."),
+      draft("p-scene-017", "Topless; the bikini top and the blue bikini bottoms both lying in a heap on the seat under her."),
+    ], [TLB]);
+    expect(Object.keys(folded.wardrobeChanges ?? {}).sort()).toEqual(["p-scene-010", "p-scene-011"]);
+  });
 });
 
 describe("the cast sheet and a prompt that says the character is naked", () => {

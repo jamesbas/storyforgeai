@@ -317,3 +317,47 @@ export function planningPayloadForSegments(
       : {}),
   };
 }
+
+export type SharedPlans = {
+  worldBible?: WorldBible;
+  directorialPlan?: Omit<DirectorialPlan, "sceneIntent">;
+  cinematographyPlan?: Omit<CinematographyPlan, "sceneShotPlans">;
+  artDirectionPlan?: ArtDirectionPlan;
+};
+
+/**
+ * The same scoped plans, split into the part every batch shares and the
+ * per-scene entries for this batch.
+ *
+ * A batched agent re-sends the project-wide plans on every call. Held apart
+ * from the per-scene maps they are byte-identical from one call to the next,
+ * so they can lead the prompt and a local server can reuse the prefix it has
+ * already processed instead of reading ~20K tokens again for each batch.
+ */
+export function splitPlansForSegments(
+  plans: CreativePlans | undefined,
+  segments: readonly number[],
+): { shared?: SharedPlans; sceneIntent?: Record<string, string>; sceneShotPlans?: Record<string, string> } {
+  const scoped = planningPayloadForSegments(plans, segments);
+  if (!scoped) return {};
+  const { directorialPlan, cinematographyPlan, ...rest } = scoped;
+  const shared: SharedPlans = { ...rest };
+  let sceneIntent: Record<string, string> | undefined;
+  let sceneShotPlans: Record<string, string> | undefined;
+  if (directorialPlan) {
+    const { sceneIntent: intents, ...director } = directorialPlan;
+    shared.directorialPlan = director;
+    sceneIntent = intents;
+  }
+  if (cinematographyPlan) {
+    const { sceneShotPlans: shots, ...camera } = cinematographyPlan;
+    shared.cinematographyPlan = camera;
+    sceneShotPlans = shots;
+  }
+  // Key order follows the stored plans, so the shared block stays identical.
+  const ordered: SharedPlans = {};
+  for (const key of Object.keys(scoped) as (keyof SharedPlans)[]) {
+    if (shared[key] !== undefined) (ordered as Record<string, unknown>)[key] = shared[key];
+  }
+  return { shared: ordered, sceneIntent, sceneShotPlans };
+}

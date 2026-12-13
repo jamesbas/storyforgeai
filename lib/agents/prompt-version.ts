@@ -25,7 +25,9 @@ export const PROMPT_VERSIONS = {
   // is told so.
   // v7: a project dialogue depth of full or brief is stated, and holds every
   // card with someone on screen to that mode.
-  storyboard: "storyboard-v7",
+  // v8: per-batch instructions move from the system prompt to the end of the
+  // user message (batchInstructions), behind the material every batch shares.
+  storyboard: "storyboard-v8",
   // v10: Krea 2 is told its published prompting rules — natural-language
   // paragraph, bound attributes, concrete light and materials, quoted lettering,
   // no quality tags or weighting syntax, and a short task-specific negative.
@@ -36,14 +38,18 @@ export const PROMPT_VERSIONS = {
   // frame, and visual-bible characters get the library's appended fallback.
   // v13: a mirror reflection is described as the same person inside the glass
   // and is not counted in the headcount.
-  imagePrompt: "image-prompt-v13",
+  // v14: a frame's target framing is widened to hold everyone in it, and an
+  // answer still too tight is widened before the gate and recorded as a repair.
+  imagePrompt: "image-prompt-v14",
   // v4: a scene continuing from the one before it is handed its actual opening
   // frame in the payload, not just told about it in the system prompt.
   // v8: story characters are named in the cast line, and Ref2VA binds each
   // person with a phrase that includes a stated skin tone.
   // v9: every spoken line is introduced by its speaker's name, never a pronoun,
   // and LTX's sentence cap covers visual prose only.
-  videoPrompt: "video-prompt-v9",
+  // v10: Ref2VA's identifying phrase is capped at eight words, given once, and
+  // no longer restates appearance the reference images carry.
+  videoPrompt: "video-prompt-v10",
   variants: "variants-v2",
   // v2: the concept's stated skin tone or ethnicity for people outside the cast
   // is quoted and required wherever they are described.

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { storyboardAgent } from "@/lib/agents/storyboard-agent";
 import { planningPayloadForSegments } from "@/lib/agents/creative-context";
 import type { CreativePlans } from "@/lib/agents/creative-context";
@@ -124,12 +124,14 @@ describe("the plans a storyboard batch is shown", () => {
 
     const second = payloads[1] as {
       segmentNumbers: number[];
-      plans: { directorialPlan: { sceneIntent: Record<string, string> } };
+      sceneIntent: Record<string, string>;
+      plans: { directorialPlan: Record<string, unknown> };
     };
     expect(second.segmentNumbers).toEqual([5, 6, 7, 8]);
-    expect(Object.keys(second.plans.directorialPlan.sceneIntent)).toEqual(["5", "6", "7", "8"]);
+    expect(Object.keys(second.sceneIntent)).toEqual(["5", "6", "7", "8"]);
+    expect(second.plans.directorialPlan).not.toHaveProperty("sceneIntent");
     // The live fault: intent 11 was in view while writing scene 8, and got used.
-    expect(JSON.stringify(second.plans.directorialPlan.sceneIntent)).not.toContain("segment 11");
+    expect(JSON.stringify(payloads[1])).not.toContain("segment 11");
   });
 
   it("scopes the shot plans the same way", async () => {
@@ -137,14 +139,11 @@ describe("the plans a storyboard batch is shown", () => {
     await storyboardAgent(ctx(), provider);
 
     const second = payloads[1] as {
-      plans: { cinematographyPlan: { sceneShotPlans: Record<string, string> } };
+      sceneShotPlans: Record<string, string>;
+      plans: { cinematographyPlan: Record<string, unknown> };
     };
-    expect(Object.keys(second.plans.cinematographyPlan.sceneShotPlans)).toEqual([
-      "5",
-      "6",
-      "7",
-      "8",
-    ]);
+    expect(Object.keys(second.sceneShotPlans)).toEqual(["5", "6", "7", "8"]);
+    expect(second.plans.cinematographyPlan).not.toHaveProperty("sceneShotPlans");
   });
 
   /** Thesis, camera language and the rest are meant to apply to every scene. */
@@ -179,11 +178,92 @@ describe("the plans a storyboard batch is shown", () => {
   });
 
   it("tells the batch not to bring a later beat forward", async () => {
+    const { provider, payloads } = recording();
+    await storyboardAgent(ctx(), provider);
+
+    const second = payloads[1] as { batchInstructions: string };
+    expect(second.batchInstructions).toContain("This request covers scenes 5 to 8 of 12");
+    expect(second.batchInstructions).toContain("do not merge two beats into one card");
+    expect(second.batchInstructions).toContain("covers its own segment's beat and stops there");
+  });
+});
+
+/**
+ * The storyboard re-sends ~20K tokens of plans with every batch. A local
+ * server only skips re-reading them when each call opens with the same bytes
+ * as the last, so nothing batch-specific may come before the shared material.
+ */
+describe("what consecutive storyboard batches share", () => {
+  it("sends every batch the same system prompt", async () => {
     const { provider, systems } = recording();
     await storyboardAgent(ctx(), provider);
 
-    expect(systems[1]).toContain("do not merge two beats into one card");
-    expect(systems[1]).toContain("covers its own segment's beat and stops there");
+    expect(systems).toHaveLength(3);
+    expect(new Set(systems).size).toBe(1);
+    expect(systems[0]).toContain("batchInstructions");
+  });
+
+  it("opens every batch with the same project-wide material, ahead of anything batch-specific", async () => {
+    const { provider, payloads } = recording();
+    await storyboardAgent(ctx(), provider);
+
+    const shared = (p: Record<string, unknown>) =>
+      JSON.stringify({ project: p.project, brief: p.brief, visualBible: p.visualBible, plans: p.plans });
+    expect(Object.keys(payloads[0]!).slice(0, 4)).toEqual(["project", "brief", "visualBible", "plans"]);
+    expect(shared(payloads[1]!)).toBe(shared(payloads[0]!));
+    expect(shared(payloads[2]!)).toBe(shared(payloads[0]!));
+    expect(Object.keys(payloads[0]!).at(-1)).toBe("batchInstructions");
+  });
+
+  it("primes the server once with a prefix every batch opens with", async () => {
+    const { provider, payloads, systems } = recording();
+    const primed: { system: string; user: string }[] = [];
+    const users: string[] = [];
+    const base = provider.generateJson.bind(provider);
+    Object.assign(provider, {
+      prime: async (system: string, user: string) => void primed.push({ system, user }),
+      generateJson: (...args: Parameters<PlanningProvider["generateJson"]>) => {
+        users.push(args[1]);
+        return base(...args);
+      },
+    });
+    await storyboardAgent(ctx(), provider);
+
+    expect(primed).toHaveLength(1);
+    expect(primed[0]!.system).toBe(systems[0]);
+    expect(users).toHaveLength(payloads.length);
+    for (const user of users) {
+      expect(user.startsWith(primed[0]!.user)).toBe(true);
+      expect(user.slice(primed[0]!.user.length)).toMatch(/^,"cast":/);
+    }
+  });
+
+  it("does not prime a storyboard that fits in one call", async () => {
+    const { provider } = recording();
+    const primed: string[] = [];
+    Object.assign(provider, { prime: async (_s: string, user: string) => void primed.push(user) });
+    await storyboardAgent({ ...ctx(), project: { ...project, segmentCount: 3 } } as AgentContext, provider);
+
+    expect(primed).toHaveLength(0);
+  });
+
+  it("writes as many cards per call as STORYBOARD_CARDS_PER_CALL allows", async () => {
+    vi.stubEnv("STORYBOARD_CARDS_PER_CALL", "2");
+    vi.resetModules();
+    try {
+      const { storyboardAgent: fresh } = await import("@/lib/agents/storyboard-agent");
+      const { provider, payloads } = recording();
+      const drafts = await fresh(ctx(), provider);
+
+      expect(payloads.map((p) => p.segmentNumbers)).toEqual([
+        [1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12],
+      ]);
+      expect(drafts).toHaveLength(12);
+      expect(Object.keys((payloads[2] as { sceneIntent: object }).sceneIntent)).toEqual(["5", "6"]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });
 

@@ -68,11 +68,12 @@ import {
   inventedGarments,
   statedClothing,
   repairImagePrompt,
+  withFramingFloor,
   withoutActGuard,
   type ImageGateContext,
   type PromptGateCode,
 } from "@/lib/agents/prompt-gate";
-import { isTightShot, seamBreak } from "@/lib/media/seam";
+import { isNewShotTransition, isTighterThan, isTightShot, minimumShotSizeFor, seamBreak, shotSizeOf, widenShotSize } from "@/lib/media/seam";
 import { wardrobeChangeClause, othersInFrame, othersWardrobeSuffix, wardrobeTimeline, frameWardrobeByName } from "@/lib/agents/wardrobe";
 import type { SceneWardrobe } from "@/lib/schemas/wardrobe";
 import { config } from "@/lib/config";
@@ -91,7 +92,7 @@ import { statedHeadcount } from "@/lib/media/seam";
 import { sceneFrameParticipants, visibilityFromPrompts } from "@/lib/agents/frame-contract";
 import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import {
-  gateVideoPrompt, essentialVideoSentences, videoGateRetryDirective, type VideoGateContext,
+  gateVideoPrompt, essentialVideoSentences, isAdvisoryVideoWarning, nameUnattributedSpeakers, videoGateRetryDirective, type VideoGateContext,
 } from "@/lib/agents/video-prompt-gate";
 /**
  * The two prompt passes, each its own model call.
@@ -384,6 +385,24 @@ export async function attachScenePrompts(
       const arrivals = planned.end.names.filter((name) => !planned.start.names.includes(name));
       draft.frameVisibility.end = [...new Set([...draft.frameVisibility.end, ...arrivals])];
     }
+    // Under reuse_end_frame a continuing scene opens on the previous scene's
+    // closing image, so its opening holds exactly the people that image holds.
+    // A card that has somebody leave or appear between the two describes a cut
+    // that is not there: live, a background jogger was in one scene's closing
+    // frame and missing from the next opening, so the opening's headcount
+    // disagreed with the picture it was rendered from. Whoever the card had
+    // arriving at the opening arrives during the scene instead.
+    const before = scenes.at(-1);
+    if ((project.sceneContinuity ?? DEFAULT_SCENE_CONTINUITY) === "reuse_end_frame" &&
+        before?.frameVisibility && draft.frameVisibility && !isNewShotTransition(draft.transitionIn)) {
+      const key = (name: string) => name.split(" (")[0]!.trim().toLocaleLowerCase();
+      const opening = before.frameVisibility.end;
+      const inOpening = new Set(opening.map(key));
+      const closing = draft.frameVisibility.end;
+      const inClosing = new Set(closing.map(key));
+      const arriving = draft.frameVisibility.start.filter((name) => !inOpening.has(key(name)) && !inClosing.has(key(name)));
+      draft.frameVisibility = { start: [...opening], end: [...closing, ...arriving] };
+    }
     context.onProgress?.({ phase: "Writing prompts", done: index + 1, total: drafts.length });
     // Only this scene's slice of the Director and Cinematographer plans travels
     // into the prompt. The full documents would crowd out the shot description.
@@ -566,6 +585,19 @@ export async function attachScenePrompts(
       // own frame, and the next scene was shown that — so one repaired scene
       // put the sentence in every keyframe after it.
       const shownPreviousEnd = withoutActGuard(previousEndFramePrompt);
+      // The shot plan's size, widened where it cannot hold the frame's people,
+      // so the instruction agrees with the gate rather than guaranteeing a retry.
+      const holding = (framing: MediaPromptSpec["framing"], people: number) => {
+        const floor = minimumShotSizeFor(people);
+        const size = shotSizeOf(framing.shotSize);
+        return floor && size && isTighterThan(size, floor)
+          ? { ...framing, shotSize: widenShotSize(framing.shotSize, floor) }
+          : framing;
+      };
+      const heldStartFraming = holding(startFraming, frameParticipants.start.people);
+      const heldEndFraming = holding(endFraming, frameParticipants.end.people);
+      const framingWidened =
+        (!inheritsOpening && heldStartFraming !== startFraming) || heldEndFraming !== endFraming;
       const userContext = {
         project: {
           id: project.id, segmentSeconds: project.segmentSeconds,
@@ -592,11 +624,15 @@ export async function attachScenePrompts(
         // small planning model told only "open with the shot size" sometimes
         // led with the person instead, and the render chose its own framing.
         frameFraming: {
-          ...(inheritsOpening ? {} : { start: framingOpening({ framing: startFraming } as MediaPromptSpec) }),
-          end: framingOpening({ framing: endFraming } as MediaPromptSpec),
+          ...(inheritsOpening ? {} : { start: framingOpening({ framing: heldStartFraming } as MediaPromptSpec) }),
+          end: framingOpening({ framing: heldEndFraming } as MediaPromptSpec),
           instruction:
             "Open each frame's creation prompt with this shot size and camera height unless the " +
-            "shot plan or scene card clearly states a different one.",
+            "shot plan or scene card clearly states a different one." +
+            (framingWidened
+              ? " Where this shot size is wider than the shot plan's, it was widened so the frame " +
+                "can hold everyone in it: never go tighter than it."
+              : ""),
         },
         // Named in the payload rather than left to the system prompt, because
         // the scene card sitting beside it describes the opening the storyboard
@@ -1142,17 +1178,33 @@ function gatedImageCall(
   inheritedStartFramePrompt?: string,
 ): () => Promise<ProviderResult<ImagePart>> {
   return async () => {
+    // Recorded as a repair, not done silently: a widened frame is a change to
+    // the shot plan a person may want to look at.
+    let widened = false;
+    const held = (text: string, frame: "start" | "end") => {
+      const out = withFramingFloor(text, frame, gate);
+      if (out !== text) widened = true;
+      return out;
+    };
+    const markWidened = (wasWidened: boolean) => {
+      if (wasWidened && !gated.repaired.includes("framing_too_tight")) {
+        gated.repaired = [...gated.repaired, "framing_too_tight"];
+      }
+    };
     // The act guard is the repair's sentence, never the model's: one it writes
     // is copied from a prompt it was shown, and it comes out here so the
     // repair alone decides where it belongs. The inherited opening is put
     // back verbatim afterwards, because seam detection compares it exactly.
     const withOpening = (raw: ImagePart): ImagePart => {
+      // A frame too tight for its people is widened here, before the gate, so
+      // it does not spend the one retry on a shot plan the model will follow again.
+      const start = withoutActGuard(raw.startFramePrompt);
       const part: ImagePart = {
         ...raw,
-        startFramePrompt: withoutActGuard(raw.startFramePrompt),
-        endFramePrompt: withoutActGuard(raw.endFramePrompt),
+        startFramePrompt: inheritedStartFramePrompt === undefined ? held(start, "start") : start,
+        endFramePrompt: held(withoutActGuard(raw.endFramePrompt), "end"),
         ...(raw.endFrameEditPrompt !== undefined
-          ? { endFrameEditPrompt: withoutActGuard(raw.endFrameEditPrompt) }
+          ? { endFrameEditPrompt: held(withoutActGuard(raw.endFrameEditPrompt), "end") }
           : {}),
       };
       return inheritedStartFramePrompt === undefined
@@ -1170,11 +1222,17 @@ function gatedImageCall(
       systemPromptScope: "render_prompts",
     })();
     if (!initial.ok) return initial;
+    widened = false;
     const first = { ...initial, value: withOpening(initial.value) };
+    const firstWidened = widened;
     const codes = gateFindings(budget.prepare(first.value), gate, editing, inheritedStartFramePrompt);
-    if (!codes.length && !budget.exceeds(first.value)) return first;
+    if (!codes.length && !budget.exceeds(first.value)) {
+      markWidened(firstWidened);
+      return first;
+    }
 
     let best = first;
+    let bestWidened = firstWidened;
     const retried = await providerCall(
       provider,
       system +
@@ -1186,10 +1244,18 @@ function gatedImageCall(
       { systemPromptScope: "render_prompts" },
     )();
     if (retried.ok) {
+      widened = false;
       const retry = { ...retried, value: withOpening(retried.value) };
+      const retryWidened = widened;
       const retryCodes = gateFindings(budget.prepare(retry.value), gate, editing, inheritedStartFramePrompt);
-      if (!retryCodes.length && !budget.exceeds(retry.value)) return retry;
-      if (retryCodes.length <= codes.length) best = retry;
+      if (!retryCodes.length && !budget.exceeds(retry.value)) {
+        markWidened(retryWidened);
+        return retry;
+      }
+      if (retryCodes.length <= codes.length) {
+        best = retry;
+        bestWidened = retryWidened;
+      }
     }
 
     gated.codes = gateFindings(budget.prepare(best.value), gate, editing, inheritedStartFramePrompt);
@@ -1204,6 +1270,7 @@ function gatedImageCall(
     gated.unresolved = gateFindings(budget.prepare(repaired), gate, editing, inheritedStartFramePrompt);
     if (budget.exceeds(repaired)) gated.unresolved.push("over_budget");
     gated.repaired = gated.codes.filter((code) => !gated.unresolved.includes(code));
+    markWidened(bestWidened);
     return { ...best, value: repaired };
   };
 }
@@ -1215,6 +1282,11 @@ function gatedImageCall(
  * person by name and an identifying phrase, and pointing it only at "the
  * supplied cast" left a visual-bible character — the lead of a live project —
  * with no phrase at all, so his skin tone reached the clip prompt by chance.
+ *
+ * The phrase is capped. Asked for "one short identifying phrase", the model
+ * restated hair, build and clothing in 20 to 40 words per person — the
+ * reference images already carry all of that — and a five-person clip spent a
+ * third of its 600-word budget on appearance instead of action and dialogue.
  */
 function videoCastDirective(
   cast: readonly Character[],
@@ -1225,9 +1297,11 @@ function videoCastDirective(
   return (
     (names ? ` The established cast is ${names}. Keep these names and roles unchanged.` : "") +
     (family === "minimax_ref2va"
-      ? " Bind each referenced character by name and one short identifying phrase from the " +
-        "supplied cast or their visualBible entry, including their skin tone or ethnicity " +
-        "where it is given."
+      ? " Bind each referenced character by name and one identifying phrase of at most eight " +
+        "words, taken from the supplied cast or their visualBible entry and including their skin " +
+        "tone or ethnicity where it is given — for example \"Leroy, the heavyset Black man in his " +
+        "fifties\". Give it once, the first time they appear. The reference images carry the rest " +
+        "of their appearance, so do not restate hair, build, face or clothing."
       : " The start frame already establishes appearance: do not repeat full physical or wardrobe descriptions.") +
     " Describe a newly arriving person only as needed to distinguish them from people already in frame."
   );
@@ -1321,13 +1395,22 @@ function gatedVideoCall(
     ...(budget.exceeds(part) ? ["over_budget"] : []),
     ...(droppedLines(part.videoPromptSegment, draft.dialogue).length ? ["dialogue_dropped"] : []),
     ...(gateVideoPrompt(part.videoPromptSegment, context).some((warning) =>
-      !warning.startsWith("Missing dialogue")) ? ["semantic_contract"] : []),
+      !warning.startsWith("Missing dialogue") && !isAdvisoryVideoWarning(warning)) ? ["semantic_contract"] : []),
   ];
   return async () => {
-    const first = await providerCall(provider, system, user, videoPartSchema, {
+    // A pronoun-introduced card line is named before the check, so the one
+    // retry is not spent on attribution the card already settles.
+    const named = <T extends { ok: true; value: VideoPart }>(result: T): T => {
+      const segment = nameUnattributedSpeakers(result.value.videoPromptSegment, context);
+      if (segment === result.value.videoPromptSegment) return result;
+      if (!salvage.salvaged.includes("speaker_named")) salvage.salvaged.push("speaker_named");
+      return { ...result, value: { ...result.value, videoPromptSegment: segment } };
+    };
+    const raw = await providerCall(provider, system, user, videoPartSchema, {
       systemPromptScope: "render_prompts",
     })();
-    if (!first.ok) return first;
+    if (!raw.ok) return raw;
+    const first = named(raw);
     salvage.initial = faults(first.value);
     if (!salvage.initial.length) return first;
 
@@ -1348,9 +1431,10 @@ function gatedVideoCall(
     )();
     let best = first;
     if (retry.ok) {
-      const retryFaults = faults(retry.value);
-      if (!retryFaults.length) return retry;
-      if (retryFaults.length <= salvage.initial.length) best = retry;
+      const retried = named(retry);
+      const retryFaults = faults(retried.value);
+      if (!retryFaults.length) return retried;
+      if (retryFaults.length <= salvage.initial.length) best = retried;
     }
 
     let value = best.value;
