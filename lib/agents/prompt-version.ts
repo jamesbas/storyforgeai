@@ -48,7 +48,8 @@ export const PROMPT_VERSIONS = {
   // answer still too tight is widened before the gate and recorded as a repair.
   // v15: given the scene's approved concept requirements, and told to name a
   // seat by its role rather than as a side of the car or a depth in the cabin.
-  imagePrompt: "image-prompt-v15",
+  // v16: the seat rule only for a scene whose card has a seat or a vehicle.
+  imagePrompt: "image-prompt-v16",
   // v4: a scene continuing from the one before it is handed its actual opening
   // frame in the payload, not just told about it in the system prompt.
   // v8: story characters are named in the cast line, and Ref2VA binds each
@@ -58,7 +59,8 @@ export const PROMPT_VERSIONS = {
   // v10: Ref2VA's identifying phrase is capped at eight words, given once, and
   // no longer restates appearance the reference images carry.
   // v11: given the scene's approved concept requirements and the seat rule.
-  videoPrompt: "video-prompt-v11",
+  // v12: the seat rule only for a scene whose card has a seat or a vehicle.
+  videoPrompt: "video-prompt-v12",
   variants: "variants-v2",
   // v2: the concept's stated skin tone or ethnicity for people outside the cast
   // is quoted and required wherever they are described.

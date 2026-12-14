@@ -123,3 +123,38 @@ describe("the requirements a scene's prompts are given", () => {
     expect(bound).toMatchObject({ fresh: false, binding: { throughout: ["R01", "R03"], unbound: ["R06"] } });
   });
 });
+
+/**
+ * The seat rule names car seats in its examples, so a scene with nobody seated
+ * and no vehicle must not be sent it: a story without a car should not be
+ * handed one.
+ */
+describe("the rule for naming seats", () => {
+  it("is given only to a scene whose card has a seat or a vehicle in it", async () => {
+    const project = bmwProject();
+    const car = handoffDraft(project);
+    const kitchen: SceneDraft = {
+      ...car,
+      id: `${project.id}-scene-002`,
+      sceneNumber: 2,
+      title: "Morning Coffee",
+      storyBeat: "Mara pours coffee in a quiet kitchen.",
+      visualDescription: "Medium shot, eye level. Mara stands at the kitchen counter in morning light.",
+      actionDescription: "Mara pours coffee into a white mug and looks out of the window.",
+    };
+    const { provider, calls } = recordingProvider({
+      image_prompt: () => HANDOFF_IMAGE_ANSWER,
+      video_prompt: () => HANDOFF_VIDEO_ANSWER,
+    });
+
+    await attachScenePrompts(project, [car, kitchen], provider);
+
+    const systems = (n: number) => calls
+      .filter((call) => (call.payload?.scene as { sceneNumber?: number } | undefined)?.sceneNumber === n)
+      .map((call) => call.system);
+    expect(systems(1).length).toBeGreaterThan(0);
+    for (const system of systems(1)) expect(system).toContain("Name a seat by its role");
+    expect(systems(2).length).toBeGreaterThan(0);
+    for (const system of systems(2)) expect(system).not.toMatch(/Name a seat|driver's seat|passenger seat/i);
+  });
+});

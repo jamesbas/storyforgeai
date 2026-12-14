@@ -152,12 +152,25 @@ export type ScenePromptContext = {
  * sides of the picture; "deeper in the cabin" put her in the back seat; and a
  * husband whose head went "out through the open window" — hers — was drawn in
  * her seat.
+ *
+ * Only for a scene whose card has someone seated or a vehicle in it. Sent with
+ * every scene, the rule's examples were an invitation to put a car seat into a
+ * story that has none.
  */
 const SEAT_DIRECTIVE =
   "Name a seat by its role — the driver's seat, the front passenger seat, the back seat behind " +
   "the driver — never as a right-hand or left-hand seat, which an image model reads as a side of " +
   "the picture, and never by depth alone, such as deeper in the cabin. Someone reaching or leaning " +
   "toward another seat or window stays in their own seat: say which seat they lean from.";
+
+const SEATING =
+  /\b(?:seat(?:s|ed)?|car|cars|vehicle|van|truck|suv|sedan|coupe|jeep|bus|coach|taxi|cab|limo(?:usine)?|train|carriage|tram|cockpit|driver|passenger|steering wheel|dashboard)\b/i;
+
+/** The seat rule, for a scene whose card puts someone in a seat or a vehicle in shot. */
+function seatDirectiveFor(scene: Pick<SceneDraft, "title" | "storyBeat" | "visualDescription" | "actionDescription">): string {
+  const card = [scene.title, scene.storyBeat, scene.visualDescription, scene.actionDescription].join(" ");
+  return SEATING.test(card) ? SEAT_DIRECTIVE : "";
+}
 
 export const IMAGE_PROMPT_SYSTEM =
   "You are the Image Prompt Agent. For each scene, create a start-frame image prompt and " +
@@ -785,7 +798,7 @@ export async function attachScenePrompts(
                 seamDirective(project) +
                 castSystemDirective(sceneCast, true) +
                 " Follow only this scene's action and its per-frame visibility and wardrobe contract. Do not advance to future events. " +
-                SEAT_DIRECTIVE +
+                seatDirectiveFor(draft) +
                 sceneRequirementsDirective(context.contract) +
                 concisePromptDirective(imageFamily, "image", 0, imageBudgetContext) +
                 (editsCarriedFrame
@@ -871,7 +884,7 @@ export async function attachScenePrompts(
                     [...frameParticipants.start.names, ...frameParticipants.end.names].includes(name)),
                 ) +
                 " Current scene action, frame visibility and wardrobe override stylistic suggestions. " +
-                SEAT_DIRECTIVE +
+                seatDirectiveFor(draft) +
                 sceneRequirementsDirective(context.contract) +
                 concisePromptDirective(videoFamily, "video", project.segmentSeconds, videoBudget),
               JSON.stringify({
