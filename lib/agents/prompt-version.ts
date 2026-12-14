@@ -82,6 +82,9 @@ export const PROMPT_VERSIONS = {
   // v1: one scene per call, with exact mode targets, the previous scene's lines
   // and the reason any earlier attempt was rejected.
   dialogue: "dialogue-v1",
+  // v1: lists the facts the concept must keep, each quoting the typed concept,
+  // with entities, details left open and questions for the writer.
+  conceptContract: "concept-contract-v1",
 } as const;
 
 /**

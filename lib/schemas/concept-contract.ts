@@ -71,8 +71,13 @@ export const requirementSchema = z.object({
   statement: z.string(),
   strength: z.enum(["hard", "soft"]),
   source: z.object({
-    kind: z.enum(["original_concept", "user_approved"]),
-    /** The words of the typed concept this rests on, when it rests on them. */
+    /**
+     * `original_concept`: quoted from the concept as typed. `accepted_suggestion`:
+     * quoted from an Expand with AI suggestion the user accepted, so only ever a
+     * proposal until they keep it. `user_approved`: written or kept by the user.
+     */
+    kind: z.enum(["original_concept", "accepted_suggestion", "user_approved"]),
+    /** The words this rests on, when it rests on any. */
     quote: z.string().optional(),
   }),
   entityIds: z.array(z.string()).default([]),
@@ -93,18 +98,47 @@ export type Requirement = z.infer<typeof requirementSchema>;
 
 export const conceptContractSchema = z.object({
   version: z.literal(1),
-  /** Increases by one each time the user changes an approved contract. */
+  /**
+   * Identifies the approved content. It moves on only when content whose
+   * revision was approved changes, so withdrawing and re-approving the same
+   * requirements does not put every arc out of date. See `revisedContract`.
+   */
   revision: z.number().int().positive(),
   /** The text the requirements were drawn from: the typed concept where it is known. */
   originalConcept: z.string(),
   originalConceptHash: z.string(),
   adherence: z.enum(ADHERENCE_MODES),
   approval: z.enum(["draft", "approved"]),
+  /** When this revision was approved. Kept by a withdrawal; cleared by a change. */
   approvedAt: z.string().optional(),
+  /** Must keep. The only list any agent is held to, and only once approved. */
   requirements: z.array(requirementSchema).default([]),
+  /** Found only in an accepted suggestion: shown for the user to keep or dismiss. */
+  proposals: z.array(requirementSchema).default([]),
+  /** Details the concept leaves open, so nobody mistakes them for requirements. */
+  flexible: z.array(z.string()).default([]),
+  /** What the concept leaves ambiguous that would change what is on screen. */
+  questions: z.array(z.string()).default([]),
   entities: z.array(contractEntitySchema).default([]),
 });
 export type ConceptContract = z.infer<typeof conceptContractSchema>;
+
+/** The parts of a contract a person reviews and edits. */
+export type ContractContent = Pick<
+  ConceptContract,
+  "adherence" | "requirements" | "proposals" | "flexible" | "questions" | "entities"
+>;
+
+/** A save from the review panel. Ids may be blank on new requirements; the server assigns them. */
+export const conceptContractUpdateSchema = z.object({
+  adherence: z.enum(ADHERENCE_MODES),
+  requirements: z.array(requirementSchema),
+  proposals: z.array(requirementSchema),
+  flexible: z.array(z.string()),
+  questions: z.array(z.string()),
+  approve: z.boolean(),
+});
+export type ConceptContractUpdate = z.infer<typeof conceptContractUpdateSchema>;
 
 /** The contract when it binds anything: approved. A draft constrains nothing. */
 export function approvedContract(contract: ConceptContract | undefined): ConceptContract | undefined {
@@ -127,14 +161,20 @@ export type ContractIssue = { code: ContractIssueCode; at: string; message: stri
 
 const REQUIREMENT_ID = /^R\d{2,}$/;
 
-/** Case, curly quotes and spacing are not what makes a quotation honest. */
+/** Case, curly quotes, spacing and edge punctuation are not what makes a quotation honest. */
 function normalised(text: string): string {
   return text
     .toLocaleLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
     .replace(/\s+/g, " ")
-    .trim();
+    .replace(/^[\s"'.,;:!?]+|[\s"'.,;:!?]+$/g, "");
+}
+
+/** Whether `quote` is words of `text`, ignoring case, curly quotes and spacing. */
+export function containsQuote(text: string, quote: string): boolean {
+  const wanted = normalised(quote);
+  return wanted.length > 0 && normalised(text).includes(wanted);
 }
 
 /**
@@ -171,10 +211,14 @@ export function contractIssues(contract: ConceptContract): ContractIssue[] {
     }
   }
 
-  const concept = normalised(contract.originalConcept);
+  // One id space across both lists, so keeping a proposal never collides.
   const requirementIds = new Set<string>();
-  for (const requirement of contract.requirements) {
-    const at = `requirements.${requirement.id}`;
+  const listed = [
+    ...contract.requirements.map((requirement) => ({ requirement, list: "requirements" })),
+    ...contract.proposals.map((requirement) => ({ requirement, list: "proposals" })),
+  ];
+  for (const { requirement, list } of listed) {
+    const at = `${list}.${requirement.id}`;
     if (!REQUIREMENT_ID.test(requirement.id)) {
       issues.push({ code: "requirement_id_format", at, message: `${requirement.id} is not of the form R01.` });
     }
@@ -198,13 +242,11 @@ export function contractIssues(contract: ConceptContract): ContractIssue[] {
       issues.push({ code: "relation_missing", at, message: `${requirement.id} is a relationship with no relation stated.` });
     }
 
-    if (requirement.source.kind === "original_concept") {
-      const quote = requirement.source.quote?.trim();
-      if (!quote) {
-        issues.push({ code: "quote_missing", at, message: `${requirement.id} says it comes from the concept but quotes none of it.` });
-      } else if (!concept.includes(normalised(quote))) {
-        issues.push({ code: "quote_not_in_concept", at, message: `${requirement.id} quotes "${quote}", which is not in the concept.` });
-      }
+    const quote = requirement.source.quote?.trim();
+    if (requirement.source.kind !== "user_approved" && !quote) {
+      issues.push({ code: "quote_missing", at, message: `${requirement.id} says where it comes from but quotes none of it.` });
+    } else if (requirement.source.kind === "original_concept" && quote && !containsQuote(contract.originalConcept, quote)) {
+      issues.push({ code: "quote_not_in_concept", at, message: `${requirement.id} quotes "${quote}", which is not in the concept.` });
     }
   }
 
@@ -212,4 +254,50 @@ export function contractIssues(contract: ConceptContract): ContractIssue[] {
     issues.push({ code: "approved_without_timestamp", at: "approval", message: "An approved contract must say when it was approved." });
   }
   return issues;
+}
+
+/** The next unused requirement id, across requirements and proposals. */
+export function nextRequirementId(content: Pick<ConceptContract, "requirements" | "proposals">): string {
+  const used = [...content.requirements, ...content.proposals]
+    .map((requirement) => /^R(\d+)$/.exec(requirement.id)?.[1])
+    .filter((digits): digits is string => digits !== undefined)
+    .map(Number);
+  const next = (used.length ? Math.max(...used) : 0) + 1;
+  return `R${String(next).padStart(2, "0")}`;
+}
+
+function sameContent(a: ContractContent, b: ContractContent): boolean {
+  const pick = (c: ContractContent) => JSON.stringify([
+    c.adherence, c.requirements, c.proposals, c.flexible, c.questions, c.entities,
+  ]);
+  return pick(a) === pick(b);
+}
+
+/**
+ * The contract after a save or an approval.
+ *
+ * The revision identifies approved content, so it moves on only when content
+ * whose revision was approved changes. Approving the same content again, or
+ * withdrawing approval and restoring it, keeps the revision — and with it every
+ * arc planned to it. A change clears `approvedAt`, so the old approval date can
+ * never vouch for content nobody approved.
+ */
+export function revisedContract(
+  previous: ConceptContract,
+  content: ContractContent,
+  approve: boolean,
+  now: string,
+): ConceptContract {
+  const changed = !sameContent(previous, content);
+  const revision = changed && previous.approvedAt ? previous.revision + 1 : previous.revision;
+  const approvedAt = approve
+    ? (changed || !previous.approvedAt ? now : previous.approvedAt)
+    : changed ? undefined : previous.approvedAt;
+  return {
+    ...previous,
+    ...content,
+    revision,
+    approval: approve ? "approved" : "draft",
+    approvedAt,
+  };
 }

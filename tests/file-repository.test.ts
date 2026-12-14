@@ -82,7 +82,7 @@ describe("file-backed project repository", () => {
     const conceptContract = {
       version: 1 as const, revision: 1, adherence: "strict" as const, approval: "draft" as const,
       originalConcept: conceptOrigin.typed, originalConceptHash: conceptOrigin.typedHash,
-      requirements: [], entities: [],
+      requirements: [], proposals: [], flexible: [], questions: [], entities: [],
     };
     await make().create({ ...record("proj-1", "Flooded City"), conceptOrigin, conceptContract });
 

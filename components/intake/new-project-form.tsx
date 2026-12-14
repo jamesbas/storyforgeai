@@ -34,7 +34,11 @@ export type NewProjectFormProps = {
    * `references` are uploaded after the project exists — the upload route is
    * keyed by project id, so there is nowhere to put them until then.
    */
-  onSubmit: (values: CreateProjectInput, references: File[]) => Promise<void> | void;
+  onSubmit: (
+    values: CreateProjectInput,
+    references: File[],
+    options: { findRequirements: boolean },
+  ) => Promise<void> | void;
   submitting?: boolean;
 };
 
@@ -95,6 +99,8 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
   // What the box held before the first accepted Expand with AI suggestion
   // replaced it. Null while the concept is entirely the user's own text.
   const [typedConcept, setTypedConcept] = useState<string | null>(null);
+  // Not a project setting: it decides where the form goes next.
+  const [findRequirements, setFindRequirements] = useState(true);
   const [climax, setClimax] = useState("");
   const [aftermathScenes, setAftermathScenes] = useState<number | undefined>(undefined);
   const [references, setReferences] = useState<File[]>([]);
@@ -257,6 +263,7 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
         ...(aftermathScenes !== undefined ? { aftermathScenes } : {}),
       },
       references,
+      { findRequirements },
     );
   }
 
@@ -738,6 +745,23 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
           )
         ) : null}
       </fieldset>
+
+      <div>
+        <label className="flex items-start gap-2 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            checked={findRequirements}
+            onChange={(e) => setFindRequirements(e.target.checked)}
+            aria-describedby="find-requirements-help"
+            className="mt-1"
+          />
+          <span>List the facts the film must keep</span>
+        </label>
+        <p id="find-requirements-help" className="ml-6 mt-0.5 text-xs text-slate-500">
+          After the project is created, StoryForge lists what your concept says the film must keep,
+          for you to review and approve on the Agentic Canvas. Nothing applies until you approve it.
+        </p>
+      </div>
 
       <button
         type="submit"

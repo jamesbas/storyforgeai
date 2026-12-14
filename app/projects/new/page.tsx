@@ -48,7 +48,7 @@ export default function NewProjectPage() {
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = useCallback(
-    async (values: CreateProjectInput, references: File[]) => {
+    async (values: CreateProjectInput, references: File[], options: { findRequirements: boolean }) => {
       setSubmitting(true);
       setError(null);
       try {
@@ -83,7 +83,14 @@ export default function NewProjectPage() {
           }
         }
 
-        router.push(`/storyboard/${data.project.id}`);
+        // Requirements are reviewed on the Agentic Canvas, which finds them on
+        // arrival. It locks every run while it reads, so nothing started there
+        // can overwrite the result.
+        router.push(
+          options.findRequirements
+            ? `/agentic-canvas/${data.project.id}?requirements=find`
+            : `/storyboard/${data.project.id}`,
+        );
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to create project");
         setSubmitting(false);

@@ -248,6 +248,15 @@ export default function HelpPage() {
             directly, which keeps detail a description would lose. The status line says which
             happened.
           </p>
+          <p className={p}>
+            <strong>What you typed is kept.</strong> Pressing <em>Use this</em> replaces the text in
+            the box, but the project also records what you had typed before the first suggestion you
+            accepted. <strong>List the facts the film must keep</strong>, at the foot of the form,
+            then opens the new project on the Agentic Canvas and reads your concept for its
+            requirements: facts from your own words are listed as requirements, and anything only
+            the suggestion added is offered separately for you to keep or dismiss. Untick it to go
+            straight to the storyboard; you can find them later from the canvas.
+          </p>
 
           <h3 className={h3}>Duration &amp; clip length</h3>
           <p className={p}>
@@ -1599,6 +1608,19 @@ export default function HelpPage() {
             src="agentic-canvas.png"
             alt="Agentic Canvas: one card per agent with its status, summary and the model that wrote it, above the decision history"
           />
+          <p className={p}>
+            <strong>Concept requirements.</strong> The panel above the crew lists the facts your film
+            must keep, each quoting the words of your concept it rests on — a quotation that is not
+            in your concept is discarded before you see it. Edit them, mark each hard or soft, add
+            your own, and choose how closely the agents follow them: <em>Strict</em> holds soft
+            requirements as firmly as hard ones, <em>Balanced</em> lets a soft one give way where the
+            story needs it, and <em>Exploratory</em> treats soft ones as preferences. Nothing applies
+            until you press <em>Approve</em>. From then on every planning agent — Story Architect,
+            Visual Bible, Storyboard Artist, World Builder, Director, Cinematographer and Art
+            Director — is told the requirements outrank every other plan. Approving changed
+            requirements marks the arc out of date, and the next storyboard rewrites it unless you
+            edited its beats. The image and video prompts are not yet checked against them.
+          </p>
           <p className={p}>
             <strong>View or edit what an agent wrote.</strong> Once an agent has produced something,
             its card grows a <em>View or edit</em> panel holding the full plan — premise, rules,

@@ -33,10 +33,10 @@ import { activeTask } from "@/lib/tasks/task-service";
 import { logEvent } from "@/lib/telemetry";
 import { familyOf } from "@/lib/wangp/family";
 
-export async function assertIdle(projectId: string): Promise<void> {
+export async function assertIdle(projectId: string, action = "refining prompts"): Promise<void> {
   if (getAgentRun(projectId) || getQueue(projectId).active || getSceneCheckProgress(projectId).active ||
     (config.flags.durableTasks && await activeTask(projectId))) {
-    throw new PrerequisiteError("Wait for the current generation, planning run or scene check to finish before refining prompts.");
+    throw new PrerequisiteError(`Wait for the current generation, planning run or scene check to finish before ${action}.`);
   }
 }
 

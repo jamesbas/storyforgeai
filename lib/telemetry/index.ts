@@ -11,6 +11,8 @@ export type TelemetryEvent =
   | "project.concept_visuals"
   | "project.concept_enhance_images"
   | "project.concept_fidelity"
+  | "concept_contract.found"
+  | "concept_contract.saved"
   | "canvas_queue.enqueued"
   | "scene.video_only"
   | "scene.keyframes_only"

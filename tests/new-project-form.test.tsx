@@ -29,6 +29,20 @@ describe("NewProjectForm", () => {
     expect(values.dialogueDepth).toBe("auto");
     // No suggestion was accepted, so the concept is all the user's own.
     expect(values.typedConcept).toBeUndefined();
+    // Finding the concept's requirements is offered by default.
+    expect(onSubmit.mock.calls[0]![2]).toEqual({ findRequirements: true });
+  });
+
+  it("leaves the requirements for later when asked to", async () => {
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(<NewProjectForm onSubmit={onSubmit} />);
+
+    await user.type(screen.getByLabelText(/concept/i), "A robot paints a sunset.");
+    await user.click(screen.getByRole("checkbox", { name: /list the facts the film must keep/i }));
+    await user.click(screen.getByRole("button", { name: /create storyboard/i }));
+
+    expect(onSubmit.mock.calls[0]![2]).toEqual({ findRequirements: false });
   });
 
   it("offers a dialogue depth only while dialogue is on, and sends the choice", async () => {

@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.20** | 2026-12-14 | **Review and approve the facts your film must keep.** Nothing held the planning agents to your own words, so a scene card could summarise away a named car or move people who were meant to stay inside it. A new **Concept requirements** panel on the Agentic Canvas lists the facts your concept says the film must keep, each quoting the words it rests on; anything whose quotation is not in your concept is dropped before you see it. Facts from what you typed are listed as requirements, and anything only an accepted **Expand with AI** suggestion added is offered separately for you to keep or dismiss. Edit, add or remove them, choose how closely the agents follow them, and approve: from then on the Story Architect, Visual Bible, Storyboard Artist, World Builder, Director, Cinematographer and Art Director are told the requirements outrank every other plan. Nothing applies until you approve, and approving changed requirements replans the story arc the next time the storyboard is generated. New projects offer to find them straight away with **List the facts the film must keep** on the New Project form. Image and video prompts are not yet checked against them. |
 | **3.19** | 2026-12-13 | **Choosing a different creative direction now replans the story, and your own concept wording is kept.** If you selected a different direction on the Variant Review after the narrative arc was written, the old arc stayed in place, so the next storyboard was built on a story planned for the direction you had moved away from. The arc now records which direction it was written for. With a planning model configured, generating the storyboard rewrites an arc planned for another direction before writing the scene cards, and the Story Architect card on the Agentic Canvas says when the arc is out of date. If you edited the arc's beats yourself, they are kept and only flagged. Arcs written before this release did not record a direction, so they are not flagged. When you accept an **Expand with AI** suggestion, the project now also keeps the concept as you typed it, so your own words can always be told apart from what the suggestion added. The World Builder and Art Director were told that their output is added to every keyframe and video prompt, which was not true; their instructions now describe how the planning agents use it. This release also lays the groundwork for concept requirements you approve, which every planning agent will treat as more important than any other plan once they can be approved in a later release. |
 | **3.18** | 2026-12-12 | **Faster storyboards on local models, keyframes that fit everyone in them, and far fewer false prompt warnings.** On LM Studio the material every storyboard request shares is now processed once and reused instead of being read again for each batch, and `STORYBOARD_CARDS_PER_CALL` sets how many scene cards each request writes (default 4). A keyframe framed too tight for the people in it is widened to a size that holds them, and the change is shown as a repair. A costume change where a garment comes off is no longer mistaken for the outfit before it, so later scenes stop showing that garment back on. A scene that continues from the one before now opens with the people that scene closed on. Keyframe checks stop flagging several kinds of correctly written prompt, such as a detail phrased with "over" rather than "against" or something said about one person in a sentence that names another, and a missing headcount is stated for you. Video prompts are shorter, giving each person a brief identifying phrase because the reference images already show them. Speakers and actions written with a description after the name are recognised, a line introduced with "she says" or "he says" is given its speaker's name, and wording-only action warnings are shown without forcing a rewrite. |
 | **3.17** | 2026-12-11 | **Expand with AI keeps the skin tone you give people in your concept.** A concept describing "two Black robbers" could come back from **Expand with AI** as just "two robbers", and since every agent after it reads only the concept, the trait was lost for the whole project. The skin tone or ethnicity your concept states for someone is now quoted to the model as something to keep. If the suggestion drops it, the model is asked once more, and if it is still missing it is put back beside your own word for those people. Where you only wrote "man" or "woman", which does not say who in the suggestion is meant, you are told so and can try again or keep your own concept. |
 | **3.16** | 2026-12-11 | **People the concept describes keep their skin tone, an outfit restated in other words is no longer a costume change, and a mirror reflection stays the same person.** A skin tone or ethnicity the concept gives people outside the cast — "two Black robbers", "an Asian bartender" — is now quoted to the World Builder and Visual Bible and required in those people's descriptions. If the Visual Bible still leaves it out, it is asked once more, and a character whose name or description uses the concept's own word for them, such as "Robber 1", gets it added. Before, it could be lost between the concept and the keyframes, so those people rendered with whatever skin tone the image model defaulted to. When the Storyboard Artist rewrote a character's existing outfit in fuller words and declared it a change on screen, the scene lost the rule that both frames wear the same clothes, and an opening frame could stray from the outfit set for the project. The same garments, with no colour stated differently and no garment moved or removed, no longer count as a change. A keyframe prompt that drops part of a character's set outfit is now treated as a wardrobe conflict, and the prompt agent is asked to rewrite it. A keyframe showing someone's mirror reflection now says the reflection is that same person inside the mirror's glass, with the same face, hair and clothing, so the image model no longer draws a second, different person. For an existing project: rerun the core agents or regenerate the storyboard to rebuild the Visual Bible, remove a restated wardrobe change from its scene card, and use **Repair prompts** on the Storyboard screen to add the mirror wording to stored prompts. |
-| **3.15** | 2026-12-11 | **New projects keep the pinned image model by default.** Keyframes start on **Description and face swap only** for character likeness and **Prompt and face swap only** for closing frames, so neither character photos nor the carried frame require a reference-capable image model. The previous scene's ending can still become the next scene's opening. Both references can be enabled in Project Settings; existing projects and video settings are unchanged. |
 
 ---
 
@@ -60,6 +60,9 @@ recent updates are kept below — every release ever made is in
   storyboard, which is what makes those plans reach the render.
 - **Variant exploration** — generate 3 creative directions and pick one before
   committing to a storyboard.
+- **Concept requirements** — the facts your film must keep, each quoting your
+  concept and approved by you; every planning agent then treats them as more
+  important than any other plan. See [Concept requirements](#concept-requirements).
 - **Animatic** — previsualize pacing and captions before expensive video generation.
 - **WanGP MCP integration** — automatic v1/v2 contract detection, model discovery,
   schema/default settings retrieval, settings-manifest generation, and synchronous
@@ -318,7 +321,10 @@ values in the `Dockerfile`, and the port mapping in `docker-compose.yml`.
 1. **New Project** — enter a concept, duration, style, tone, and toggles.
    Optionally attach reference images (with the concept left empty, **Write
    from images** drafts one from them), and name the **climax** your story builds
-   to and how many scenes follow it — otherwise the Story Architect decides.
+   to and how many scenes follow it — otherwise the Story Architect decides. With
+   **List the facts the film must keep** ticked, the project opens on the Agentic
+   Canvas with your [concept requirements](#concept-requirements) ready to review and
+   approve.
 
    ![The new project form: concept, duration, style, tone and generation toggles](public/screenshots/new-project.png)
 
@@ -327,8 +333,9 @@ values in the `Dockerfile`, and the port mapping in `docker-compose.yml`.
    storyboard is generated, unless you have edited its beats.
 3. **Storyboard** — generate the brief, visual bible, and scene cards.
    References are read automatically if they have not been already.
-4. **Agentic Canvas** — run World Builder / Director / Cinematographer / Art
-   Director / Audio Director; view artifacts, status, and decision history.
+4. **Agentic Canvas** — approve the concept requirements, run World Builder /
+   Director / Cinematographer / Art Director / Audio Director; view artifacts,
+   status, and decision history.
 
    ![The agentic canvas: one card per agent showing its plan, the model that wrote it, and a decision history of the whole run](public/screenshots/agentic-canvas.png)
 
@@ -898,6 +905,49 @@ wrong.
 Each project can still be set differently under **Project → Settings**, exactly
 as before. The New Project form says in one line what the project will start
 with, so it is not a surprise discovered later.
+
+## Concept requirements
+
+The facts your film must keep — who is in it, where it happens, which objects
+matter, where people are relative to each other and what happens — listed from
+your concept and approved by you. Once approved, every planning agent treats them
+as more important than any other plan: the Story Architect, Visual Bible,
+Storyboard Artist, World Builder, Director, Cinematographer and Art Director all
+receive them and are told that nothing they write may contradict a hard one.
+
+**Finding them.** Leave **List the facts the film must keep** ticked on the New
+Project form and the project opens on the Agentic Canvas, which reads your concept
+straight away. Or press **Find requirements** in the **Concept requirements** panel
+there at any time. It needs a planning model; without one the panel starts empty for
+you to fill in by hand.
+
+**Every requirement quotes your words.** The reader must cite the words each fact
+rests on, and anything whose quotation is not in your concept is discarded before you
+see it. Facts drawn from what you typed are listed under **Must keep**. If you
+accepted an **Expand with AI** suggestion, facts found only in what the suggestion
+added are listed separately and apply only if you **Keep** them. Details the concept
+leaves open (**Free to decide**) and things it leaves unclear (**Worth settling**) are
+listed too, so neither is mistaken for a requirement.
+
+**Nothing applies until you approve.** Edit a statement, mark it hard or soft, remove
+it or add your own, then press **Approve**. **How closely the agents follow them**
+decides what a soft requirement means: under **Strict** it holds like a hard one,
+under **Balanced** it may give way where the story needs it, and under
+**Exploratory** it is a preference. A hard requirement holds in every mode.
+**Withdraw approval** stops the agents following them without losing the lists.
+Saving or finding them again waits while a storyboard, crew run, scene check or media
+batch is running on the project, because that run would overwrite the change.
+
+**Changing them replans the story.** The arc records which approved requirements it
+was planned for. Approving changed requirements marks it out of date on the Story
+Architect card, and generating the storyboard rewrites it first, unless you edited its
+beats yourself. Approving the same requirements again, or withdrawing and restoring
+them, changes nothing.
+
+**What they do not do yet.** They steer the planning agents, which write the scene
+cards. Image and video prompts are still written from the scene cards alone, and
+nothing yet checks a keyframe or a clip against the requirements — the
+[Concept fidelity check](#concept-fidelity-check) compares frames with what you typed.
 
 ## Concept images
 

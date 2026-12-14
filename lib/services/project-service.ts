@@ -75,7 +75,7 @@ import { audioDirectorAgent } from "@/lib/agents/audio-agents";
 import type { AudioSceneRef } from "@/lib/agents/mock-audio";
 import { buildAnimaticPlan } from "@/lib/agents/mock-audio";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
-import { conceptOriginFor } from "@/lib/services/concept-contract-service";
+import { conceptOriginFor } from "@/lib/services/concept-origin";
 import { arcEditedByHand, arcInputChanges } from "@/lib/agents/arc-inputs";
 import { attachScenePrompts, type PromptPass } from "@/lib/agents/prompt-agents";
 import { resolveProjectCast } from "@/lib/services/character-service";

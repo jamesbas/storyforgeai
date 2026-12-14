@@ -16,6 +16,7 @@ import { repeatedBeats, echoedEntries } from "@/lib/agents/arc-repetition";
 import { aftermathOverrun, denouementBudget } from "@/lib/agents/beat-budget";
 import { arcPredatesClimax } from "@/lib/agents/climax";
 import { arcEditedByHand, arcInputChanges } from "@/lib/agents/arc-inputs";
+import { ConceptContractPanel } from "@/components/agentic-canvas/concept-contract-panel";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { CanvasRunEntry } from "@/lib/services/canvas-queue";
 
@@ -200,7 +201,14 @@ const AGENTS: CanvasAgent[] = [
  */
 const CORE_AGENT_KEYS = ["world", "director", "cinematographer", "art"] as const;
 
-export function AgenticCanvas({ projectId }: { projectId: string }) {
+export function AgenticCanvas({
+  projectId,
+  findRequirementsOnLoad = false,
+}: {
+  projectId: string;
+  /** Arriving from the New Project form, which asked to find the concept's requirements. */
+  findRequirementsOnLoad?: boolean;
+}) {
   const [record, setRecord] = useState<ProjectRecord | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -220,7 +228,7 @@ export function AgenticCanvas({ projectId }: { projectId: string }) {
   useLoadEffect(load);
 
   // A run started here, or before a navigation, or in another tab.
-  const { agentKey: remoteKey } = useAgentRun(projectId, () => void load());
+  const { agentKey: remoteKey, agentName: remoteName } = useAgentRun(projectId, () => void load());
 
   const seenTerminalRef = useRef<string | null>(null);
   const wasActiveRef = useRef(false);
@@ -541,7 +549,7 @@ export function AgenticCanvas({ projectId }: { projectId: string }) {
           data-testid="canvas-remote-run"
           className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200/90"
         >
-          {AGENTS.find((a) => a.key === remoteKey)?.name ?? "An agent"} is still running on the
+          {AGENTS.find((a) => a.key === remoteKey)?.name ?? remoteName ?? "An agent"} is still running on the
           server. It was started elsewhere or before you last left this page — the buttons stay
           locked until it finishes, and the results appear here on their own.
         </p>
@@ -574,6 +582,14 @@ export function AgenticCanvas({ projectId }: { projectId: string }) {
           </ul>
         </section>
       ) : null}
+
+      <ConceptContractPanel
+        projectId={projectId}
+        record={record}
+        locked={busy}
+        onRecord={setRecord}
+        findOnLoad={findRequirementsOnLoad}
+      />
 
       <section className="rounded-lg border border-white/10 bg-panel/40 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

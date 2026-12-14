@@ -283,6 +283,7 @@ export type AgentLabel =
   | "director"
   | "cinematographer"
   | "art_director"
+  | "concept_contract"
   | "other";
 
 const AGENT_PREFIXES: readonly (readonly [string, AgentLabel])[] = [
@@ -298,6 +299,7 @@ const AGENT_PREFIXES: readonly (readonly [string, AgentLabel])[] = [
   ["You are the Director Agent", "director"],
   ["You are the Cinematographer Agent", "cinematographer"],
   ["You are the Art Director Agent", "art_director"],
+  ["You are the Concept Requirements reader", "concept_contract"],
 ];
 
 export type RecordedCall = {
