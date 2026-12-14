@@ -48,6 +48,7 @@ import { MockWangpClient } from "@/lib/wangp/mock-client";
 import { sceneCheckStatus, type ModelFinding, type SceneCheck } from "@/lib/schemas/scene-check";
 import type { GenerateOptions, PlanningProvider } from "@/lib/agents/llm/provider";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
+import { bmwContract } from "@/tests/fixtures/concept-drift-bmw";
 
 /**
  * Scene Check: an on-demand review of chosen scenes. What it must never do is
@@ -319,6 +320,32 @@ describe("the service", () => {
     const after = await getProjectRecord(record.project.id);
     expect(after.storyboard!.scenes[0]!.prompts.startFramePrompt).toContain("(a Black man");
     expect((await summariseSceneChecks(after))[sceneId]!.quick).toBe("out_of_date");
+  });
+
+  it("states a missing requirement mechanically, ahead of the appended blocks", async () => {
+    const record = await project();
+    const scene = record.storyboard!.scenes[0]!;
+    const body = "Wide shot, eye level. Leroy kneels beside the parked car.";
+    const sheet = " Character continuity — Leroy: Heavyset Black man.";
+    const drifted: ProjectRecord = {
+      ...record,
+      conceptContract: bmwContract(),
+      storyboard: {
+        ...record.storyboard!,
+        scenes: record.storyboard!.scenes.map((s) => s.id === scene.id
+          ? { ...s, prompts: { ...s.prompts, startFramePrompt: body + sheet } } : s),
+      },
+    };
+    await repository.update(record.project.id, drifted);
+
+    const check = await checkSceneNow(record.project.id, scene.id, "quick");
+    const dropped = check.findings.find((f) => f.code === "requirement_dropped" && f.field === "startFramePrompt")!;
+    expect(dropped).toMatchObject({ category: "concept", origin: "rule" });
+    expect(dropped.explanation).toContain("R01: The car is a BMW.");
+
+    const preview = await previewSceneCheckFix(record.project.id, scene.id, "quick", dropped.id);
+    expect(preview).toMatchObject({ method: "rebuild", field: "startFramePrompt" });
+    expect(preview.after).toBe(`${body} The car is a BMW.${sheet}`);
   });
 
   it("keeps the other findings fixable after a fix, until something else changes the scene", async () => {

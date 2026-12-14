@@ -54,7 +54,19 @@ export type QcExpectations = { expectVideo: boolean };
 export type QcReviewContext = {
   people?: readonly ReviewPerson[];
   previousScene?: NeighbourScene;
+  /** The approved requirements bound to this scene. Absent or empty without a contract. */
+  requirements?: readonly { id: string; statement: string; strength: "hard" | "soft" }[];
 };
+
+/**
+ * Said only when the scene has approved requirements, so a project without a
+ * contract is graded by exactly the instructions it always was.
+ */
+const QC_REQUIREMENTS_DIRECTIVE =
+  " `requirements` are facts the writer approved for this scene, and they outrank the scene " +
+  "card: report any the frames or prompts contradict, or leave out where the frame could show " +
+  "them — the wrong place, a different vehicle, someone in another seat, an event not shown — " +
+  "naming the requirement's id.";
 
 /** Read keyframes as data URLs, skipping any that cannot be sent. */
 export const loadQcImages = (paths: readonly (string | undefined)[]): Promise<string[]> =>
@@ -112,12 +124,14 @@ export async function qcAgent(
   // Paths are noise to a model that can see the frames, and misleading to one
   // that cannot — it reads them as evidence the media was supplied.
   const { startImagePath, endImagePath, videoPath, ...rest } = attempt;
+  const requirements = options.review?.requirements ?? [];
   const user = JSON.stringify({
     scene,
     attempt: visual ? rest : { ...rest, note: "Media not attached. Review prompts only." },
     expectations,
     people: options.review?.people ?? [],
     ...(options.review?.previousScene ? { previousScene: options.review.previousScene } : {}),
+    ...(requirements.length ? { requirements } : {}),
   });
 
   const { value } = await executeArtifact<QCResult>({
@@ -136,7 +150,7 @@ export async function qcAgent(
     llm: provider
       ? providerCall(
           provider,
-          visual ? VISUAL_SYSTEM : TEXT_SYSTEM,
+          (visual ? VISUAL_SYSTEM : TEXT_SYSTEM) + (requirements.length ? QC_REQUIREMENTS_DIRECTIVE : ""),
           user,
           qcResultSchema,
           visual ? { images } : {},

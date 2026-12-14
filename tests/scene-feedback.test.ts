@@ -3,7 +3,8 @@ import {
   getPlanningProvider,
   type PlanningProvider,
 } from "@/lib/agents/llm/provider";
-import { feedbackPatch, SCENE_FEEDBACK_SYSTEM } from "@/lib/agents/scene-feedback";
+import { feedbackPatch, FEEDBACK_REQUIREMENTS_DIRECTIVE, SCENE_FEEDBACK_SYSTEM } from "@/lib/agents/scene-feedback";
+import { bmwContract } from "@/tests/fixtures/concept-drift-bmw";
 import { repository } from "@/lib/db/store";
 import { sceneFeedbackRequestSchema, type SceneFeedbackProposal } from "@/lib/schemas/scene-feedback";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
@@ -132,6 +133,21 @@ describe("human feedback proposals", () => {
     });
     expect(JSON.parse(call[1]).context.frames).toBeUndefined();
     expect(call[3]).toEqual({ systemPromptScope: "render_prompts" });
+    expect(JSON.parse(call[1]).context.requirements).toBeUndefined();
+    expect(call[0]).not.toContain(FEEDBACK_REQUIREMENTS_DIRECTIVE);
+  });
+
+  it("asks the refinement to keep the scene's approved requirements", async () => {
+    const record = await seeded();
+    await repository.update(record.project.id, { ...record, conceptContract: bmwContract() });
+    const provider = model();
+    vi.mocked(getPlanningProvider).mockReturnValue(provider);
+    await previewSceneFeedback(record.project.id, record.storyboard!.scenes[0]!.id, {
+      scope: "end", feedback: "Put the cup in her left hand.",
+    });
+    const [system, user] = vi.mocked(provider.generateJson).mock.calls[0]!;
+    expect(system).toContain(FEEDBACK_REQUIREMENTS_DIRECTIVE);
+    expect(JSON.parse(user).context.requirements.map((r: { id: string }) => r.id)).toEqual(["R01", "R03", "R05"]);
   });
 
   it("saves all dependent changes together through prompt editing, preserving other scenes, negative prompts, attempts, seeds and history", async () => {

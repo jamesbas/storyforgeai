@@ -18,6 +18,12 @@ import { scenePromptsPatchSchema, type Scene, type ScenePromptsPatch } from "@/l
 
 const VIDEO_FIELDS: readonly FeedbackField[] = ["videoPromptSegment", "videoSoundscape", "videoScore"];
 
+/** Said only when the scene has approved requirements; otherwise the request is unchanged. */
+export const FEEDBACK_REQUIREMENTS_DIRECTIVE =
+  " context.requirements are facts the writer approved for this film that apply to this scene. " +
+  "A revision must keep every one the frame can show — the place, the vehicle, who sits in which " +
+  "seat, named by role — and contradict none of them, unless the feedback itself asks to change one.";
+
 export const SCENE_FEEDBACK_SYSTEM =
   "You refine existing AI film prompts in response to a human's feedback. " +
   "The JSON user message contains feedback (the requested creative correction), scope, " +

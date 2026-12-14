@@ -70,6 +70,60 @@ describe("Phase 0 baseline: a card that has already drifted passes the local che
     expect(scene.prompts.startFramePrompt).not.toContain("BMW");
   });
 
+  it("is reviewed against the approved requirements once a contract is supplied", async () => {
+    // Flipped from BASELINE (F02, F08): Scene Check reads the requirements bound
+    // to the scene, its rules report the dropped one as a concept finding, and
+    // a finding quoting a requirement is kept rather than discarded as invented.
+    const withContract: SceneCheckSources = { ...sources, contract: bmwContract() };
+    const input = buildSceneCheckInput(withContract, "quick");
+    expect(input.requirements?.map((r) => r.id)).toEqual(["R01", "R03", "R05"]);
+    expect(ruleFindings(withContract).map((f) => [f.field, f.code, f.category])).toEqual([
+      ["startFramePrompt", "requirement_dropped", "concept"],
+      ["endFramePrompt", "requirement_dropped", "concept"],
+    ]);
+
+    const { provider, calls } = recordingProvider({
+      scene_check: () => ({
+        findings: [{
+          code: "requirement_contradicted", category: "concept", severity: "error", certainty: "contradiction",
+          field: "card",
+          evidence: [
+            { source: "requirement:R03", excerpt: "The husband and wife stay seated inside the car." },
+            { source: "card", excerpt: "The husband and wife stand beside the car" },
+          ],
+          explanation: "The card has the couple standing outside the car.",
+        }],
+      }),
+    });
+    const check = await runQuickCheck({ input, rules: ruleFindings(withContract), provider, sceneId: scene.id });
+    expect(calls[0]!.system).toContain("`requirements` are facts the writer approved");
+    expect(calls[0]!.user).toContain("The car is a BMW.");
+    expect(check.findings.find((f) => f.origin === "model")).toMatchObject({
+      category: "concept", code: "requirement_contradicted",
+    });
+    expect(sceneCheckStatus(check, sceneCheckInputHash(input))).toBe("issues");
+    // The contract-less input is exactly what it was: no requirements key.
+    expect(Object.keys(buildSceneCheckInput(sources, "quick"))).not.toContain("requirements");
+  });
+
+  it("hands QC the scene's requirements only when there are some", async () => {
+    const attempt: SceneAttempt = {
+      id: "attempt-1", sceneId: scene.id, attemptNumber: 1,
+      startImagePath: "start.png", endImagePath: "end.png", videoPath: "clip.mp4",
+      settingsIds: [], approved: false, createdAt: new Date().toISOString(),
+    };
+    const { provider, calls } = recordingProvider({ qc: () => evaluateQc(scene, attempt) });
+    await qcAgent(scene, attempt, provider, { expectVideo: true }, {
+      review: { requirements: [{ id: "R01", statement: "The car is a BMW.", strength: "hard" }] },
+    });
+    await qcAgent(scene, attempt, provider, { expectVideo: true }, { review: { requirements: [] } });
+    const [withRequirements, without] = calls;
+    expect(withRequirements!.user).toContain("The car is a BMW.");
+    expect(withRequirements!.system).toContain("`requirements` are facts the writer approved");
+    expect(without!.user).not.toContain("requirements");
+    expect(without!.system).not.toContain("`requirements`");
+  });
+
   it("is reviewed by Scene Check without the concept and comes back passed", async () => {
     const { provider, calls } = recordingProvider({ scene_check: () => ({ findings: [] }) });
     const input = buildSceneCheckInput(sources, "quick");

@@ -9,6 +9,8 @@ import type { StoryPlan, VisualBible } from "@/lib/schemas/agents";
 import type { Character } from "@/lib/schemas/character";
 import type { Project } from "@/lib/schemas/project";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
+import type { ConceptContract } from "@/lib/schemas/concept-contract";
+import { sceneRequirements } from "@/lib/agents/requirement-binding";
 import {
   modelCheckSchema,
   type FindingField,
@@ -77,6 +79,12 @@ export type SceneCheckInput = {
    * path reads as evidence the picture was supplied.
    */
   frames?: { start?: string; end?: string };
+  /**
+   * The approved requirements bound to this scene (SPEC-013 §8.5). Absent
+   * without an approved contract, so such a project's input — and its hash,
+   * and every check already stored against it — is unchanged.
+   */
+  requirements?: { id: string; statement: string; strength: "hard" | "soft" }[];
 };
 
 export type SceneCheckSources = {
@@ -90,6 +98,8 @@ export type SceneCheckSources = {
   cinematographyPlan?: CinematographyPlan;
   /** The keyframes a deep check looks at; see `sceneFrames`. */
   frames?: { start?: string; end?: string };
+  /** The project's contract; its binding scopes the requirements to this scene. */
+  contract?: ConceptContract;
 };
 
 /**
@@ -128,6 +138,7 @@ export function sceneCheckSources(
     directorialPlan: record.directorialPlan,
     cinematographyPlan: record.cinematographyPlan,
     frames: sceneFrames(record, sceneId),
+    contract: record.conceptContract,
   };
 }
 
@@ -143,6 +154,8 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
     previous !== undefined &&
     previous.touchingFramePrompt.trim() === scene.prompts.startFramePrompt.trim();
   const key = String(scene.sceneNumber);
+  const requirements = sceneRequirements(sources.contract, sources.contract?.binding, scene)
+    .map((r) => ({ id: r.id, statement: r.statement, strength: r.strength }));
 
   return {
     version: SCENE_CHECK_VERSION,
@@ -185,6 +198,7 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
           frames: sources.frames ?? {},
         }
       : {}),
+    ...(requirements.length ? { requirements } : {}),
   };
 }
 
@@ -243,6 +257,8 @@ const RULE_CATEGORY: Record<string, SceneFinding["category"]> = {
   headcount_missing: "staging",
   pose_conflict: "staging",
   limb_conflict: "staging",
+  requirement_dropped: "concept",
+  seat_named_by_side: "concept",
 };
 
 const RULE_EXPLANATION: Record<string, string> = {
@@ -257,16 +273,24 @@ const RULE_EXPLANATION: Record<string, string> = {
   headcount_mismatch: "The number of people stated does not match the people the card puts in this frame.",
   motion_in_still: "A still-frame prompt describes movement over time, which a single image cannot show.",
   framing_too_tight: "The shot size is too tight to hold everyone the prompt puts in it.",
+  requirement_dropped:
+    "This frame leaves out or contradicts an approved requirement it shows: the vehicle by its make or model, the place, or who sits where.",
+  seat_named_by_side:
+    "A seat is named by its side, such as 'the right-hand seat'. An image model reads that as the side of the picture, which turns with the camera; name it by role.",
 };
 
 /** The stored-prompt warnings, as findings. */
 export function ruleFindings(sources: SceneCheckSources): SceneFinding[] {
-  const { project, scenes, scene, cast, visualBible } = sources;
-  const context = storedSceneImageContext(project, scene, cast, visualBible, scenes);
+  const { project, scenes, scene, cast, visualBible, contract } = sources;
+  const context = storedSceneImageContext(project, scene, cast, visualBible, scenes, contract);
+  const statements = new Map((contract?.requirements ?? []).map((r) => [r.id, r.statement]));
   return storedPromptWarnings(scene, context).flatMap((warning): SceneFinding[] => {
     const parsed = parseWarning(warning);
     if (!parsed) return [];
     const { field, code, rest } = parsed;
+    const named = code === "requirement_dropped"
+      ? (rest.match(/R\d+/g) ?? []).flatMap((id) => statements.has(id) ? [`${id}: ${statements.get(id)}`] : [])
+      : [];
     return [{
       id: `rule:${field}:${code}:${rest}`.slice(0, 120),
       code,
@@ -276,7 +300,7 @@ export function ruleFindings(sources: SceneCheckSources): SceneFinding[] {
       origin: "rule",
       field,
       evidence: [],
-      explanation: RULE_EXPLANATION[code] ?? warning,
+      explanation: [RULE_EXPLANATION[code] ?? warning, ...named].join(" ").slice(0, 1200),
     }];
   });
 }
@@ -342,6 +366,28 @@ const normalise = (text: string) =>
   text.toLocaleLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"')
     .replace(/\s+/g, " ").replace(/^[\s"'.,;:]+|[\s"'.,;:]+$/g, "").trim();
 
+/**
+ * Said only when the scene has approved requirements, so a project without a
+ * contract is reviewed by exactly the instructions it always was.
+ */
+export const CONCEPT_REVIEW_DIRECTIVE =
+  "\n\n`requirements` are facts the writer approved for this film that apply to this scene. " +
+  "They outrank the card, which is a summary that can lose them. Report, with category " +
+  "'concept', a prompt that leaves out one the frame can show or contradicts one — the wrong " +
+  "place, a different vehicle, someone in another seat, an event that does not happen or " +
+  "happens differently — and the card itself (field 'card') where it contradicts one. Quote " +
+  "the requirement with source 'requirement:<id>' alongside the text that drops or contradicts " +
+  "it. A close-up that simply does not show the place or the vehicle is not a fault.";
+
+export const CONCEPT_VISION_DIRECTIVE =
+  "\n\n`requirements` are facts the writer approved for this scene. Report a frame that " +
+  "visibly contradicts one — the wrong place, a different vehicle, someone in another seat, " +
+  "an event that is not shown — with category 'concept', quoting the requirement with source " +
+  "'requirement:<id>'. A frame that simply does not show the place or the vehicle is not a fault.";
+
+const withConcept = (system: string, input: SceneCheckInput, directive = CONCEPT_REVIEW_DIRECTIVE) =>
+  input.requirements?.length ? system + directive : system;
+
 /** Every text a finding may quote, by the source name the model is told to use. */
 export function quotableSources(input: SceneCheckInput): Record<string, string> {
   const sources: Record<string, string> = {
@@ -357,6 +403,7 @@ export function quotableSources(input: SceneCheckInput): Record<string, string> 
   if (input.story?.shotPlan) sources.shotPlan = input.story.shotPlan;
   if (input.neighbours?.previous) sources.previousScene = JSON.stringify(input.neighbours.previous);
   if (input.neighbours?.next) sources.nextScene = JSON.stringify(input.neighbours.next);
+  for (const requirement of input.requirements ?? []) sources[`requirement:${requirement.id}`] = requirement.statement;
   return sources;
 }
 
@@ -436,7 +483,7 @@ export async function runQuickCheck(args: {
 }): Promise<SceneCheck> {
   const started = Date.now();
   const inputHash = sceneCheckInputHash(args.input);
-  const text = await reviewText(args, QUICK_SYSTEM, "quick");
+  const text = await reviewText(args, withConcept(QUICK_SYSTEM, args.input), "quick");
   const findings = carryAcceptances(dedupe([...args.rules, ...text.findings]), args.previous, inputHash);
   return {
     depth: "quick",
@@ -542,7 +589,7 @@ export async function runDeepCheck(args: {
 }): Promise<SceneCheck> {
   const started = Date.now();
   const inputHash = sceneCheckInputHash(args.input);
-  const text = await reviewText(args, DEEP_SYSTEM, "deep");
+  const text = await reviewText(args, withConcept(DEEP_SYSTEM, args.input), "deep");
 
   const wantsVision = args.visionConfigured && args.images.length > 0;
   let vision: { ok: boolean; findings: SceneFinding[]; model?: string } = { ok: false, findings: [] };
@@ -554,13 +601,14 @@ export async function runDeepCheck(args: {
       provider: args.provider,
       onExecution: args.onExecution,
       evidence: { mode: "visual", attachments: args.images.length },
-      llm: providerCall(args.provider, VISION_SYSTEM, JSON.stringify({
+      llm: providerCall(args.provider, withConcept(VISION_SYSTEM, args.input, CONCEPT_VISION_DIRECTIVE), JSON.stringify({
         people: args.input.people,
         wardrobe: args.input.wardrobe,
         frameVisibility: args.input.scene.frameVisibility,
         actionDescription: args.input.scene.actionDescription,
         startFramePrompt: args.input.prompts.startFramePrompt,
         endFramePrompt: args.input.prompts.endFramePrompt,
+        ...(args.input.requirements?.length ? { requirements: args.input.requirements } : {}),
       }), modelCheckSchema, { images: args.images }),
       fallback: () => null,
     });

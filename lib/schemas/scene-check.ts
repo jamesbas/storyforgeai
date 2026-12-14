@@ -20,6 +20,8 @@ export const FINDING_CATEGORIES = [
   "continuity",
   "staging",
   "model_contract",
+  /** Leaves out or contradicts an approved concept requirement (SPEC-013). */
+  "concept",
 ] as const;
 
 export const FINDING_FIELDS = [

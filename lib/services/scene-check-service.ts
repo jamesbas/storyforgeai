@@ -11,6 +11,8 @@ import { proposeFix, type CardFixField, type FixProposal } from "@/lib/agents/sc
 import { rebuiltPrompts } from "@/lib/agents/cast-sheet";
 import { wardrobeTimeline } from "@/lib/agents/wardrobe";
 import { storedPromptWarnings, storedSceneImageContext } from "@/lib/agents/prompt-validation";
+import { requirementDrops, sceneRequirementChecks, withRequirementClauses } from "@/lib/agents/requirement-gate";
+import { framePromptBody } from "@/lib/agents/scene-cast";
 import { loadQcImages } from "@/lib/agents/qc-agent";
 import { getPlanningProvider, visionAvailable } from "@/lib/agents/llm/provider";
 import {
@@ -493,6 +495,26 @@ export async function previewSceneCheckFix(
       method = "rebuild";
     }
   }
+  // So does a missing requirement: its sentence goes at the end of the written
+  // text, ahead of the appended cast and wardrobe blocks. A wrong seat has no
+  // mechanical answer — appending the right one would state both — so it goes
+  // to the model like any other finding.
+  if (!proposal && finding.origin === "rule" && finding.code === "requirement_dropped" &&
+    (finding.field === "startFramePrompt" || finding.field === "endFramePrompt")) {
+    const text = scene.prompts[finding.field];
+    const missing = requirementDrops(text, sceneRequirementChecks(sources.contract, sources.contract?.binding, scene))
+      .filter((dropped) => dropped.reason === "missing");
+    if (missing.length) {
+      const body = framePromptBody(text);
+      proposal = {
+        kind: "prompt", field: finding.field, before: text,
+        after: `${withRequirementClauses(body, missing)}${text.slice(body.length)}`,
+        summary: `Stated the approved requirement${missing.length > 1 ? "s" : ""} the frame left out: ` +
+          `${missing.map((dropped) => dropped.id).join(", ")}.`,
+      };
+      method = "rebuild";
+    }
+  }
   proposal ??= await proposeFix({
     input: buildSceneCheckInput(sources, depth),
     finding,
@@ -508,7 +530,7 @@ export async function previewSceneCheckFix(
   });
   if ("error" in proposal) throw new ValidationError(proposal.error);
 
-  const context = storedSceneImageContext(project, scene, cast, visualBible, scenes);
+  const context = storedSceneImageContext(project, scene, cast, visualBible, scenes, sources.contract);
   const before = new Set(storedPromptWarnings(scene, context));
   const candidate: Scene = proposal.kind === "prompt"
     ? { ...scene, prompts: { ...scene.prompts, [proposal.field]: proposal.after } }

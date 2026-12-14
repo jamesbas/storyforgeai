@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ZodError } from "zod";
 import { getPlanningProvider, type PlanningProvider } from "@/lib/agents/llm/provider";
-import { proposeSceneFeedback, feedbackPatch, primaryFields } from "@/lib/agents/scene-feedback";
+import { proposeSceneFeedback, feedbackPatch, primaryFields, FEEDBACK_REQUIREMENTS_DIRECTIVE } from "@/lib/agents/scene-feedback";
 import { buildSceneCheckInput, sceneCheckSources } from "@/lib/agents/scene-check";
 import { framePromptBody } from "@/lib/agents/scene-cast";
 import { rebuiltPrompts } from "@/lib/agents/cast-sheet";
@@ -48,6 +48,8 @@ function sourceHash(record: ProjectRecord, sceneId: string, cast: readonly Chara
     storyPlan: record.storyPlan,
     directorialPlan: record.directorialPlan,
     cinematographyPlan: record.cinematographyPlan,
+    // Undefined without a contract, which JSON drops, so such a preview hashes as before.
+    conceptContract: record.conceptContract,
     cast,
     models: [record.project.imageModel || config.wangp.imageModel, record.project.videoModel || config.wangp.videoModel],
   })).digest("hex");
@@ -116,8 +118,8 @@ function preparedFeedback(
   }
   for (const after of carriedScenes.filter((s) => s.id === sceneId || carried.includes(s.id))) {
     const before = scenes.find((s) => s.id === after.id)!;
-    const context = storedSceneImageContext(project, after, cast, visualBible, carriedScenes);
-    const existing = new Set(storedPromptWarnings(before, storedSceneImageContext(project, before, cast, visualBible, scenes)));
+    const context = storedSceneImageContext(project, after, cast, visualBible, carriedScenes, record.conceptContract);
+    const existing = new Set(storedPromptWarnings(before, storedSceneImageContext(project, before, cast, visualBible, scenes, record.conceptContract)));
     warnings.push(...storedPromptWarnings(after, context).filter((warning) => !existing.has(warning))
       .map((warning) => `Scene ${after.sceneNumber}: ${warning}`));
   }
@@ -169,7 +171,8 @@ async function requestProposal(
       ? videoPromptDirective(videoFamily, {
         segmentSeconds: sources.scene.trimAtEndSeconds ?? sources.scene.targetDurationSeconds,
         nativeAudio: hasNativeAudio(videoFamily),
-      }) : ""),
+      }) : "") +
+      (input.requirements?.length ? FEEDBACK_REQUIREMENTS_DIRECTIVE : ""),
     provider,
   });
 }

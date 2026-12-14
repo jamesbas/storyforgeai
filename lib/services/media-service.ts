@@ -26,6 +26,7 @@ import { resolveResolution } from "@/lib/wangp/resolution";
 import { DEFAULT_SCENE_CONTINUITY, generationStages } from "@/lib/types";
 import { resolveProjectCast } from "@/lib/services/character-service";
 import { neighboursOf, peopleInScene } from "@/lib/agents/review-context";
+import { sceneRequirements } from "@/lib/agents/requirement-binding";
 import { frameCast, charactersInScene, speaksInScene } from "@/lib/agents/scene-cast";
 import { othersInFrame, wardrobeTimeline } from "@/lib/agents/wardrobe";
 import {
@@ -1886,6 +1887,8 @@ async function scoreAttempt(
     review: {
       people: peopleInScene(scene, cast, current.storyboard?.visualBible),
       previousScene: neighboursOf(scenes, scene.id).previous,
+      requirements: sceneRequirements(current.conceptContract, current.conceptContract?.binding, scene)
+        .map((r) => ({ id: r.id, statement: r.statement, strength: r.strength })),
     },
   });
 
