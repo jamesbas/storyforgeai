@@ -8,6 +8,7 @@ import {
   DEFAULT_SCENE_CONTINUITY,
   DIALOGUE_DEPTHS,
   GENERATION_MODES,
+  KEYFRAME_CHECK_MODES,
   MAX_AFTERMATH_SCENES,
   MAX_CLIMAX_CHARACTERS,
   MAX_CONCEPT_CHARACTERS,
@@ -171,6 +172,8 @@ export const updateProjectModelsSchema = z.object({
   /** Default scene-check depth, and whether reruns check their scenes first. */
   sceneCheckDepth: z.enum(["quick", "deep"]).optional(),
   checkFirst: z.enum(["off", "quick", "deep"]).optional(),
+  /** Whether a batch checks each scene's keyframes as they render. */
+  keyframeCheck: z.enum(KEYFRAME_CHECK_MODES).optional(),
   /**
    * Continuity affects only scenes generated from here on, so like the model
    * pins it stays editable for the life of the project.

@@ -2,14 +2,27 @@
 
 import { useState } from "react";
 import type { FixPreview } from "@/lib/services/scene-check-service";
-import type {
-  FindingField,
-  SceneCheck,
-  SceneCheckDepth,
-  SceneCheckStatus,
-  SceneFinding,
+import {
+  SCENE_CHECK_DEPTHS,
+  type FindingField,
+  type SceneCheck,
+  type SceneCheckDepth,
+  type SceneCheckStatus,
+  type SceneFinding,
 } from "@/lib/schemas/scene-check";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
+
+const DEPTH_LABEL: Record<SceneCheckDepth, string> = {
+  quick: "Quick",
+  deep: "Deep",
+  keyframes: "Keyframes",
+};
+
+const RUN_LABEL: Record<SceneCheckDepth, string> = {
+  quick: "Quick check",
+  deep: "Deep check",
+  keyframes: "Check keyframes",
+};
 
 export const STATUS_LABEL: Record<SceneCheckStatus, string> = {
   not_checked: "Not checked",
@@ -49,7 +62,7 @@ export function SceneCheckBadge({ depth, status }: { depth: SceneCheckDepth; sta
       className={`rounded border px-1.5 py-0.5 text-[10px] ${STATUS_STYLE[status]}`}
       data-testid={`scene-check-badge-${depth}`}
     >
-      {depth === "quick" ? "Quick" : "Deep"}: {STATUS_LABEL[status]}
+      {DEPTH_LABEL[depth]}: {STATUS_LABEL[status]}
     </span>
   );
 }
@@ -155,12 +168,13 @@ export function SceneCheckPanel({
 }: {
   projectId: string;
   sceneId: string;
-  checks?: { quick?: SceneCheck; deep?: SceneCheck };
+  checks?: Partial<Record<SceneCheckDepth, SceneCheck>>;
   status?: {
     quick: SceneCheckStatus;
     deep: SceneCheckStatus;
+    keyframes?: SceneCheckStatus;
     /** Out of date only through fixes applied from that check; its other findings stay fixable. */
-    fixesApplied?: { quick: boolean; deep: boolean };
+    fixesApplied?: Partial<Record<SceneCheckDepth, boolean>>;
   };
   /** This scene's place in a running batch, if it has one. */
   running?: { depth: SceneCheckDepth; state: "pending" | "running" };
@@ -169,7 +183,7 @@ export function SceneCheckPanel({
   onAccept: (depth: SceneCheckDepth, findingId: string, accepted: boolean) => void;
   onApplied: (record: ProjectRecord) => void;
 }) {
-  const latest = (["quick", "deep"] as const)
+  const latest = SCENE_CHECK_DEPTHS
     .filter((depth) => checks?.[depth])
     .sort((a, b) => checks![b]!.checkedAt.localeCompare(checks![a]!.checkedAt))[0];
   const [shown, setShown] = useState<SceneCheckDepth | undefined>(undefined);
@@ -284,8 +298,9 @@ export function SceneCheckPanel({
     setQueue(null);
   };
 
-  const hasIssues = status?.quick === "issues" || status?.deep === "issues" ||
-    Boolean(status?.fixesApplied?.quick || status?.fixesApplied?.deep) || Boolean(preview || queue);
+  const hasIssues = SCENE_CHECK_DEPTHS.some((option) => status?.[option] === "issues" || status?.fixesApplied?.[option]) ||
+    Boolean(preview || queue);
+  const checked = SCENE_CHECK_DEPTHS.filter((option) => checks?.[option]);
 
   return (
     <details className="mt-3 rounded-md border border-white/10 bg-black/20" open={hasIssues || undefined} data-testid="scene-check-panel">
@@ -295,6 +310,9 @@ export function SceneCheckPanel({
           <>
             <SceneCheckBadge depth="quick" status={status.quick} />
             <SceneCheckBadge depth="deep" status={status.deep} />
+            {status.keyframes && status.keyframes !== "not_checked" ? (
+              <SceneCheckBadge depth="keyframes" status={status.keyframes} />
+            ) : null}
           </>
         ) : null}
         {running ? (
@@ -308,10 +326,12 @@ export function SceneCheckPanel({
           <strong>Quick</strong> reviews this scene&apos;s prompts against its card and the people in
           it, text only. <strong>Deep</strong> also checks the card against the story beat, the
           scenes either side, the staging, and — with a vision model — the rendered keyframes.
-          Each is one model call on the GPU the renders use.
+          <strong> Check keyframes</strong> looks only at the rendered keyframes, with the vision
+          model: who sits where, how many people are in frame, the place, the clothing and whether
+          the scene&apos;s action is shown. Each is one model call on the GPU the renders use.
         </p>
         <div className="flex flex-wrap gap-2">
-          {(["quick", "deep"] as const).map((option) => (
+          {SCENE_CHECK_DEPTHS.map((option) => (
             <button
               key={option}
               type="button"
@@ -320,12 +340,12 @@ export function SceneCheckPanel({
               data-testid={`scene-check-run-${option}`}
               className="rounded-md border border-white/10 px-3 py-1.5 text-xs hover:border-accent disabled:opacity-50"
             >
-              {option === "quick" ? "Quick check" : "Deep check"}
+              {RUN_LABEL[option]}
             </button>
           ))}
-          {checks?.quick && checks?.deep ? (
+          {checked.length > 1 ? (
             <span className="ml-auto flex gap-1 text-[11px]">
-              {(["quick", "deep"] as const).map((option) => (
+              {checked.map((option) => (
                 <button
                   key={option}
                   type="button"
@@ -333,7 +353,7 @@ export function SceneCheckPanel({
                   disabled={Boolean(queue)}
                   className={`rounded px-2 py-1 disabled:opacity-50 ${depth === option ? "bg-white/10 text-slate-200" : "text-slate-500 hover:text-slate-300"}`}
                 >
-                  {option === "quick" ? "Quick result" : "Deep result"}
+                  {DEPTH_LABEL[option]} result
                 </button>
               ))}
             </span>
@@ -343,8 +363,10 @@ export function SceneCheckPanel({
         {check && depth ? (
           <div className="space-y-2" data-testid="scene-check-result">
             <p className="text-[11px] text-slate-500">
-              {depth === "quick" ? "Quick" : "Deep"} check, {new Date(check.checkedAt).toLocaleString()} ·{" "}
-              {check.mode === "text+vision" ? "prompts and rendered frames" : "prompts only"}
+              {DEPTH_LABEL[depth]} check, {new Date(check.checkedAt).toLocaleString()} ·{" "}
+              {depth === "keyframes"
+                ? "rendered frames"
+                : check.mode === "text+vision" ? "prompts and rendered frames" : "prompts only"}
               {check.model ? ` · ${check.model}` : ""}
               {check.coverage !== "complete" ? ` · ${check.coverage}` : ""}
             </p>

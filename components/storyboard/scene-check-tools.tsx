@@ -4,9 +4,17 @@ import { useState } from "react";
 import { ScenePicker } from "@/components/storyboard/scene-picker";
 import type { SceneChecksApi } from "@/components/storyboard/use-scene-checks";
 import type { SceneCheckDepth } from "@/lib/schemas/scene-check";
+import { SCENE_CHECK_DEPTHS } from "@/lib/schemas/scene-check";
 import type { Scene } from "@/lib/schemas/storyboard";
 
-export type CheckFirst = "off" | SceneCheckDepth;
+/** A rerun can only check first what it is about to render from: the prompts. */
+export type CheckFirst = "off" | "quick" | "deep";
+
+const DEPTH_OPTION: Record<SceneCheckDepth, string> = {
+  quick: "Quick",
+  deep: "Deep",
+  keyframes: "Keyframes",
+};
 
 /**
  * Check the scenes you pick — never the storyboard as a whole unless every
@@ -30,9 +38,9 @@ export function SceneCheckTools({
   const status = checks.data?.status ?? {};
   const running = progress?.entries.find((entry) => entry.state === "running");
   const withIssues = scenes.filter((scene) =>
-    status[scene.id]?.quick === "issues" || status[scene.id]?.deep === "issues").map((scene) => scene.id);
+    SCENE_CHECK_DEPTHS.some((option) => status[scene.id]?.[option] === "issues")).map((scene) => scene.id);
   const stale = scenes.filter((scene) =>
-    status[scene.id]?.quick === "out_of_date" || status[scene.id]?.deep === "out_of_date").map((scene) => scene.id);
+    SCENE_CHECK_DEPTHS.some((option) => status[scene.id]?.[option] === "out_of_date")).map((scene) => scene.id);
 
   return (
     <details className="mt-3 rounded-md border border-white/10 bg-black/20" data-testid="scene-check-tools">
@@ -49,7 +57,9 @@ export function SceneCheckTools({
           Reviews the scenes you pick against their cards and the people in them, and reports what
           it can quote evidence for — a skin tone left out, an action dropped, a hand doing two
           things at once. <strong>Quick</strong> reads the prompts; <strong>Deep</strong> also reads
-          the story beat, the scenes either side and the rendered keyframes. Nothing is changed:
+          the story beat, the scenes either side and the rendered keyframes; <strong>Keyframes</strong>{" "}
+          looks only at the rendered keyframes — who sits where, how many people, the place, the
+          clothing and whether the action is shown. Nothing is changed:
           each finding offers a fix you can preview and apply, or accept as intentional.
         </p>
         {renderActive ? (
@@ -80,15 +90,16 @@ export function SceneCheckTools({
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          {(["quick", "deep"] as const).map((option) => (
+          {SCENE_CHECK_DEPTHS.map((option) => (
             <label key={option} className="flex items-center gap-1.5 text-slate-300">
               <input
                 type="radio"
                 name="scene-check-depth"
                 checked={depth === option}
                 onChange={() => setDepth(option)}
+                data-testid={`check-depth-${option}`}
               />
-              {option === "quick" ? "Quick" : "Deep"}
+              {DEPTH_OPTION[option]}
             </label>
           ))}
           <button

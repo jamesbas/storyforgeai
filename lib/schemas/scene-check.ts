@@ -1,4 +1,19 @@
 import { z } from "zod";
+import { approvedContract, type ConceptContract } from "@/lib/schemas/concept-contract";
+import type { KeyframeCheckMode } from "@/lib/types";
+
+/**
+ * What a batch does with each scene's keyframes as they render. An explicit
+ * choice wins; otherwise a project with approved requirements checks and flags,
+ * and any other project renders exactly as it always did.
+ */
+export function keyframeCheckMode(
+  project: { keyframeCheck?: KeyframeCheckMode },
+  contract: ConceptContract | undefined,
+): KeyframeCheckMode {
+  if (project.keyframeCheck) return project.keyframeCheck;
+  return approvedContract(contract)?.requirements.length ? "flag" : "off";
+}
 
 /**
  * On-demand review of one scene: its card, prompts and — at the deep level —
@@ -9,9 +24,16 @@ import { z } from "zod";
  * since; a model is never asked to authorise anything.
  */
 
-export const SCENE_CHECK_DEPTHS = ["quick", "deep"] as const;
+/**
+ * `keyframes` looks only at the rendered frames, against the seats, headcount,
+ * place, wardrobe and action the scene requires (SPEC-013 Phase 3). It is what a
+ * batch runs as each scene's keyframes render, and it can be run by hand.
+ */
+export const SCENE_CHECK_DEPTHS = ["quick", "deep", "keyframes"] as const;
 export const sceneCheckDepthSchema = z.enum(SCENE_CHECK_DEPTHS);
 export type SceneCheckDepth = z.infer<typeof sceneCheckDepthSchema>;
+/** The checks a rerun can run first: both read the prompts that are about to render. */
+export const CHECK_FIRST_DEPTHS = ["quick", "deep"] as const satisfies readonly SceneCheckDepth[];
 
 export const FINDING_CATEGORIES = [
   "identity",
@@ -103,6 +125,7 @@ export const sceneChecksSchema = z.record(
   z.object({
     quick: sceneCheckSchema.optional(),
     deep: sceneCheckSchema.optional(),
+    keyframes: sceneCheckSchema.optional(),
   }),
 );
 export type SceneChecks = z.infer<typeof sceneChecksSchema>;
@@ -151,6 +174,9 @@ export const sceneCheckRunSchema = z.object({
   sceneIds: z.array(z.string().min(1)).min(1).max(200),
   depth: sceneCheckDepthSchema,
   thenRender: z.enum(["keyframes", "video"]).optional(),
+}).refine((run) => !run.thenRender || (CHECK_FIRST_DEPTHS as readonly string[]).includes(run.depth), {
+  message: "Only a quick or deep check can run before a render; a keyframe check needs frames that exist.",
+  path: ["depth"],
 });
 
 export const sceneFindingAcceptSchema = z.object({

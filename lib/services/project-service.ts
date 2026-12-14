@@ -307,6 +307,7 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       dialogueDepth: patch.dialogueDepth ?? record.project.dialogueDepth,
       sceneCheckDepth: patch.sceneCheckDepth ?? record.project.sceneCheckDepth,
       checkFirst: patch.checkFirst ?? record.project.checkFirst,
+      keyframeCheck: patch.keyframeCheck ?? record.project.keyframeCheck,
       resolutionPreset: patch.resolutionPreset ?? record.project.resolutionPreset,
       videoResolutionPreset: patch.videoResolutionPreset ?? record.project.videoResolutionPreset,
       videoTier: patch.videoTier ?? record.project.videoTier,

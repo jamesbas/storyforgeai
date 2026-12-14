@@ -3,6 +3,7 @@ import {
   buildSceneCheckInput,
   ruleFindings,
   runDeepCheck,
+  runKeyframeCheck,
   runQuickCheck,
   sceneCheckInputHash,
   sceneCheckSources,
@@ -129,6 +130,9 @@ export async function checkThenRender(
   depth: SceneCheckDepth,
   scope: "keyframes" | "video",
 ): Promise<SceneCheckEntry[]> {
+  if (depth === "keyframes") {
+    throw new ValidationError("Only a quick or deep check can run before a render; a keyframe check needs frames that exist.");
+  }
   if (getQueue(projectId).active) {
     throw new ValidationError("A render is already running for this project. Wait for it to finish.");
   }
@@ -308,18 +312,20 @@ export async function checkSceneNow(
   const previous = record.sceneChecks?.[sceneId]?.[depth];
   const check = depth === "quick"
     ? await runQuickCheck({ input, rules, provider, previous, sceneId })
-    : await (async () => {
-        const vision = await visionAvailable();
-        return runDeepCheck({
-          input,
-          rules,
-          provider,
-          previous,
-          sceneId,
-          visionConfigured: vision,
-          images: vision ? await loadQcImages([sources.frames?.start, sources.frames?.end]) : [],
-        });
-      })();
+    : depth === "keyframes"
+      ? await keyframeCheckOf(record, sources, input, previous)
+      : await (async () => {
+          const vision = await visionAvailable();
+          return runDeepCheck({
+            input,
+            rules,
+            provider,
+            previous,
+            sceneId,
+            visionConfigured: vision,
+            images: vision ? await loadQcImages([sources.frames?.start, sources.frames?.end]) : [],
+          });
+        })();
 
   await saveCheck(projectId, sceneId, check);
   logEvent("scene_check.finished", {
@@ -327,6 +333,83 @@ export async function checkSceneNow(
     findings: check.findings.length, durationMs: check.durationMs,
   });
   return check;
+}
+
+/**
+ * The keyframe check of the frames that currently stand for a scene.
+ *
+ * A start frame carried in from the previous scene was checked as that scene's
+ * end frame, so it is shown for context and not reported twice; a preview
+ * start frame was rendered for this scene and is.
+ */
+async function keyframeCheckOf(
+  record: ProjectRecord,
+  sources: NonNullable<ReturnType<typeof sceneCheckSources>>,
+  input: ReturnType<typeof buildSceneCheckInput>,
+  previous: SceneCheck | undefined,
+): Promise<SceneCheck> {
+  const sceneId = sources.scene.id;
+  const attempts = record.attempts?.[sceneId] ?? [];
+  const chosen = attempts.find((attempt) => attempt.approved) ?? attempts[attempts.length - 1];
+  const startInherited = !record.previews?.[sceneId]?.startFramePath && Boolean(chosen?.startImageInherited);
+  return lookAtKeyframes(sources, input, previous, startInherited);
+}
+
+async function lookAtKeyframes(
+  sources: NonNullable<ReturnType<typeof sceneCheckSources>>,
+  input: ReturnType<typeof buildSceneCheckInput>,
+  previous: SceneCheck | undefined,
+  startInherited: boolean,
+): Promise<SceneCheck> {
+  const vision = await visionAvailable();
+  const attached = (["start", "end"] as const).filter((name) => sources.frames?.[name]);
+  const images = vision ? await loadQcImages(attached.map((name) => sources.frames?.[name])) : [];
+  return runKeyframeCheck({
+    input,
+    provider: getPlanningProvider(),
+    // A frame that could not be read is not sent, so the names must follow the images.
+    images,
+    attached: images.length === attached.length ? attached : [],
+    visionConfigured: vision,
+    startInherited,
+    previous,
+    sceneId: sources.scene.id,
+  });
+}
+
+/**
+ * The keyframe check a batch runs on frames it has just rendered, before the
+ * clip and before the end frame is carried into the next scene. It looks at
+ * exactly those frames — not a preview that may be waiting — and is stored like
+ * any other keyframe check, so the scene's panel shows it.
+ */
+export async function checkRenderedKeyframes(
+  projectId: string,
+  sceneId: string,
+  frames: { start?: string; end?: string; startInherited: boolean },
+): Promise<SceneCheck | undefined> {
+  const record = await getProjectRecord(projectId);
+  const cast = await resolveProjectCast(record.project);
+  const base = sceneCheckSources(record, sceneId, cast);
+  if (!base) return undefined;
+  const sources = {
+    ...base,
+    frames: { ...(frames.start ? { start: frames.start } : {}), ...(frames.end ? { end: frames.end } : {}) },
+  };
+  // Freshly rendered, so these are the renders themselves; the swap comes later.
+  sources.renderedFrames = sources.frames;
+  const input = buildSceneCheckInput(sources, "keyframes");
+  const check = await lookAtKeyframes(sources, input, record.sceneChecks?.[sceneId]?.keyframes, frames.startInherited);
+  await saveCheck(projectId, sceneId, check);
+  logEvent("scene_check.keyframes", {
+    projectId, sceneId, coverage: check.coverage, findings: check.findings.length, durationMs: check.durationMs,
+  });
+  return check;
+}
+
+/** Store a check as it was, for a batch that kept the frames an earlier check looked at. */
+export async function restoreSceneCheck(projectId: string, sceneId: string, check: SceneCheck): Promise<void> {
+  await saveCheck(projectId, sceneId, check);
 }
 
 /** Merge into the record as it is now; the check took long enough for it to move. */
@@ -367,9 +450,10 @@ export type SceneCheckSummary = Record<
   {
     quick: SceneCheckStatus;
     deep: SceneCheckStatus;
-    currentHash: { quick: string; deep: string };
+    keyframes: SceneCheckStatus;
+    currentHash: { quick: string; deep: string; keyframes: string };
     /** Out of date only through fixes applied from that check, so its other findings can still be fixed. */
-    fixesApplied: { quick: boolean; deep: boolean };
+    fixesApplied: { quick: boolean; deep: boolean; keyframes: boolean };
   }
 >;
 
@@ -382,14 +466,17 @@ export async function summariseSceneChecks(record: ProjectRecord): Promise<Scene
     if (!sources) continue;
     const quickHash = sceneCheckInputHash(buildSceneCheckInput(sources, "quick"));
     const deepHash = sceneCheckInputHash(buildSceneCheckInput(sources, "deep"));
+    const keyframesHash = sceneCheckInputHash(buildSceneCheckInput(sources, "keyframes"));
     const checks = record.sceneChecks?.[scene.id];
     summary[scene.id] = {
       quick: sceneCheckStatus(checks?.quick, quickHash),
       deep: sceneCheckStatus(checks?.deep, deepHash),
-      currentHash: { quick: quickHash, deep: deepHash },
+      keyframes: sceneCheckStatus(checks?.keyframes, keyframesHash),
+      currentHash: { quick: quickHash, deep: deepHash, keyframes: keyframesHash },
       fixesApplied: {
         quick: changedOnlyByFixes(checks?.quick, quickHash),
         deep: changedOnlyByFixes(checks?.deep, deepHash),
+        keyframes: changedOnlyByFixes(checks?.keyframes, keyframesHash),
       },
     };
   }
@@ -589,6 +676,7 @@ function currentInputHashes(
   return {
     quick: sceneCheckInputHash(buildSceneCheckInput(sources, "quick")),
     deep: sceneCheckInputHash(buildSceneCheckInput(sources, "deep")),
+    keyframes: sceneCheckInputHash(buildSceneCheckInput(sources, "keyframes")),
   };
 }
 

@@ -9,6 +9,7 @@ import {
   CREATIVE_MODES,
   DIALOGUE_DEPTHS,
   GENERATION_MODES,
+  KEYFRAME_CHECK_MODES,
   MAX_AFTERMATH_SCENES,
   MAX_CLIMAX_CHARACTERS,
   MAX_SEGMENT_SECONDS,
@@ -133,6 +134,14 @@ export const projectSchema = z.object({
    * with an error. Absent means off: renders behave exactly as they always did.
    */
   checkFirst: z.enum(["off", "quick", "deep"]).optional(),
+  /**
+   * Whether a batch looks at each scene's keyframes as soon as they render,
+   * before its clip and before its end frame is carried on (SPEC-013 Phase 3):
+   * `flag` records what is wrong, `rerender` also renders a failing frame once
+   * more on a new seed. Absent means `flag` for a project with approved concept
+   * requirements and `off` otherwise — see `keyframeCheckMode`.
+   */
+  keyframeCheck: z.enum(KEYFRAME_CHECK_MODES).optional(),
   /**
    * Opt-in to the global character library. When true, `characterIds` names the
    * cast whose locked descriptions are threaded through planning and into every

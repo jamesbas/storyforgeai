@@ -138,6 +138,10 @@ export const SEGMENT_SECONDS = 20;
 export const SCENE_CONTINUITY_MODES = ["cut", "reuse_end_frame", "continue_video"] as const;
 export type SceneContinuityMode = (typeof SCENE_CONTINUITY_MODES)[number];
 
+/** What a batch does with each scene's keyframes as they render (SPEC-013 Phase 3). */
+export const KEYFRAME_CHECK_MODES = ["off", "flag", "rerender"] as const;
+export type KeyframeCheckMode = (typeof KEYFRAME_CHECK_MODES)[number];
+
 /**
  * The mode used when a project does not state one.
  *

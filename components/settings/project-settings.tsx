@@ -13,7 +13,8 @@ import type { LoraSelectionSet } from "@/lib/schemas/lora";
 import type { WangpModel } from "@/lib/schemas/wangp";
 import type { Character } from "@/lib/schemas/character";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
-import type { DialogueDepth, ResolutionPreset } from "@/lib/types";
+import type { DialogueDepth, KeyframeCheckMode, ResolutionPreset } from "@/lib/types";
+import { keyframeCheckMode } from "@/lib/schemas/scene-check";
 import { MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS, RESOLUTION_PRESETS } from "@/lib/types";
 import { RESOLUTION_DOCS } from "@/lib/presets";
 import { clampPreset, resolveResolution, videoResolutionCeiling } from "@/lib/wangp/resolution";
@@ -169,6 +170,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       dialogueDepth?: DialogueDepth;
       sceneCheckDepth?: "quick" | "deep";
       checkFirst?: "off" | "quick" | "deep";
+      keyframeCheck?: KeyframeCheckMode;
       characterWardrobe?: Record<string, string>;
       useCharacterReferenceImages?: boolean;
       videoCharacterReferences?: boolean;
@@ -1000,6 +1002,40 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             With a check first, a rerun of selected scenes checks them, renders the ones that pass,
             and holds any with an error until you fix it or choose to render it anyway. Full
             generation and agentic runs are never held.
+          </p>
+          <label className="block text-xs text-slate-400">
+            Check keyframes as they render
+            <select
+              value={project.keyframeCheck ?? "default"}
+              disabled={busy}
+              data-testid="keyframe-check-mode"
+              onChange={(e) => void save({
+                keyframeCheck: e.target.value === "default" ? undefined : e.target.value as KeyframeCheckMode,
+              })}
+              className="mt-1 block rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm text-slate-200"
+            >
+              {project.keyframeCheck ? null : (
+                <option value="default">
+                  Default — {keyframeCheckMode(project, record?.conceptContract) === "flag"
+                    ? "check and flag (approved requirements)"
+                    : "off (no approved requirements)"}
+                </option>
+              )}
+              <option value="off">Off</option>
+              <option value="flag">Check and flag</option>
+              <option value="rerender">Check and re-render once</option>
+            </select>
+          </label>
+          <p className="text-xs text-slate-500">
+            As each scene&apos;s keyframes render, the vision model looks at them before the clip is
+            made and before the end frame is carried into the next scene: who sits where, how many
+            people are in frame, the place, the clothing, and whether the scene&apos;s action is shown.
+            <strong> Check and flag</strong> records what is wrong on the scene&apos;s Scene check
+            panel; <strong>Check and re-render once</strong> also renders a failing frame again on a
+            new seed and keeps whichever comes back clean, flagging it if neither does. It is on by
+            default for a project with approved concept requirements. Each check is one call to the
+            vision model; on a single GPU shared with WanGP, that model is loaded again for every
+            scene. Run it by hand any time with <strong>Check keyframes</strong>.
           </p>
         </div>
 
