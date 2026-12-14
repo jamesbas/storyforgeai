@@ -68,10 +68,9 @@ export const artDirectionPlanSchema = z.object({
   productionDesign: z.string(),
   /**
    * The colour plan for the whole piece, in its own field rather than folded
-   * into `productionDesign` — that string is appended to every image and video
-   * prompt, so a paragraph of colour theory there would cost attention on every
-   * render. The prompt agents read this when writing a scene; nothing appends
-   * it verbatim.
+   * into `productionDesign`. The Storyboard Agent reads the Art Direction plan
+   * whole; the render-prompt agents do not receive it, and neither field is
+   * appended to a render prompt.
    */
   colorScript: maybe(z.string()),
   textureRules: maybe(z.array(z.string())),

@@ -7,7 +7,7 @@ import {
   generateStoryboard,
   generateWorldBible,
 } from "@/lib/services/project-service";
-import { sceneCreativeSlice, globalStyleSuffix } from "@/lib/agents/creative-context";
+import { sceneCreativeSlice } from "@/lib/agents/creative-context";
 
 /**
  * The Agentic Canvas plans used to be write-only: stored, displayed, and never
@@ -46,36 +46,6 @@ describe("agentic canvas plans reach the render prompts", () => {
       intent: undefined,
       shotPlan: undefined,
     });
-  });
-
-  it("emits nothing when no plans exist, so prompts stay unchanged", () => {
-    expect(globalStyleSuffix(undefined)).toBe("");
-    expect(globalStyleSuffix({})).toBe("");
-  });
-
-  /**
-   * `productionDesign` rides on every image and video prompt and was the only
-   * entry here without a bound, so a model that answered at length put a
-   * paragraph in front of every render.
-   */
-  it("caps the production design summary that rides on every prompt", () => {
-    const long =
-      "A rain-slicked dockside in late autumn. Sodium lamps and wet granite throughout. " +
-      "Every surface should read as salt-worn and repaired. The palette leans to bottle green. " +
-      "Nothing is new; everything has been mended at least once.";
-
-    const suffix = globalStyleSuffix({
-      artDirectionPlan: {
-        projectId: "p",
-        productionDesign: long,
-        wardrobeRules: [],
-        propRules: [],
-        setDressingRules: [],
-      },
-    });
-
-    expect(suffix).toContain("A rain-slicked dockside in late autumn.");
-    expect(suffix).not.toContain("Nothing is new");
   });
 
   it("uses approved scene direction without appending competing raw plan blocks", async () => {

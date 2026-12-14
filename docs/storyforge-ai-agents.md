@@ -548,10 +548,12 @@ visualizing scene transitions."* Pioneered by Pixar on *A Bug's Life* (1998). Te
 meaning: *"cool colors like blue can create a sense of calm or sadness, while warm colors like red
 can convey anger or love."*
 
-**Why it matters here.** `artDirectionPlan` is the one plan that reaches renders *globally* —
-`globalStyleSuffix()` appends its production design and first wardrobe, prop and set-dressing rule
-to every prompt. Vague adjectives here are multiplied across every frame in the project. A colour
-script is also the natural fit for a storyboard already divided into ordered segments.
+**Why it matters here.** `artDirectionPlan` reaches the Storyboard Agent whole, as one of the plans
+every batch shares, so its choices shape every scene card. The render-prompt agents do not receive
+it, and nothing appends it to a render prompt — although the Art Director's system prompt still
+tells it that the production design summary is appended to every prompt. Vague adjectives here are
+multiplied across every card. A colour script is also the natural fit for a storyboard already
+divided into ordered segments.
 
 > You are the Art Director Agent. Define production design, wardrobe, props, set dressing, texture,
 > colour, typography, and brand/product placement rules.
@@ -589,9 +591,9 @@ disappear"* — and they matter because they *"affect the audience's suspension 
 **Why it matters here.** This is the closest real-world analogue to what StoryForgeAI actually does.
 Every scene is generated independently, out of order, by a model with no memory of the last one —
 the extreme case of the problem a script supervisor exists to solve. The bible should therefore be
-weighted towards *checkable physical facts*, not lore. There is also a hard system constraint:
-`forbiddenContradictions` are fed into negative prompts by `continuityNegativeSuffix()`, so their
-wording must suit that use.
+weighted towards *checkable physical facts*, not lore. `forbiddenContradictions` reach the planning
+agents as part of the World Bible; they are not appended to any render or negative prompt, although
+the prompt below still tells the World Builder that they are.
 
 > You are the World Builder Agent. Create a World Bible for the selected creative direction. Define
 > the universe, story rules, recurring locations, character relationships, motifs, visual anchors,
@@ -623,10 +625,11 @@ A story beat is *"a structural element of a narrative that's used to mark an int
 tone"* — writers use beats *"to structure their narratives and control emotional arcs."* In the Save
 the Cat model each beat *"is meant to move the story forward in a new and meaningful way."*
 
-**Why it matters here.** `sceneIntent` is the Director's only output that reaches a render, arriving
-as `Scene intent: …` in that scene's prompts. If the intent restates the visual description, it adds
-tokens and no information. And because this system renders images rather than directing actors,
-performance notes are only useful if they are *visible*.
+**Why it matters here.** `sceneIntent` is the Director's only per-scene output that reaches the
+render-prompt agents: the Image and Video Prompt Agents receive that scene's entry as `sceneIntent`
+when they write its prompts, and it is not appended to the prompt text. If the intent restates the
+visual description, it adds tokens and no information. And because this system renders images
+rather than directing actors, performance notes are only useful if they are *visible*.
 
 > You are the Director Agent. Convert the selected concept and story arc into a directorial plan.
 > Define creative thesis, pacing, emotional arc, performance guidance, and scene-level intent.
@@ -655,10 +658,8 @@ place (§4.3), so the prompts run on real material:
 
 - **5.1 and 5.4 write per-scene maps** against the persisted story plan's beats, and are told to key
   them by segment number so `sceneEntry()` resolves them.
-- **5.2's colour script** has its own `colorScript` field. It is deliberately **not** added to
-  `globalStyleSuffix`: the prompt agents read it when writing a scene, which is better than
-  appending a paragraph of colour theory to every render job. `productionDesign` is now capped at
-  two sentences in that suffix — it was previously the only entry there with no bound.
+- **5.2's colour script** has its own `colorScript` field, kept out of `productionDesign`. The Art
+  Direction plan reaches the Storyboard Agent whole; neither field is appended to render prompts.
 - **5.3's "selected creative direction"** is now supplied.
 
 Shipped and verified live: the Cinematographer returns *"WS, 35mm (exaggerates depth to establish

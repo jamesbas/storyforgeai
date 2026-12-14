@@ -169,69 +169,6 @@ export function sceneCreativeSlice(
   };
 }
 
-function firstFew(values: readonly string[] | undefined, limit: number): string[] {
-  return (values ?? [])
-    .map((v) => v.trim())
-    .filter(Boolean)
-    .slice(0, limit);
-}
-
-/**
- * The opening sentences of a plan field.
- *
- * `productionDesign` rides on every image and video prompt in the project, and
- * was the one entry here with no bound — a model that answered at length put a
- * paragraph in front of every render, crowding out the shot description the
- * rest of the prompt is for.
- */
-function firstSentences(text: string, limit: number): string {
-  const trimmed = text.trim();
-  const sentences = trimmed.match(/[^.!?]+[.!?]+/g);
-  if (!sentences || sentences.length <= limit) return trimmed;
-  return sentences.slice(0, limit).join(" ").trim();
-}
-
-/**
- * Global rules compact enough to ride along in a render prompt.
- *
- * Deliberately capped: these compete for attention with the scene description,
- * and past a couple of clauses each they cost more adherence than they buy.
- * The colour script is deliberately absent — the prompt agents read it when
- * writing a scene, which is better than appending it to every job.
- */
-export function globalStyleSuffix(plans: CreativePlans | undefined): string {
-  if (!plans) return "";
-  const parts: string[] = [];
-
-  const wardrobe = firstFew(plans.artDirectionPlan?.wardrobeRules, 1);
-  const props = firstFew(plans.artDirectionPlan?.propRules, 1);
-  const setDressing = firstFew(plans.artDirectionPlan?.setDressingRules, 1);
-  const lighting = firstFew(plans.cinematographyPlan?.lightingRules, 1);
-  const lens = firstFew(plans.cinematographyPlan?.lensAndFramingRules, 1);
-  const motifs = firstFew(plans.worldBible?.visualAnchors, 1);
-
-  if (plans.artDirectionPlan?.productionDesign) {
-    parts.push(firstSentences(plans.artDirectionPlan.productionDesign, 2));
-  }
-  parts.push(...wardrobe, ...props, ...setDressing, ...lens, ...lighting, ...motifs);
-
-  return parts.length ? ` Art direction: ${parts.join(" ")}` : "";
-}
-
-/** Per-scene direction, appended to that scene's prompts only. */
-export function sceneDirectionSuffix(slice: SceneCreativeSlice): string {
-  const parts: string[] = [];
-  if (slice.intent) parts.push(`Scene intent: ${slice.intent}`);
-  if (slice.shotPlan) parts.push(`Shot plan: ${slice.shotPlan}`);
-  return parts.length ? ` ${parts.join(" ")}` : "";
-}
-
-/** World-continuity rules that must not be contradicted, for negative prompting. */
-export function continuityNegativeSuffix(plans: CreativePlans | undefined): string {
-  const forbidden = firstFew(plans?.worldBible?.forbiddenContradictions, 2);
-  return forbidden.length ? `, ${forbidden.join(", ")}` : "";
-}
-
 /**
  * Precedence rule appended to planning system prompts.
  *
