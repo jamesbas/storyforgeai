@@ -21,8 +21,14 @@ export const wardrobeChangeSchema = z
      * rule would hold for every scene they appear in.
      */
     subject: z.string().min(1).max(120).optional(),
-    /** What they are wearing from this point on. */
-    wardrobe: z.string().min(1).max(400),
+    /**
+     * What they are wearing from this point on.
+     *
+     * No length limit. The Storyboard Artist writes these, and wrote one of 596
+     * characters against a limit of 400; a stored record that fails its schema
+     * is skipped on load, so the whole project disappeared at the next restart.
+     */
+    wardrobe: z.string().min(1),
     /**
      * `within` renders the change: the start frame wears the old outfit, the end
      * frame the new one, and the clip shows it happening. `between` treats the

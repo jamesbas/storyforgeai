@@ -9,6 +9,7 @@ import {
 } from "@/lib/agents/wardrobe";
 import type { Project } from "@/lib/schemas/project";
 import type { Character } from "@/lib/schemas/character";
+import { sceneWardrobeChangesSchema } from "@/lib/schemas/wardrobe";
 
 /**
  * Wardrobe as a timeline rather than a constant.
@@ -317,6 +318,22 @@ describe("folding what the storyboard proposed", () => {
   it("returns the project untouched when nothing was proposed", () => {
     const original = project();
     expect(foldWardrobeChanges(original, [{ id: "s1" }], [MARA])).toBe(original);
+  });
+
+  /**
+   * Live: the Storyboard Artist wrote a 596-character outfit, the stored schema
+   * allowed 400, and the project vanished from the list at the next restart
+   * because a record that fails its schema is skipped on load.
+   */
+  it("folds in an outfit of any length that still loads", () => {
+    const long = `${"a solid blue bikini, the fabric damp and darkened, ".repeat(12)}nothing else`;
+    const folded = foldWardrobeChanges(
+      project(),
+      [{ id: "s2", wardrobeChanges: [{ character: "Mara", newWardrobe: long, depictedOnScreen: false }] }],
+      [MARA],
+    );
+    expect(long.length).toBeGreaterThan(400);
+    expect(sceneWardrobeChangesSchema.safeParse(folded.wardrobeChanges?.s2).success).toBe(true);
   });
 });
 

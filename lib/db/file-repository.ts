@@ -75,8 +75,13 @@ export class FileProjectRepository implements ProjectRepository {
       const parsed = projectRecordSchema.safeParse(JSON.parse(raw));
       if (parsed.success) return parsed.data;
       // A record written by an older schema should not take the app down; it is
-      // skipped and reported instead.
-      logEvent("project.load_failed", { id, reason: "schema_mismatch" });
+      // skipped and reported instead — with the fields that failed, because a
+      // project that silently vanishes from the list is otherwise undiagnosable.
+      logEvent("project.load_failed", {
+        id,
+        reason: "schema_mismatch",
+        fields: parsed.error.issues.slice(0, 3).map((issue) => `${issue.path.join(".")}: ${issue.code}`),
+      });
       return null;
     } catch {
       return null;
