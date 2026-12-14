@@ -26,6 +26,8 @@ import { executeArtifact, providerCall, type ExecutionCollector } from "@/lib/ag
 import { BUILDER_VERSION, PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
 import { conceptVisualsDirective, conceptVisualsPayload } from "@/lib/agents/concept-visuals";
 import { conceptPeople, conceptPeopleDirective, conceptPeoplePayload } from "@/lib/agents/concept-people";
+import { conceptRequirementsDirective, conceptRequirementsPayload } from "@/lib/agents/concept-requirements";
+import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { explicitnessDirective } from "@/lib/agents/explicitness";
 import { cameraContinuityDirective } from "@/lib/agents/continuity";
 import { withSegmentGapsFilled } from "@/lib/agents/segment-gaps";
@@ -35,6 +37,7 @@ import {
   firstWindow,
   firstWindowDirective,
   planningPayloadOutline,
+  storyPlanForModel,
   storyPlanForWindow,
   windowBeatsDirective,
   windowPlacementDirective,
@@ -103,8 +106,8 @@ export const WORLD_BUILDER_SYSTEM =
   "not drift. " +
   "Visual anchors must be concrete and repeatable: a specific object, colour, texture or light " +
   "source that can recur across scenes and bind them together. " +
-  "Forbidden contradictions are used directly as negative prompts, so write each as a short " +
-  "noun phrase naming what must never appear, not as a sentence about what should be true. " +
+  "Forbidden contradictions are read by the agents that plan the scenes, so state each as a " +
+  "short, checkable rule naming what must never happen or appear. " +
   "Return only valid JSON matching the WorldBible schema.";
 
 export const DIRECTOR_SYSTEM =
@@ -207,8 +210,9 @@ export const ART_DIRECTOR_SYSTEM =
   "Cool hues read as calm, distance or sadness; warm hues as intimacy, appetite or anger. State " +
   "colour temperature so the palette and the lighting plan do not fight each other. Put all of " +
   "that in colorScript, never in productionDesign. " +
-  "Keep the production design summary to two or three sentences: it is appended to every image " +
-  "and video prompt in the project, so length there costs attention on every render. " +
+  "Keep the production design summary to two or three sentences: the agents that plan the " +
+  "scenes read it beside every other plan, and a short, specific statement steers them more " +
+  "than a long one. " +
   "Return only valid JSON matching the ArtDirectionPlan schema.";
 
 const variantsSchema = z.object({ variants: z.array(creativeVariantSchema) });
@@ -230,6 +234,8 @@ export type CanvasContext = {
   plans?: CreativePlans;
   /** What the project's reference images showed, if any were read. */
   conceptVisuals?: ConceptVisuals;
+  /** The project's Concept Contract; only an approved one binds anything. */
+  contract?: ConceptContract;
   onExecution?: ExecutionCollector;
   correlationId?: string;
 };
@@ -328,9 +334,10 @@ export async function worldBuilderAgent(
   const conceptPeopleQuoted = conceptPeoplePayload(people);
   const user = JSON.stringify({
     project: planningProject(project),
+    conceptRequirements: conceptRequirementsPayload(ctx.contract),
     selectedDirection: directionOf(ctx.selectedVariant),
     cast: planningCast(ctx.cast ?? []),
-    storyPlan: ctx.storyPlan,
+    storyPlan: storyPlanForModel(ctx.storyPlan),
     ...(conceptVisuals ? { conceptVisuals } : {}),
     ...(conceptPeopleQuoted ? { conceptPeople: conceptPeopleQuoted } : {}),
   });
@@ -347,6 +354,7 @@ export async function worldBuilderAgent(
       ? providerCall(
           provider,
           WORLD_BUILDER_SYSTEM +
+            conceptRequirementsDirective(ctx.contract) +
             castSystemDirective(ctx.cast ?? []) +
             conceptVisualsDirective(ctx.conceptVisuals) +
             conceptPeopleDirective(people),
@@ -417,6 +425,7 @@ export async function directorAgent(
   // rejected the first one for a 50-segment piece.
   const payloadFor = (window: readonly number[]) => ({
     project: planningProject(project),
+    conceptRequirements: conceptRequirementsPayload(ctx.contract),
     selectedDirection: directionOf(ctx.selectedVariant),
     cast: planningCast(ctx.cast ?? []),
     storyPlan: storyPlanForWindow(ctx.storyPlan, window),
@@ -429,8 +438,9 @@ export async function directorAgent(
     DIRECTOR_SYSTEM +
     directorDialogueDirective(project) +
     explicitnessDirective(project, "plan") +
+    conceptRequirementsDirective(ctx.contract) +
     castSystemDirective(ctx.cast ?? []) +
-    precedenceDirective(ctx.cast ?? [], ctx.plans) +
+    precedenceDirective(ctx.cast ?? [], ctx.plans, ctx.contract) +
     // In `base`, not appended after, so every continuation carries it too —
     // the windows are where restating is easiest, since the beat is right there.
     dontRestateDirective(
@@ -501,6 +511,7 @@ export async function cinematographerAgent(
   // rode on every request here as well, on top of the whole arc.
   const payloadFor = (window: readonly number[]) => ({
     project: planningProject(project),
+    conceptRequirements: conceptRequirementsPayload(ctx.contract),
     selectedDirection: directionOf(ctx.selectedVariant),
     storyPlan: storyPlanForWindow(ctx.storyPlan, window),
     plans: planningPayloadForSegments(ctx.plans, window),
@@ -511,7 +522,8 @@ export async function cinematographerAgent(
   const base =
     CINEMATOGRAPHER_SYSTEM +
     cameraContinuityDirective(project) +
-    precedenceDirective(ctx.cast ?? [], ctx.plans) +
+    conceptRequirementsDirective(ctx.contract) +
+    precedenceDirective(ctx.cast ?? [], ctx.plans, ctx.contract) +
     dontRestateDirective("the shot that covers it — size, lens, height and movement");
   const system =
     base +
@@ -566,9 +578,10 @@ export async function artDirectorAgent(
   const conceptVisuals = conceptVisualsPayload(ctx.conceptVisuals);
   const user = JSON.stringify({
     project: planningProject(project),
+    conceptRequirements: conceptRequirementsPayload(ctx.contract),
     selectedDirection: directionOf(ctx.selectedVariant),
     cast: planningCast(ctx.cast ?? []),
-    storyPlan: ctx.storyPlan,
+    storyPlan: storyPlanForModel(ctx.storyPlan),
     plans: planningPayloadOutline(ctx.plans),
     ...(conceptVisuals ? { conceptVisuals } : {}),
   });
@@ -585,8 +598,9 @@ export async function artDirectorAgent(
       ? providerCall(
           provider,
           ART_DIRECTOR_SYSTEM +
+            conceptRequirementsDirective(ctx.contract) +
             castSystemDirective(ctx.cast ?? []) +
-            precedenceDirective(ctx.cast ?? [], ctx.plans) +
+            precedenceDirective(ctx.cast ?? [], ctx.plans, ctx.contract) +
             conceptVisualsDirective(ctx.conceptVisuals),
           user,
           artDirectionPlanSchema,

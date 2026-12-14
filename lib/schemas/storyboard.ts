@@ -8,6 +8,7 @@ import { sceneAttemptSchema, scenePreviewSchema } from "@/lib/schemas/generation
 import { assemblySchema } from "@/lib/schemas/assembly";
 import { artifactExecutionSchema } from "@/lib/schemas/provenance";
 import { sceneChecksSchema } from "@/lib/schemas/scene-check";
+import { conceptContractSchema, conceptOriginSchema } from "@/lib/schemas/concept-contract";
 import {
   artDirectionPlanSchema,
   cinematographyPlanSchema,
@@ -338,6 +339,17 @@ export const projectRecordSchema = z.object({
    * `lib/agents/concept-fidelity.ts`.
    */
   conceptFidelity: conceptFidelitySchema.optional(),
+  /**
+   * The concept as typed at creation, before any AI expansion was accepted.
+   * Absent on projects created before it was recorded. On the record rather
+   * than the project so it never rides along to a planning agent.
+   */
+  conceptOrigin: conceptOriginSchema.optional(),
+  /**
+   * The user's requirements, which every stage is held to once approved
+   * (SPEC-013). Absent until extracted; a draft constrains nothing.
+   */
+  conceptContract: conceptContractSchema.optional(),
   worldBible: worldBibleSchema.optional(),
   directorialPlan: directorialPlanSchema.optional(),
   cinematographyPlan: cinematographyPlanSchema.optional(),

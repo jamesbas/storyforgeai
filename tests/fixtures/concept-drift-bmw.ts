@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import type { ZodType, ZodTypeDef } from "zod";
 import { computeSegmentation } from "@/lib/duration";
 import type { GenerateOptions, PlanningProvider } from "@/lib/agents/llm/provider";
+import { conceptContractSchema, type ConceptContract } from "@/lib/schemas/concept-contract";
 import { projectSchema, type Project } from "@/lib/schemas/project";
 import { sceneDraftSchema, sceneSchema, type Scene, type SceneDraft } from "@/lib/schemas/storyboard";
 import type { WorldBible } from "@/lib/schemas/canvas";
@@ -45,6 +47,47 @@ export const REQUIREMENTS: Record<RequirementId, { statement: string; evidence: 
 /** The requirement ids whose evidence appears in `text`, in id order. */
 export function requirementsIn(text: string): RequirementId[] {
   return REQUIREMENT_IDS.filter((id) => REQUIREMENTS[id].evidence.test(text));
+}
+
+/**
+ * The SPEC-013 example contract for this concept: three of its requirements,
+ * quoted from it, with the entities they name. Approved and strict unless told
+ * otherwise.
+ */
+export function bmwContract(overrides: Partial<ConceptContract> = {}): ConceptContract {
+  return conceptContractSchema.parse({
+    version: 1,
+    revision: 1,
+    originalConcept: BMW_CONCEPT,
+    originalConceptHash: createHash("sha256").update(BMW_CONCEPT, "utf8").digest("hex"),
+    adherence: "strict",
+    approval: "approved",
+    approvedAt: "2026-12-13T00:00:00.000Z",
+    entities: [
+      { id: "park-1", kind: "location", label: "the city park" },
+      { id: "lot-1", kind: "location", label: "the park's parking area", aliases: ["parking area"], parentId: "park-1" },
+      { id: "car-1", kind: "vehicle", label: "the couple's BMW", aliases: ["BMW"], parentId: "lot-1", attributes: { roof: "fixed" } },
+      { id: "couple", kind: "group", label: "the husband and wife", aliases: ["husband", "wife"] },
+    ],
+    requirements: [
+      {
+        id: "R01", kind: "entity", statement: "The car is a BMW.", strength: "hard",
+        source: { kind: "original_concept", quote: "their parked BMW" }, entityIds: ["car-1"],
+      },
+      {
+        id: "R03", kind: "relationship", statement: "The husband and wife stay seated inside the car.",
+        strength: "hard",
+        source: { kind: "original_concept", quote: "both of them stay seated inside the car the whole time" },
+        relation: { subject: "couple", predicate: "seated_in", object: "car-1" },
+      },
+      {
+        id: "R05", kind: "state", statement: "The car's roof, doors and pillars stay intact.",
+        strength: "soft", source: { kind: "original_concept", quote: "its roof, doors and pillars stay intact" },
+        entityIds: ["car-1"], segments: [1],
+      },
+    ],
+    ...overrides,
+  });
 }
 
 export function bmwProject(overrides: Partial<Project> = {}): Project {
@@ -236,6 +279,10 @@ export type AgentLabel =
   | "video_prompt"
   | "scene_check"
   | "qc"
+  | "world_builder"
+  | "director"
+  | "cinematographer"
+  | "art_director"
   | "other";
 
 const AGENT_PREFIXES: readonly (readonly [string, AgentLabel])[] = [
@@ -247,6 +294,10 @@ const AGENT_PREFIXES: readonly (readonly [string, AgentLabel])[] = [
   ["You are the Video Prompt Agent", "video_prompt"],
   ["You are the Scene Check reviewer", "scene_check"],
   ["You are the QC Agent", "qc"],
+  ["You are the World Builder Agent", "world_builder"],
+  ["You are the Director Agent", "director"],
+  ["You are the Cinematographer Agent", "cinematographer"],
+  ["You are the Art Director Agent", "art_director"],
 ];
 
 export type RecordedCall = {

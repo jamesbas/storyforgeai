@@ -12,6 +12,7 @@ import {
   withConceptPeople,
 } from "@/lib/agents/concept-people";
 import { planningCast, planningProject, precedenceDirective } from "@/lib/agents/creative-context";
+import { conceptRequirementsDirective, conceptRequirementsPayload } from "@/lib/agents/concept-requirements";
 import { planningPayloadOutline } from "@/lib/agents/segment-windows";
 import { executeArtifact, providerCall } from "@/lib/agents/provenance";
 import { BUILDER_VERSION, PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
@@ -46,6 +47,7 @@ export async function visualBibleAgent(
   const conceptPeopleQuoted = conceptPeoplePayload(people);
   const user = JSON.stringify({
     project: planningProject(ctx.project),
+    conceptRequirements: conceptRequirementsPayload(ctx.contract),
     brief: ctx.brief,
     cast: planningCast(cast),
     plans: planningPayloadOutline(ctx.plans),
@@ -54,8 +56,9 @@ export async function visualBibleAgent(
   });
   const system =
     VISUAL_BIBLE_SYSTEM +
+    conceptRequirementsDirective(ctx.contract) +
     castSystemDirective(cast) +
-    precedenceDirective(cast, ctx.plans) +
+    precedenceDirective(cast, ctx.plans, ctx.contract) +
     conceptVisualsDirective(ctx.conceptVisuals) +
     conceptPeopleDirective(people);
 

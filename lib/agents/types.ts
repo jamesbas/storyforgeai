@@ -2,6 +2,7 @@ import type { Project } from "@/lib/schemas/project";
 import type { ConceptVisuals, CreativeBrief, StoryPlan, VisualBible } from "@/lib/schemas/agents";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
 import type { CreativeVariant } from "@/lib/schemas/canvas";
+import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import type { Character } from "@/lib/schemas/character";
 import type { WardrobeChange } from "@/lib/schemas/wardrobe";
 import type { CreativePlans } from "@/lib/agents/creative-context";
@@ -25,6 +26,11 @@ export type AgentContext = {
    * the canvas agents are run on demand, so a project may have none of them.
    */
   plans?: CreativePlans;
+  /**
+   * The project's Concept Contract. Only an approved one binds anything; the
+   * helpers in `concept-requirements.ts` ignore a draft.
+   */
+  contract?: ConceptContract;
   brief?: CreativeBrief;
   storyPlan?: StoryPlan;
   visualBible?: VisualBible;
@@ -71,6 +77,8 @@ export type OrchestratorDeps = {
   selectedVariant?: CreativeVariant;
   cast?: Character[];
   plans?: CreativePlans;
+  /** The project's Concept Contract; see `AgentContext.contract`. */
+  contract?: ConceptContract;
   /** A previously generated arc, reused rather than paid for again. */
   storyPlan?: StoryPlan;
   /** What the project's reference images showed, resolved by the caller. */

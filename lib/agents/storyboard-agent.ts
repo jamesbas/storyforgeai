@@ -6,6 +6,7 @@ import { seamDirective } from "@/lib/agents/continuity";
 import { creativeModeDirective } from "@/lib/agents/look";
 import { explicitnessDirective } from "@/lib/agents/explicitness";
 import { planningCast, planningProject, precedenceDirective, splitPlansForSegments } from "@/lib/agents/creative-context";
+import { conceptRequirementsDirective, conceptRequirementsPayload } from "@/lib/agents/concept-requirements";
 import { castWardrobeAfter } from "@/lib/agents/wardrobe";
 import { revealUnstated, VISIBLE_RESULT_DIRECTIVE } from "@/lib/agents/clothing-wording";
 import { composeExecution, executeArtifact, providerCall } from "@/lib/agents/provenance";
@@ -314,8 +315,9 @@ export async function storyboardAgent(
     creativeModeDirective(ctx.project) +
     explicitnessDirective(ctx.project, "plan") +
     seamDirective(ctx.project) +
+    conceptRequirementsDirective(ctx.contract) +
     castSystemDirective(cast) +
-    precedenceDirective(cast, ctx.plans) +
+    precedenceDirective(cast, ctx.plans, ctx.contract) +
     BATCH_INSTRUCTIONS_POINTER;
 
   const fallbackDrafts = built();
@@ -333,6 +335,8 @@ export async function storyboardAgent(
   // exact bytes. Built once so nothing can make one batch's copy differ.
   const sharedPayload = {
     project: planningProject(ctx.project),
+    // Project-wide, so it belongs in the prefix every batch shares.
+    conceptRequirements: conceptRequirementsPayload(ctx.contract),
     brief,
     visualBible,
     plans: splitPlansForSegments(ctx.plans, []).shared,

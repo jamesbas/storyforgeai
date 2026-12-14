@@ -23,6 +23,8 @@ import {
   writtenBefore,
 } from "@/lib/agents/segment-windows";
 import { planningProject } from "@/lib/agents/creative-context";
+import { conceptRequirementsDirective, conceptRequirementsPayload } from "@/lib/agents/concept-requirements";
+import { arcInputsOf } from "@/lib/agents/arc-inputs";
 import { VISIBLE_RESULT_DIRECTIVE } from "@/lib/agents/clothing-wording";
 import { BUILDER_VERSION, PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
 import { logEvent } from "@/lib/telemetry";
@@ -343,7 +345,11 @@ export async function storyArchitectAgent(
   ctx: AgentContext,
   provider: PlanningProvider | null,
 ): Promise<StoryPlan> {
-  const payload = { project: planningProject(ctx.project), brief: ctx.brief };
+  const payload = {
+    project: planningProject(ctx.project),
+    conceptRequirements: conceptRequirementsPayload(ctx.contract),
+    brief: ctx.brief,
+  };
   const user = JSON.stringify(payload);
   const climax = climaxPlanOf(ctx.project);
   const base =
@@ -353,7 +359,10 @@ export async function storyArchitectAgent(
     // that ends at the moment it becomes explicit has already decided
     // the piece is coy, and no downstream agent can restore an event
     // that was never in the plan.
-    explicitnessDirective(ctx.project, "plan");
+    explicitnessDirective(ctx.project, "plan") +
+    // An event the arc leaves out cannot be put back by any later agent, so
+    // the requirements are stated here before anywhere else.
+    conceptRequirementsDirective(ctx.contract);
   // The continuations inherit the arc's rules but not its opening instruction:
   // being told to write segments 1 to 8 while being asked for 17 to 24 is a
   // contradiction, and the model resolves it by renumbering.
@@ -436,7 +445,7 @@ export async function storyArchitectAgent(
       ? { continuedSegments: fitContinuations(value.continuedSegments, ctx.project.segmentCount) }
       : {}),
     ...(climaxSegment !== undefined ? { climaxSegment } : {}),
-    writtenAgainst: writtenAgainstOf(ctx.project),
+    writtenAgainst: { ...writtenAgainstOf(ctx.project), ...arcInputsOf(ctx) },
   };
 }
 

@@ -299,6 +299,39 @@ describe("the Story Architect card", () => {
 
     await waitFor(() => expect(screen.getByTestId("arc-beats")).toBeTruthy());
     expect(screen.queryByTestId("arc-climax-stale")).toBeNull();
+    // Written before the direction was recorded: nothing says which it was for.
+    expect(screen.queryByTestId("arc-inputs-stale")).toBeNull();
+  });
+
+  it("says when the arc was planned for another direction, and what will happen to it", async () => {
+    const record = {
+      ...withArc(),
+      selectedVariantId: "v2",
+      storyPlan: { ...withArc().storyPlan!, writtenAgainst: { selectedVariantId: "v1" } },
+    } as ProjectRecord;
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(record)));
+    render(<AgenticCanvas projectId="p1" />);
+
+    await waitFor(() => expect(screen.getByTestId("arc-inputs-stale")).toBeTruthy());
+    const note = screen.getByTestId("arc-inputs-stale").textContent;
+    expect(note).toContain("for a different creative direction");
+    expect(note).toContain("rewrites it first");
+  });
+
+  it("says an edited arc planned for another direction is kept until regenerated", async () => {
+    const record = {
+      ...withArc(undefined, [execution("story_plan", "2026-12-13T10:00:00.000Z")]),
+      selectedVariantId: "v2",
+      storyPlan: { ...withArc().storyPlan!, writtenAgainst: { selectedVariantId: "v1" } },
+      history: [{ at: "2026-12-13T11:00:00.000Z", action: "story_plan.edited" }],
+    } as ProjectRecord;
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(record)));
+    render(<AgenticCanvas projectId="p1" />);
+
+    await waitFor(() => expect(screen.getByTestId("arc-inputs-stale")).toBeTruthy());
+    expect(screen.getByTestId("arc-inputs-stale").textContent).toContain(
+      "kept as it is until you regenerate it",
+    );
   });
 
   const withClimax = (climaxSegment: number, length = 15): ProjectRecord =>

@@ -5,6 +5,8 @@ import type {
   WorldBible,
 } from "@/lib/schemas/canvas";
 import type { Character } from "@/lib/schemas/character";
+import type { ConceptContract } from "@/lib/schemas/concept-contract";
+import { conceptRequirementsPayload } from "@/lib/agents/concept-requirements";
 
 /**
  * Threads the Agentic Canvas plans into the storyboard pipeline.
@@ -176,17 +178,22 @@ export function sceneCreativeSlice(
  * while a pinned library character specifies another. Without a stated order the
  * model resolves it differently on every scene, which is exactly the drift the
  * plans were meant to prevent. A pinned character is the strongest explicit
- * signal of user intent, so it wins outright.
+ * signal of user intent, so it wins outright — except over requirements the
+ * user approved in a Concept Contract, which are stronger still.
  */
 export function precedenceDirective(
   cast: readonly Character[],
   plans: CreativePlans | undefined,
+  contract?: ConceptContract,
 ): string {
   if (!hasCreativePlans(plans)) return "";
-  const order = cast.length
+  const plansOrder = cast.length
     ? "the pinned character library, then the Visual Bible, then the Art Direction, " +
       "Cinematography and World Bible plans"
     : "the Visual Bible, then the Art Direction, Cinematography and World Bible plans";
+  const order = conceptRequirementsPayload(contract)
+    ? `the approved conceptRequirements, then ${plansOrder}`
+    : plansOrder;
   return (
     " Additional approved plans are supplied in the user message. Follow them. " +
     `Where two sources conflict, obey them in this order: ${order}. ` +

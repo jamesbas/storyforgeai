@@ -550,8 +550,7 @@ can convey anger or love."*
 
 **Why it matters here.** `artDirectionPlan` reaches the Storyboard Agent whole, as one of the plans
 every batch shares, so its choices shape every scene card. The render-prompt agents do not receive
-it, and nothing appends it to a render prompt — although the Art Director's system prompt still
-tells it that the production design summary is appended to every prompt. Vague adjectives here are
+it, and nothing appends it to a render prompt. Vague adjectives here are
 multiplied across every card. A colour script is also the natural fit for a storyboard already
 divided into ordered segments.
 
@@ -592,8 +591,8 @@ disappear"* — and they matter because they *"affect the audience's suspension 
 Every scene is generated independently, out of order, by a model with no memory of the last one —
 the extreme case of the problem a script supervisor exists to solve. The bible should therefore be
 weighted towards *checkable physical facts*, not lore. `forbiddenContradictions` reach the planning
-agents as part of the World Bible; they are not appended to any render or negative prompt, although
-the prompt below still tells the World Builder that they are.
+agents as part of the World Bible; they are not appended to any render or negative prompt, so each
+should read as a rule a planner can check a scene against.
 
 > You are the World Builder Agent. Create a World Bible for the selected creative direction. Define
 > the universe, story rules, recurring locations, character relationships, motifs, visual anchors,
@@ -611,8 +610,8 @@ the prompt below still tells the World Builder that they are.
 > Visual anchors must be concrete and repeatable: a specific object, colour, texture or light source
 > that can recur across scenes and bind them together.
 >
-> Forbidden contradictions are used directly as negative prompts. Write each as a short noun phrase
-> naming what must never appear, not as a sentence about what should be true.
+> Forbidden contradictions are read by the agents that plan the scenes, so state each as a short,
+> checkable rule naming what must never happen or appear.
 
 ### 5.4 Director
 

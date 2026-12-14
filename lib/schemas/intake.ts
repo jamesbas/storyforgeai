@@ -41,6 +41,18 @@ const aftermathField = z.number().int().min(0).max(MAX_AFTERMATH_SCENES);
  */
 export const createProjectSchema = z.object({
   concept: conceptField,
+  /**
+   * What was in the concept box before an Expand with AI suggestion replaced
+   * it. Sent only when one was accepted; absent means `concept` is the user's
+   * own text. May be blank: a concept written from images alone had none.
+   */
+  typedConcept: z
+    .string()
+    .max(
+      MAX_CONCEPT_CHARACTERS,
+      `concept is limited to ${MAX_CONCEPT_CHARACTERS.toLocaleString("en-GB")} characters`,
+    )
+    .optional(),
   requestedDurationSeconds: z.number().int().positive().max(3600),
   /** Clip length. Shorter segments mean more scenes for the same runtime. */
   segmentSeconds: z

@@ -8,6 +8,7 @@ import {
   listProjects,
 } from "@/lib/services/project-service";
 import { buildStoryboardExport } from "@/lib/export/serialize";
+import { conceptContractSchema } from "@/lib/schemas/concept-contract";
 import { MockWangpClient } from "@/lib/wangp/mock-client";
 import { setWangpClient } from "@/lib/wangp/factory";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
@@ -80,6 +81,19 @@ describe("importing a full project record", () => {
 
     expect(second.project.id).not.toBe(first.project.id);
     expect(second.project.title).toMatch(/\(restored 2\)$/);
+  });
+
+  it("restores the typed concept and the concept contract", async () => {
+    const source = await seeded("A ferryman waits for the fog to lift.");
+    const conceptContract = conceptContractSchema.parse({
+      version: 1, revision: 1, adherence: "strict", approval: "draft",
+      originalConcept: source.conceptOrigin!.typed, originalConceptHash: source.conceptOrigin!.typedHash,
+    });
+    const { project } = await importProject({ ...source, conceptContract });
+    const restored = await getProjectRecord(project.id);
+
+    expect(restored.conceptOrigin).toEqual(source.conceptOrigin);
+    expect(restored.conceptContract).toEqual(conceptContract);
   });
 });
 

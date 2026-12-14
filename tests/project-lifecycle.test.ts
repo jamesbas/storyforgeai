@@ -11,6 +11,8 @@ import { generateSceneMedia } from "@/lib/services/media-service";
 import { MockWangpClient } from "@/lib/wangp/mock-client";
 import { setWangpClient } from "@/lib/wangp/factory";
 import { config } from "@/lib/config";
+import { repository } from "@/lib/db/store";
+import { conceptContractSchema } from "@/lib/schemas/concept-contract";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 
 /**
@@ -187,5 +189,25 @@ describe("copying", () => {
 
     expect(copied.history?.[0]?.action).toBe("project.copied");
     expect(copied.history?.[0]?.detail).toBe(source.project.title);
+  });
+
+  /** The copy has the same concept, so the same words were typed and the same requirements hold. */
+  it("carries the typed concept and the concept contract across", async () => {
+    const created = await createProject({
+      concept: "A keeper argues with his daughter about leaving the island.",
+      typedConcept: "A keeper and his daughter argue.",
+      requestedDurationSeconds: 40,
+    });
+    const record = await getProjectRecord(created.id);
+    const conceptContract = conceptContractSchema.parse({
+      version: 1, revision: 1, adherence: "strict", approval: "draft",
+      originalConcept: record.conceptOrigin!.typed, originalConceptHash: record.conceptOrigin!.typedHash,
+    });
+    await repository.update(created.id, { ...record, conceptContract });
+
+    const copied = await getProjectRecord((await duplicateProject(created.id)).id);
+
+    expect(copied.conceptOrigin).toEqual(record.conceptOrigin);
+    expect(copied.conceptContract).toEqual(conceptContract);
   });
 });

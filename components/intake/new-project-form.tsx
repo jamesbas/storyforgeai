@@ -92,6 +92,9 @@ function describeDefaults(defaults: GenerationDefaults): string | null {
 
 export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormProps) {
   const [concept, setConcept] = useState("");
+  // What the box held before the first accepted Expand with AI suggestion
+  // replaced it. Null while the concept is entirely the user's own text.
+  const [typedConcept, setTypedConcept] = useState<string | null>(null);
   const [climax, setClimax] = useState("");
   const [aftermathScenes, setAftermathScenes] = useState<number | undefined>(undefined);
   const [references, setReferences] = useState<File[]>([]);
@@ -225,6 +228,7 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
     await onSubmit(
       {
         concept,
+        ...(typedConcept !== null ? { typedConcept } : {}),
         requestedDurationSeconds: Number(duration),
         segmentSeconds: Number(segmentSeconds),
         aspectRatio,
@@ -354,7 +358,11 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
           name="concept"
           required
           value={concept}
-          onChange={(e) => setConcept(e.target.value)}
+          onChange={(e) => {
+            setConcept(e.target.value);
+            // Clearing the box is starting again: what comes next is typed.
+            if (e.target.value.trim() === "") setTypedConcept(null);
+          }}
           rows={4}
           placeholder="A short film about a lighthouse keeper who befriends a storm."
           className={`mt-1 w-full ${field}`}
@@ -396,6 +404,9 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
               <button
                 type="button"
                 onClick={() => {
+                  // Only the first acceptance records it: expanding an
+                  // expansion leaves the user's own words where they were.
+                  setTypedConcept((current) => current ?? concept);
                   setConcept(suggestion);
                   setSuggestion(null);
                   setEnhanceStatus("Concept replaced. Edit it freely before creating.");

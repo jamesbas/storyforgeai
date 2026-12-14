@@ -166,14 +166,30 @@ export function arcOutline(
   return outline;
 }
 
+/**
+ * A story plan as a model is shown it: without `writtenAgainst`, which records
+ * the settings and selections the arc was written for. That is bookkeeping for
+ * staleness checks — a direction id or a contract revision tells a model
+ * nothing, and its schema comment promises it is never asked of one.
+ */
+export function storyPlanForModel<T extends object>(
+  plan: T | undefined,
+): Omit<T, "writtenAgainst"> | undefined {
+  if (!plan) return undefined;
+  const { writtenAgainst: _bookkeeping, ...rest } = plan as T & { writtenAgainst?: unknown };
+  return rest;
+}
+
 /** A story plan with its beats replaced by the window's outline. */
 export function storyPlanForWindow<T extends { segmentBeats: string[] }>(
   plan: T | undefined,
   window: readonly number[],
-): (Omit<T, "segmentBeats"> & { segmentBeatsOutline: Record<string, string> }) | undefined {
-  if (!plan) return undefined;
-  const { segmentBeats, ...rest } = plan;
-  return { ...rest, segmentBeatsOutline: arcOutline(segmentBeats, window) };
+): (Omit<T, "segmentBeats" | "writtenAgainst"> & { segmentBeatsOutline: Record<string, string> }) | undefined {
+  const shown = storyPlanForModel(plan);
+  if (!plan || !shown) return undefined;
+  const { segmentBeats: _beats, ...rest } = shown as Omit<T, "writtenAgainst"> & { segmentBeats: string[] };
+  return { ...rest, segmentBeatsOutline: arcOutline(plan.segmentBeats, window) } as
+    Omit<T, "segmentBeats" | "writtenAgainst"> & { segmentBeatsOutline: Record<string, string> };
 }
 
 /**

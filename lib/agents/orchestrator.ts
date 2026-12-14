@@ -40,6 +40,7 @@ export async function runStoryboardOrchestrator(
     selectedVariant: deps.selectedVariant,
     cast: deps.cast ?? [],
     plans: deps.plans,
+    contract: deps.contract,
     conceptVisuals: deps.conceptVisuals,
     onExecution: deps.onExecution,
     correlationId: deps.correlationId,

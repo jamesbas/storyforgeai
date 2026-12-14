@@ -13,10 +13,14 @@ export const PROMPT_VERSIONS = {
   // change, and a chosen aftermath count replaces the automatic budget.
   // v4: beats say what a lowered or removed garment leaves visible, and keep
   // garments where the pose allows.
-  storyArchitect: "story-architect-v4",
+  // v5: an approved Concept Contract's requirements are supplied and stated
+  // as the highest authority; the arc records the direction and contract
+  // revision it was written for.
+  storyArchitect: "story-architect-v5",
   // v3: the concept's stated skin tone or ethnicity for people outside the cast
   // is quoted, required in their descriptions, and asked for again when dropped.
-  visualBible: "visual-bible-v3",
+  // v4: approved concept requirements are supplied and outrank every plan.
+  visualBible: "visual-bible-v4",
   // v2: each batch is handed the wardrobe as it stands after the changes
   // declared so far, and the undressing case is stated as a requirement.
   // v5: wardrobe states say what is now bare, not only where the garment went.
@@ -27,7 +31,9 @@ export const PROMPT_VERSIONS = {
   // card with someone on screen to that mode.
   // v8: per-batch instructions move from the system prompt to the end of the
   // user message (batchInstructions), behind the material every batch shares.
-  storyboard: "storyboard-v8",
+  // v9: approved concept requirements ride in the shared prefix and outrank
+  // every plan.
+  storyboard: "storyboard-v9",
   // v10: Krea 2 is told its published prompting rules — natural-language
   // paragraph, bound attributes, concrete light and materials, quoted lettering,
   // no quality tags or weighting syntax, and a short task-specific negative.
@@ -53,13 +59,21 @@ export const PROMPT_VERSIONS = {
   variants: "variants-v2",
   // v2: the concept's stated skin tone or ethnicity for people outside the cast
   // is quoted and required wherever they are described.
-  worldBible: "world-bible-v2",
+  // v3: forbidden contradictions are described as rules the planners read, not
+  // as negative prompts (nothing appends them to one); approved concept
+  // requirements are supplied and outrank every plan.
+  worldBible: "world-bible-v3",
   // v2: with dialogue on, each scene intent says whether it is carried by
   // conversation, a brief line or silence.
   // v3: a chosen dialogue depth is stated instead of asking per scene.
-  director: "director-v3",
-  cinematographer: "cinematographer-v1",
-  artDirector: "art-director-v1",
+  // v4: approved concept requirements are supplied and outrank every plan.
+  director: "director-v4",
+  // v2: approved concept requirements are supplied and outrank every plan.
+  cinematographer: "cinematographer-v2",
+  // v2: the production design summary is no longer described as appended to
+  // every render prompt (nothing appends it); approved concept requirements
+  // are supplied and outrank every plan.
+  artDirector: "art-director-v2",
   audio: "audio-v1",
   // v2: handed the appearance of everyone in the scene and the previous scene,
   // both of which it was already asked to judge against.

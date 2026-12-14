@@ -115,11 +115,13 @@ describe("the instruction each canvas agent carries", () => {
   });
 
   /**
-   * `forbiddenContradictions` are fed straight into negative prompts, where a
-   * sentence about what should be true is worse than useless.
+   * `forbiddenContradictions` reach the planning agents as World Bible rules.
+   * Nothing appends them to a negative prompt, so the World Builder must not be
+   * told that something does.
    */
   it("tells the World Builder how its contradictions will be used", () => {
-    expect(WORLD_BUILDER_SYSTEM).toMatch(/used directly as negative prompts/);
+    expect(WORLD_BUILDER_SYSTEM).toMatch(/read by the agents that plan the scenes/);
+    expect(WORLD_BUILDER_SYSTEM).not.toMatch(/negative prompt/);
   });
 });
 
@@ -241,12 +243,14 @@ describe("what each canvas agent is shown", () => {
   });
 
   /**
-   * `productionDesign` is appended to every image and video prompt, so the
-   * colour script gets its own field rather than being folded into it.
+   * The colour script gets its own field rather than being folded into
+   * `productionDesign`, which is kept short because every planner reads it.
+   * Nothing appends either to a render prompt, and the prompt no longer says so.
    */
-  it("keeps the colour script out of the string that rides on every prompt", () => {
+  it("keeps the colour script out of the production design summary", () => {
     expect(ART_DIRECTOR_SYSTEM).toMatch(/Put all of that in colorScript, never in productionDesign/);
     expect(ART_DIRECTOR_SYSTEM).toMatch(/two or three sentences/);
+    expect(ART_DIRECTOR_SYSTEM).not.toMatch(/appended to every/);
   });
 });
 

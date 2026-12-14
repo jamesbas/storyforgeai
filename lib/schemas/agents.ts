@@ -185,6 +185,14 @@ export const storyPlanSchema = z.object({
     z.object({
       climax: maybe(z.string()),
       aftermathScenes: maybe(z.number().int()),
+      /**
+       * The creative direction selected when the arc was written, null when
+       * none was. Absent on arcs written before it was recorded, which are
+       * never judged stale on it. Not `maybe`: that would fold the null away.
+       */
+      selectedVariantId: z.string().nullable().optional(),
+      /** The approved Concept Contract revision the arc was planned to, if any. */
+      contractRevision: maybe(z.number().int()),
     }),
   ),
 });

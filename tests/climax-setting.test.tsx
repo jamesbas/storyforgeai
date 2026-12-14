@@ -171,6 +171,8 @@ describe("an arc written to the user's climax", () => {
     expect(plan.writtenAgainst).toEqual({
       climax: "Marcus drops Dale with one punch",
       aftermathScenes: 1,
+      // No direction was selected; recorded so choosing one later shows as a change.
+      selectedVariantId: null,
     });
     expect(arcPredatesClimax(withClimax, plan)).toBe(false);
   });

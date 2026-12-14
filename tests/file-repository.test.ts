@@ -74,6 +74,23 @@ describe("file-backed project repository", () => {
     expect(await second.list()).toHaveLength(1);
   });
 
+  it("keeps the typed concept and the concept contract across a restart", async () => {
+    const { make } = await repositoryInTempDir();
+    const conceptOrigin = {
+      typed: "A courier crosses a city.", typedHash: "hash", recordedAt: "2026-12-13T00:00:00.000Z",
+    };
+    const conceptContract = {
+      version: 1 as const, revision: 1, adherence: "strict" as const, approval: "draft" as const,
+      originalConcept: conceptOrigin.typed, originalConceptHash: conceptOrigin.typedHash,
+      requirements: [], entities: [],
+    };
+    await make().create({ ...record("proj-1", "Flooded City"), conceptOrigin, conceptContract });
+
+    const loaded = await make().get("proj-1");
+    expect(loaded?.conceptOrigin).toEqual(conceptOrigin);
+    expect(loaded?.conceptContract).toEqual(conceptContract);
+  });
+
   it("writes one document per project beside its media", async () => {
     const { dir, make } = await repositoryInTempDir();
     const repo = make();

@@ -15,6 +15,7 @@ import { shotPlanIssues } from "@/lib/media/seam";
 import { repeatedBeats, echoedEntries } from "@/lib/agents/arc-repetition";
 import { aftermathOverrun, denouementBudget } from "@/lib/agents/beat-budget";
 import { arcPredatesClimax } from "@/lib/agents/climax";
+import { arcEditedByHand, arcInputChanges } from "@/lib/agents/arc-inputs";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { CanvasRunEntry } from "@/lib/services/canvas-queue";
 
@@ -421,6 +422,14 @@ export function AgenticCanvas({ projectId }: { projectId: string }) {
   const arcOverrun = aftermathOverrun(arcClimax, arcSegments || undefined, chosenAftermath);
   // The arc was planned towards a climax the user has since named or changed.
   const arcClimaxStale = record ? arcPredatesClimax(record.project, record.storyPlan) : false;
+  // Or for a direction or requirements the user has since changed. Unlike the
+  // climax, the storyboard rewrites such an arc itself unless it was edited.
+  const arcInputsStale = record ? arcInputChanges(record) : [];
+  const arcStaleBecause = [
+    ...(arcInputsStale.includes("direction") ? ["for a different creative direction"] : []),
+    ...(arcInputsStale.includes("requirements") ? ["before your concept requirements last changed"] : []),
+  ].join(", and ");
+  const arcEdited = record ? arcEditedByHand(record) : false;
   // An intent that is its beat in other words is worse than a missing one: the
   // prompts built from it spend attention on words the storyboard already had.
   const restatedIntents = echoedEntries(
@@ -725,6 +734,19 @@ export function AgenticCanvas({ projectId }: { projectId: string }) {
                       The climax settings in Project Settings have changed since this arc was
                       written, so it builds towards a climax you no longer asked for. Regenerate
                       the arc to plan it towards the new one.
+                    </div>
+                  ) : null}
+                  {arcStaleBecause ? (
+                    <div
+                      data-testid="arc-inputs-stale"
+                      className="mt-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200/90"
+                    >
+                      This arc was written {arcStaleBecause}, so it plans a story you have since
+                      changed.{" "}
+                      {arcEdited
+                        ? "You edited its beats, so it is kept as it is until you regenerate it."
+                        : "Regenerate the arc, or generate the storyboard, which rewrites it first " +
+                          "when a planning model is configured."}
                     </div>
                   ) : null}
                   {staleAfterArc.length ? (

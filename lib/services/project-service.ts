@@ -75,6 +75,8 @@ import { audioDirectorAgent } from "@/lib/agents/audio-agents";
 import type { AudioSceneRef } from "@/lib/agents/mock-audio";
 import { buildAnimaticPlan } from "@/lib/agents/mock-audio";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
+import { conceptOriginFor } from "@/lib/services/concept-contract-service";
+import { arcEditedByHand, arcInputChanges } from "@/lib/agents/arc-inputs";
 import { attachScenePrompts, type PromptPass } from "@/lib/agents/prompt-agents";
 import { resolveProjectCast } from "@/lib/services/character-service";
 import { trackAgentRun } from "@/lib/services/agent-runs";
@@ -174,7 +176,10 @@ export async function createProject(raw: unknown): Promise<Project> {
     updatedAt: now,
   };
 
-  await repository.create({ project });
+  await repository.create({
+    project,
+    conceptOrigin: conceptOriginFor(input.typedConcept ?? input.concept, now),
+  });
   logEvent("project.created", {
     id: project.id,
     segmentCount: seg.segmentCount,
@@ -415,6 +420,9 @@ export async function duplicateProject(id: string): Promise<Project> {
     selectedVariantId: source.selectedVariantId,
     worldBible: source.worldBible,
     conceptVisuals: source.conceptVisuals,
+    // Same concept, so the same words were typed and the same requirements hold.
+    conceptOrigin: source.conceptOrigin,
+    conceptContract: source.conceptContract,
     directorialPlan: source.directorialPlan,
     cinematographyPlan: source.cinematographyPlan,
     artDirectionPlan: source.artDirectionPlan,
@@ -704,6 +712,7 @@ export async function generateStoryboard(
       selectedVariant,
       cast,
       plans,
+      contract: record.conceptContract,
       // Withheld when the stored arc came from the builder, so the orchestrator
       // writes a real one rather than building 24 cards on template beats.
       storyPlan: storyPlanNeedsWriting(record, Boolean(getPlanningProvider()))
@@ -1563,13 +1572,10 @@ export function storyPlanNeedsWriting(record: ProjectRecord, hasProvider: boolea
   if (!hasProvider) return false;
   // Edited by hand since it was last written: whatever wrote it, the beats are
   // now the user's, and replacing them silently would discard their work.
-  const writtenAt = latestExecution(record.executions, "story_plan")?.finishedAt;
-  const editedAt = (record.history ?? [])
-    .filter((entry) => entry.action === "story_plan.edited")
-    .map((entry) => entry.at)
-    .sort()
-    .pop();
-  if (editedAt && (!writtenAt || editedAt > writtenAt)) return false;
+  if (arcEditedByHand(record)) return false;
+  // Planned for a direction or requirements that are no longer selected. Reused,
+  // the storyboard would be built on a story the user has since changed.
+  if (arcInputChanges(record).length) return true;
   const source = latestExecution(record.executions, "story_plan")?.source;
   return source !== "llm" && source !== "hybrid";
 }
@@ -1590,6 +1596,7 @@ async function writeStoryPlan(record: ProjectRecord): Promise<ProjectRecord> {
     project: record.project,
     cast: await resolveProjectCast(record.project),
     selectedVariant: record.variants?.find((v) => v.id === record.selectedVariantId),
+    contract: record.conceptContract,
     correlationId,
     onExecution: (execution) => executions.push(execution),
   };
@@ -1637,6 +1644,7 @@ async function canvasContext(record: ProjectRecord) {
     cast: await resolveProjectCast(record.project),
     storyPlan: record.storyPlan,
     conceptVisuals: record.conceptVisuals,
+    contract: record.conceptContract,
     plans: {
       worldBible: record.worldBible,
       directorialPlan: record.directorialPlan,

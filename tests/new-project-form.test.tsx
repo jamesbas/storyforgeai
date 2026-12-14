@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NewProjectForm } from "@/components/intake/new-project-form";
@@ -27,6 +27,8 @@ describe("NewProjectForm", () => {
     // Unchecked now means a silent film, so a project speaks unless asked not to.
     expect(values.dialogueRequired).toBe(true);
     expect(values.dialogueDepth).toBe("auto");
+    // No suggestion was accepted, so the concept is all the user's own.
+    expect(values.typedConcept).toBeUndefined();
   });
 
   it("offers a dialogue depth only while dialogue is on, and sends the choice", async () => {
@@ -167,6 +169,60 @@ describe("NewProjectForm", () => {
       } finally {
         vi.unstubAllGlobals();
       }
+    });
+  });
+
+  /**
+   * "Use this" replaces the text in the box. What was typed before it goes with
+   * the project, so a later check can tell the user's words from the model's.
+   */
+  describe("keeping the concept as typed", () => {
+    function suggesting(...concepts: string[]) {
+      const queue = [...concepts];
+      vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+        url === "/api/concept/enhance"
+          ? new Response(JSON.stringify({ concept: queue.shift() }), { status: 200 })
+          : new Response("{}", { status: 404 })));
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    async function accept(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole("button", { name: /expand with ai/i }));
+      await user.click(await screen.findByRole("button", { name: "Use this" }));
+    }
+
+    it("sends the first typed text however many suggestions were accepted", async () => {
+      suggesting("A fuller version.", "An even fuller version.");
+      const onSubmit = vi.fn();
+      const user = userEvent.setup();
+      render(<NewProjectForm onSubmit={onSubmit} />);
+
+      await user.type(screen.getByLabelText(/concept/i), "A couple in a parked car.");
+      await accept(user);
+      await accept(user);
+      await user.click(screen.getByRole("button", { name: /create storyboard/i }));
+
+      const values = onSubmit.mock.calls[0]![0];
+      expect(values.concept).toBe("An even fuller version.");
+      expect(values.typedConcept).toBe("A couple in a parked car.");
+    });
+
+    it("treats a cleared box as starting again", async () => {
+      suggesting("A fuller version.");
+      const onSubmit = vi.fn();
+      const user = userEvent.setup();
+      render(<NewProjectForm onSubmit={onSubmit} />);
+
+      const box = screen.getByLabelText(/concept/i);
+      await user.type(box, "A couple in a parked car.");
+      await accept(user);
+      await user.clear(box);
+      await user.type(box, "A lighthouse in a storm.");
+      await user.click(screen.getByRole("button", { name: /create storyboard/i }));
+
+      const values = onSubmit.mock.calls[0]![0];
+      expect(values.concept).toBe("A lighthouse in a storm.");
+      expect(values.typedConcept).toBeUndefined();
     });
   });
 });
