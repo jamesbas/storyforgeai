@@ -7,6 +7,7 @@ import { appendHistory, getProjectRecord, regenerateScenesPrompts } from "@/lib/
 import { resolveProjectCast } from "@/lib/services/character-service";
 import { getQueue } from "@/lib/services/scene-queue";
 import { attachScenePrompts } from "@/lib/agents/prompt-agents";
+import { contractWithBinding, ensureRequirementBinding } from "@/lib/agents/requirement-binding";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
 import { mintSceneId, newSceneDraft } from "@/lib/storyboard/insert-scene";
 import { orderImpact, type OrderImpact } from "@/lib/storyboard/order-impact";
@@ -285,13 +286,16 @@ export async function insertScene(
   const only = new Set([sceneId]);
   if (input.rewriteFollower && followerSceneId) only.add(followerSceneId);
 
+  // Null writes the deterministic prompts, which cost no model call and no
+  // GPU time. A scene needs a complete `prompts` object to parse at all, so
+  // this is the floor rather than an optimisation.
+  const provider = input.writePrompts ? getPlanningProvider() : null;
+  // The new card changes the board, so the requirements are bound to it again.
+  const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider);
   const scenes: Scene[] = await attachScenePrompts(
     record.project,
     drafts,
-    // Null writes the deterministic prompts, which cost no model call and no
-    // GPU time. A scene needs a complete `prompts` object to parse at all, so
-    // this is the floor rather than an optimisation.
-    input.writePrompts ? getPlanningProvider() : null,
+    provider,
     {
       cast,
       visualBible: storyboard.visualBible,
@@ -301,6 +305,8 @@ export async function insertScene(
         cinematographyPlan: record.cinematographyPlan,
         artDirectionPlan: record.artDirectionPlan,
       },
+      contract: record.conceptContract,
+      binding: bound?.binding,
       only,
       existing: Object.fromEntries(storyboard.scenes.map((s) => [s.id, s.prompts] as const)),
     },
@@ -317,6 +323,7 @@ export async function insertScene(
   const anchor = storyboard.scenes.find((s) => s.id === input.anchorSceneId)!;
   const updated: ProjectRecord = {
     ...normalised,
+    conceptContract: contractWithBinding(normalised.conceptContract, bound),
     project: {
       ...normalised.project,
       segmentCount: normalised.project.segmentCount + 1,

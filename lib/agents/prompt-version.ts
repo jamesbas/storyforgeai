@@ -46,7 +46,9 @@ export const PROMPT_VERSIONS = {
   // and is not counted in the headcount.
   // v14: a frame's target framing is widened to hold everyone in it, and an
   // answer still too tight is widened before the gate and recorded as a repair.
-  imagePrompt: "image-prompt-v14",
+  // v15: given the scene's approved concept requirements, and told to name a
+  // seat by its role rather than as a side of the car or a depth in the cabin.
+  imagePrompt: "image-prompt-v15",
   // v4: a scene continuing from the one before it is handed its actual opening
   // frame in the payload, not just told about it in the system prompt.
   // v8: story characters are named in the cast line, and Ref2VA binds each
@@ -55,7 +57,8 @@ export const PROMPT_VERSIONS = {
   // and LTX's sentence cap covers visual prose only.
   // v10: Ref2VA's identifying phrase is capped at eight words, given once, and
   // no longer restates appearance the reference images carry.
-  videoPrompt: "video-prompt-v10",
+  // v11: given the scene's approved concept requirements and the seat rule.
+  videoPrompt: "video-prompt-v11",
   variants: "variants-v2",
   // v2: the concept's stated skin tone or ethnicity for people outside the cast
   // is quoted and required wherever they are described.
@@ -90,6 +93,9 @@ export const PROMPT_VERSIONS = {
   // v1: two or three ready-made requirements per open item, or the requirement
   // that already settles it.
   conceptOptions: "concept-options-v1",
+  // v1: which requirements hold throughout and which belong to the scenes that
+  // show them.
+  requirementBinding: "requirement-binding-v1",
 } as const;
 
 /**

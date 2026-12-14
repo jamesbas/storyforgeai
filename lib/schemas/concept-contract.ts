@@ -122,6 +122,29 @@ export const openItemSuggestionSchema = z.object({
 });
 export type OpenItemSuggestion = z.infer<typeof openItemSuggestionSchema>;
 
+/**
+ * Which requirements each scene must show, as the Requirement Binder read the
+ * cards (SPEC-013 Phase 2).
+ *
+ * Most requirements name no segment, and a requirement with none would otherwise
+ * reach every frame — including "she is left breathless" in the opening shot.
+ * `throughout` holds what is true wherever its subject is in view (who someone
+ * is, where they sit, the place, the car, what they wear); a scene's own list
+ * holds what happens in it or starts there. Valid only for the revision and the
+ * cards it was made from: `card` fingerprints each scene's text, so an edited
+ * card or a new revision is bound again.
+ */
+export const requirementBindingSchema = z.object({
+  revision: z.number(),
+  throughout: z.array(z.string()).default([]),
+  scenes: z
+    .array(z.object({ sceneId: z.string(), card: z.string(), requirementIds: z.array(z.string()).default([]) }))
+    .default([]),
+  /** Requirements no scene was found to show, so no frame is asked for them. */
+  unbound: z.array(z.string()).default([]),
+});
+export type RequirementBinding = z.infer<typeof requirementBindingSchema>;
+
 export const conceptContractSchema = z.object({
   version: z.literal(1),
   /**
@@ -151,6 +174,8 @@ export const conceptContractSchema = z.object({
    * changes the revision nor withdraws an approval.
    */
   suggestions: z.array(openItemSuggestionSchema).default([]),
+  /** Where each requirement applies on the current storyboard. Not reviewed content. */
+  binding: requirementBindingSchema.optional(),
 });
 export type ConceptContract = z.infer<typeof conceptContractSchema>;
 

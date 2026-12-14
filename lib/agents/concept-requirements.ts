@@ -33,7 +33,7 @@ export function conceptRequirementsPayload(
   };
 }
 
-const SOFT_REQUIREMENTS: Record<AdherenceMode, string> = {
+export const SOFT_REQUIREMENTS: Record<AdherenceMode, string> = {
   strict: "Soft requirements hold as firmly as hard ones.",
   balanced: "A soft requirement may give way where the story needs it; a hard one never does.",
   exploratory: "Soft requirements are the user's preferences: follow them where they fit.",

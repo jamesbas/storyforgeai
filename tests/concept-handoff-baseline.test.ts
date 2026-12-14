@@ -8,6 +8,7 @@ import {
   HANDOFF_IMAGE_ANSWER,
   HANDOFF_VIDEO_ANSWER,
   REQUIREMENT_IDS,
+  bmwContract,
   bmwProject,
   bmwWorldBible,
   cardText,
@@ -24,7 +25,9 @@ import {
  * pipeline does today, so the loss is on record before anything changes it.
  * When the Phase 2 requirement handoff lands, the assertions marked BASELINE
  * are the ones expected to flip — update them deliberately, never to make a
- * failure go away.
+ * failure go away. The handoff has landed: the first test is now the
+ * contract-less case, which must not change, and its flipped counterpart runs
+ * with an approved contract.
  *
  * The concept states five requirements (R01 BMW, R02 parking area, R03 seated
  * inside, R04 side window, R05 intact roof). The Storyboard Artist returns a
@@ -91,7 +94,42 @@ describe("Phase 0 baseline: original-concept requirements at the render-prompt h
   });
 
   /**
-   * The one concept-derived channel into the render payload is the World
+   * Phase 2 handoff (SPEC-013 §8.3): the same run with the contract approved.
+   * The first test above stays as it is — it is the contract-less case, and a
+   * project without an approved contract must send exactly those bytes.
+   */
+  it("hands the Image and Video Prompt Agents the approved requirements once a contract is approved", async () => {
+    const project = bmwProject();
+    const contract = bmwContract();
+    const { provider, calls } = recordingProvider({
+      storyboard: () => storyboardAnswer(project),
+      requirement_binding: () => ({ throughout: [], scenes: [] }),
+      image_prompt: () => HANDOFF_IMAGE_ANSWER,
+      video_prompt: () => HANDOFF_VIDEO_ANSWER,
+    });
+    let kept: unknown;
+
+    const snapshot = await runStoryboardOrchestrator(project, {
+      provider,
+      contract,
+      onRequirementBinding: (binding) => { kept = binding; },
+    });
+
+    expect(calls.map((call) => call.agent)).toEqual([
+      "intake", "story_architect", "visual_bible", "storyboard", "requirement_binding", "image_prompt", "video_prompt",
+    ]);
+    expect(kept).toMatchObject({ revision: contract.revision, throughout: ["R01", "R03"] });
+    for (const call of calls.filter((c) => c.agent === "image_prompt" || c.agent === "video_prompt")) {
+      // Flipped from BASELINE (F01): the car and the roof now reach the writer.
+      expect(requirementsIn(call.user)).toEqual(["R01", "R02", "R03", "R04", "R05"]);
+      expect(call.system).toContain("They outrank the scene card");
+    }
+    // BASELINE until the requirement gate (§8.4): a writer that ignores them
+    // still ships a frame without R01, and nothing flags it yet.
+    expect(requirementsIn(snapshot.scenes[0]!.prompts.startFramePrompt)).not.toContain("R01");
+  });
+
+  /**
    * Bible's single setting statement. It can carry the BMW — and the anchor
    * that exists to keep the setting in every frame then decides the frame
    * already states it, because "parking", "city", "park", "inside" and

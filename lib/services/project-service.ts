@@ -78,6 +78,8 @@ import { getPlanningProvider } from "@/lib/agents/llm/provider";
 import { conceptOriginFor } from "@/lib/services/concept-origin";
 import { arcEditedByHand, arcInputChanges } from "@/lib/agents/arc-inputs";
 import { attachScenePrompts, type PromptPass } from "@/lib/agents/prompt-agents";
+import { contractWithBinding, ensureRequirementBinding } from "@/lib/agents/requirement-binding";
+import type { RequirementBinding } from "@/lib/schemas/concept-contract";
 import { resolveProjectCast } from "@/lib/services/character-service";
 import { trackAgentRun } from "@/lib/services/agent-runs";
 import { schedulerSuppressesAutoStart } from "@/lib/services/scheduler-state";
@@ -706,6 +708,7 @@ export async function generateStoryboard(
     };
     let freshStoryPlan: StoryPlan | undefined;
     let freshWardrobe: Record<string, WardrobeChange[]> | undefined;
+    let freshBinding: RequirementBinding | undefined;
     const executions: ArtifactExecution[] = [];
     const correlationId = randomUUID();
     const snapshot = await runStoryboardOrchestrator(record.project, {
@@ -728,6 +731,9 @@ export async function generateStoryboard(
       onWardrobeChanges: (changes) => {
         freshWardrobe = changes;
       },
+      onRequirementBinding: (binding) => {
+        freshBinding = binding;
+      },
     });
     const updated: ProjectRecord = {
       ...record,
@@ -739,6 +745,9 @@ export async function generateStoryboard(
       },
       storyPlan: freshStoryPlan ?? record.storyPlan,
       storyboard: snapshot,
+      ...(freshBinding && record.conceptContract
+        ? { conceptContract: { ...record.conceptContract, binding: freshBinding } }
+        : {}),
       // Same write as the artifact: the repository renames a whole record into
       // place, so provenance cannot be committed without what it describes.
       executions: withExecutions(record.executions, executions),
@@ -1245,8 +1254,10 @@ export async function regenerateScenesPrompts(
     // the version the storyboard checks staleness against both describe prompts
     // that no longer exist.
     const run = executionRun();
+    const provider = getPlanningProvider();
+    const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider, run);
 
-    const rebuilt = await attachScenePrompts(record.project, drafts, getPlanningProvider(), {
+    const rebuilt = await attachScenePrompts(record.project, drafts, provider, {
       cast,
       visualBible: record.storyboard.visualBible,
       plans: {
@@ -1255,6 +1266,8 @@ export async function regenerateScenesPrompts(
         cinematographyPlan: record.cinematographyPlan,
         artDirectionPlan: record.artDirectionPlan,
       },
+      contract: record.conceptContract,
+      binding: bound?.binding,
       only: new Set(sceneIds),
       existing,
       passes: options.passes,
@@ -1313,6 +1326,7 @@ export async function regenerateScenesPrompts(
     const updated: ProjectRecord = {
       ...record,
       storyboard: { ...record.storyboard, scenes },
+      conceptContract: contractWithBinding(record.conceptContract, bound),
       executions: withExecutions(record.executions, run.executions),
       project: { ...record.project, updatedAt: new Date().toISOString() },
       history: appendHistory(record, "scene.prompts_rewritten", detail),
@@ -1361,8 +1375,10 @@ export async function regenerateAllScenePrompts(
     );
     const drafts = record.storyboard.scenes.map(({ prompts: _prompts, ...draft }) => draft);
     const run = executionRun();
+    const provider = getPlanningProvider();
+    const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider, run);
 
-    const rebuilt = await attachScenePrompts(record.project, drafts, getPlanningProvider(), {
+    const rebuilt = await attachScenePrompts(record.project, drafts, provider, {
       cast,
       visualBible: record.storyboard.visualBible,
       plans: {
@@ -1371,6 +1387,8 @@ export async function regenerateAllScenePrompts(
         cinematographyPlan: record.cinematographyPlan,
         artDirectionPlan: record.artDirectionPlan,
       },
+      contract: record.conceptContract,
+      binding: bound?.binding,
       existing,
       passes: options.passes,
       onExecution: run.onExecution,
@@ -1380,6 +1398,7 @@ export async function regenerateAllScenePrompts(
     const updated: ProjectRecord = {
       ...record,
       storyboard: { ...record.storyboard, scenes: rebuilt },
+      conceptContract: contractWithBinding(record.conceptContract, bound),
       executions: withExecutions(record.executions, run.executions),
       project: { ...record.project, updatedAt: new Date().toISOString() },
       history: appendHistory(

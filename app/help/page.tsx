@@ -1623,7 +1623,12 @@ export default function HelpPage() {
             Visual Bible, Storyboard Artist, World Builder, Director, Cinematographer and Art
             Director — is told the requirements outrank every other plan. Approving changed
             requirements marks the arc out of date, and the next storyboard rewrites it unless you
-            edited its beats. The image and video prompts are not yet checked against them.
+            edited its beats. The image and video prompt writers are given each scene&apos;s own
+            requirements too: the facts that hold for the whole film — the place, the car, who sits
+            where, what people wear — and whatever that scene shows happening. One request to the
+            planning model reads the cards to decide which is which, and is made again only when a
+            card or the approved requirements change. Written prompts and rendered frames are not
+            yet checked against them.
           </p>
           <p className={p}>
             <strong>Settling what the concept leaves open.</strong> Items under <em>Free to

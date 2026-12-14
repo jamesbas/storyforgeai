@@ -10,6 +10,7 @@ import { getPlanningProvider } from "@/lib/agents/llm/provider";
 import { hasCreativePlans } from "@/lib/agents/creative-context";
 import { applyVariantToBrief } from "@/lib/agents/variant-set";
 import { foldWardrobeChanges, inferUndressChanges } from "@/lib/agents/wardrobe";
+import { ensureRequirementBinding } from "@/lib/agents/requirement-binding";
 import type { AgentContext, OrchestratorDeps } from "@/lib/agents/types";
 import { logEvent } from "@/lib/telemetry";
 import { config } from "@/lib/config";
@@ -80,10 +81,19 @@ export async function runStoryboardOrchestrator(
   const folded = foldWardrobeChanges(project, ctx.sceneDrafts, ctx.cast ?? []);
   const withWardrobe = inferUndressChanges(folded, ctx.sceneDrafts, ctx.cast ?? []);
   if (withWardrobe !== project) deps.onWardrobeChanges?.(withWardrobe.wardrobeChanges ?? {});
+  // Which approved requirements each new card must keep, read once from the
+  // finished cards so each frame is asked for its own and no other scene's.
+  const bound = await ensureRequirementBinding(deps.contract, ctx.sceneDrafts, provider, {
+    onExecution: ctx.onExecution,
+    correlationId: ctx.correlationId,
+  });
+  if (bound?.fresh) deps.onRequirementBinding?.(bound.binding);
   const scenes = await attachScenePrompts(withWardrobe, ctx.sceneDrafts, provider, {
     cast: ctx.cast,
     visualBible: ctx.visualBible,
     plans: ctx.plans,
+    contract: deps.contract,
+    binding: bound?.binding,
     onExecution: ctx.onExecution,
     onProgress: deps.onProgress,
     correlationId: ctx.correlationId,

@@ -137,7 +137,7 @@ export function ConceptContractPanel({
   const contract = record.conceptContract;
   // Suggestions are stored on the contract but are not reviewed content, so
   // their arrival must not reset edits in progress.
-  const storedKey = contract ? JSON.stringify({ ...contract, suggestions: undefined }) : "";
+  const storedKey = contract ? JSON.stringify({ ...contract, suggestions: undefined, binding: undefined }) : "";
   const [seenKey, setSeenKey] = useState(storedKey);
   const [draft, setDraft] = useState<Draft | null>(contract ? draftOf(contract) : null);
   const [working, setWorking] = useState<"find" | "save" | "suggest" | null>(null);

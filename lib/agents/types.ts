@@ -2,7 +2,7 @@ import type { Project } from "@/lib/schemas/project";
 import type { ConceptVisuals, CreativeBrief, StoryPlan, VisualBible } from "@/lib/schemas/agents";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
 import type { CreativeVariant } from "@/lib/schemas/canvas";
-import type { ConceptContract } from "@/lib/schemas/concept-contract";
+import type { ConceptContract, RequirementBinding } from "@/lib/schemas/concept-contract";
 import type { Character } from "@/lib/schemas/character";
 import type { WardrobeChange } from "@/lib/schemas/wardrobe";
 import type { CreativePlans } from "@/lib/agents/creative-context";
@@ -87,6 +87,8 @@ export type OrchestratorDeps = {
   onStoryPlan?: (plan: StoryPlan) => void;
   /** Reports costume changes the storyboard called for, so they outlive the run. */
   onWardrobeChanges?: (changes: Record<string, WardrobeChange[]>) => void;
+  /** Reports a fresh binding of the approved requirements to the new cards, so it can be kept. */
+  onRequirementBinding?: (binding: RequirementBinding) => void;
   /** Receives one provenance record per artifact produced during this run. */
   onExecution?: ExecutionCollector;
   /** Reports which sub-agent is working, for the canvas status line. */

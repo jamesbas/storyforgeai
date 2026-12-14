@@ -94,6 +94,8 @@ import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import {
   gateVideoPrompt, essentialVideoSentences, isAdvisoryVideoWarning, nameUnattributedSpeakers, videoGateRetryDirective, type VideoGateContext,
 } from "@/lib/agents/video-prompt-gate";
+import type { ConceptContract, RequirementBinding } from "@/lib/schemas/concept-contract";
+import { sceneRequirementsDirective, sceneRequirementsPayload } from "@/lib/agents/requirement-binding";
 /**
  * The two prompt passes, each its own model call.
  *
@@ -136,7 +138,26 @@ export type ScenePromptContext = {
   /** Reports which scene is being written, for the canvas status line. */
   onProgress?: ProgressReporter;
   correlationId?: string;
+  /**
+   * The project's Concept Contract. Only an approved one reaches a prompt, as
+   * the requirements `binding` assigns to each scene.
+   */
+  contract?: ConceptContract;
+  binding?: RequirementBinding;
 };
+
+/**
+ * Seats by role. Live, "TLBr3f in the right-hand seat" was right about the car
+ * and rendered her at the wheel, because an image model reads right and left as
+ * sides of the picture; "deeper in the cabin" put her in the back seat; and a
+ * husband whose head went "out through the open window" — hers — was drawn in
+ * her seat.
+ */
+const SEAT_DIRECTIVE =
+  "Name a seat by its role — the driver's seat, the front passenger seat, the back seat behind " +
+  "the driver — never as a right-hand or left-hand seat, which an image model reads as a side of " +
+  "the picture, and never by depth alone, such as deeper in the cabin. Someone reaching or leaning " +
+  "toward another seat or window stays in their own seat: say which seat they lean from.";
 
 export const IMAGE_PROMPT_SYSTEM =
   "You are the Image Prompt Agent. For each scene, create a start-frame image prompt and " +
@@ -689,6 +710,9 @@ export async function attachScenePrompts(
               lightingRules: plans.cinematographyPlan.lightingRules,
             }
           : undefined,
+        // Last, and only what this scene must keep. Absent without an approved
+        // contract, so such a project sends exactly the bytes it always did.
+        requirements: sceneRequirementsPayload(context.contract, context.binding, draft),
       };
       const user = JSON.stringify(userContext);
       const cardClothing = statedClothing(draft);
@@ -761,6 +785,8 @@ export async function attachScenePrompts(
                 seamDirective(project) +
                 castSystemDirective(sceneCast, true) +
                 " Follow only this scene's action and its per-frame visibility and wardrobe contract. Do not advance to future events. " +
+                SEAT_DIRECTIVE +
+                sceneRequirementsDirective(context.contract) +
                 concisePromptDirective(imageFamily, "image", 0, imageBudgetContext) +
                 (editsCarriedFrame
                   ? editSource === "own_start" ? OWN_START_EDIT_DIRECTIVE : CARRIED_FRAME_EDIT_DIRECTIVE
@@ -845,6 +871,8 @@ export async function attachScenePrompts(
                     [...frameParticipants.start.names, ...frameParticipants.end.names].includes(name)),
                 ) +
                 " Current scene action, frame visibility and wardrobe override stylistic suggestions. " +
+                SEAT_DIRECTIVE +
+                sceneRequirementsDirective(context.contract) +
                 concisePromptDirective(videoFamily, "video", project.segmentSeconds, videoBudget),
               JSON.stringify({
                 ...userContext,
