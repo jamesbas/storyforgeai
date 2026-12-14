@@ -13,6 +13,7 @@ export type TelemetryEvent =
   | "project.concept_fidelity"
   | "concept_contract.found"
   | "concept_contract.saved"
+  | "concept_contract.suggested"
   | "canvas_queue.enqueued"
   | "scene.video_only"
   | "scene.keyframes_only"

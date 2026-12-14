@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AsyncStatus } from "@/components/shared/async-status";
 import { RunError } from "@/components/shared/run-error";
 import {
   ADHERENCE_MODES,
   type AdherenceMode,
   type ConceptContract,
+  type OpenList,
   type Requirement,
 } from "@/lib/schemas/concept-contract";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
@@ -64,6 +65,55 @@ const blankRequirement = (): Requirement => ({
   observable: "when_in_shot",
 });
 
+const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** What a collapsed panel still says, so closing it hides nothing that matters. */
+function summaryOf(draft: Draft): string {
+  const hard = draft.requirements.filter((requirement) => requirement.strength === "hard").length;
+  return [
+    `${plural(draft.requirements.length, "requirement")} (${hard} hard)`,
+    draft.proposals.length ? `${draft.proposals.length} to keep or dismiss` : "",
+    draft.flexible.length ? `${draft.flexible.length} free to decide` : "",
+    draft.questions.length ? `${draft.questions.length} worth settling` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+// Whether the panel is open is remembered per project in this browser. Read
+// through an external store, so the server render and the first client render
+// agree, and every panel on the page hears a change.
+const OPEN_CHANGED = "storyforge:concept-requirements-open";
+const openKeyFor = (projectId: string) => `storyforge.conceptRequirements.open.${projectId}`;
+/** Choices made where storage is refused, so the toggle still works until a reload. */
+const openChoices = new Map<string, string>();
+function subscribeOpen(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(OPEN_CHANGED, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(OPEN_CHANGED, onChange);
+  };
+}
+function readOpen(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return openChoices.get(key) ?? null;
+  }
+}
+function writeOpen(key: string, open: boolean | null): void {
+  try {
+    if (open === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, open ? "1" : "0");
+  } catch {
+    if (open === null) openChoices.delete(key);
+    else openChoices.set(key, open ? "1" : "0");
+  }
+  window.dispatchEvent(new Event(OPEN_CHANGED));
+}
+
+type OpenItem = { list: OpenList; item: string };
+const itemKey = (item: OpenItem) => `${item.list}\n${item.item}`;
+
 const button =
   "rounded-md border border-white/15 px-3 py-1.5 text-xs text-slate-200 hover:border-accent disabled:opacity-50";
 const field =
@@ -85,13 +135,21 @@ export function ConceptContractPanel({
   findOnLoad?: boolean;
 }) {
   const contract = record.conceptContract;
-  const storedKey = contract ? JSON.stringify(contract) : "";
+  // Suggestions are stored on the contract but are not reviewed content, so
+  // their arrival must not reset edits in progress.
+  const storedKey = contract ? JSON.stringify({ ...contract, suggestions: undefined }) : "";
   const [seenKey, setSeenKey] = useState(storedKey);
   const [draft, setDraft] = useState<Draft | null>(contract ? draftOf(contract) : null);
-  const [working, setWorking] = useState<"find" | "save" | null>(null);
+  const [working, setWorking] = useState<"find" | "save" | "suggest" | null>(null);
+  const [suggesting, setSuggesting] = useState<string | null>(null);
+  const [optionStrength, setOptionStrength] = useState<Record<string, Requirement["strength"]>>({});
+  const [focusAt, setFocusAt] = useState<number | null>(null);
   const [confirmingFind, setConfirmingFind] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const openKey = openKeyFor(projectId);
+  const openChoice = useSyncExternalStore(subscribeOpen, () => readOpen(openKey), () => null);
+  const setOpen = useCallback((next: boolean | null) => writeOpen(openKey, next), [openKey]);
 
   // Take the stored lists afresh only when they change, so a reload caused by
   // some other agent finishing does not throw away edits in progress.
@@ -126,6 +184,9 @@ export function ConceptContractPanel({
       );
       if (!next) return;
       onRecord(next);
+      // Fresh lists are a draft to review, which the default shows; approving
+      // them then closes the panel to its summary.
+      setOpen(null);
       const found = next.conceptContract;
       setStatus(
         found && (found.requirements.length || found.proposals.length)
@@ -140,7 +201,56 @@ export function ConceptContractPanel({
     } finally {
       setWorking(null);
     }
-  }, [onRecord, projectId, request]);
+  }, [onRecord, projectId, request, setOpen]);
+
+  const suggest = useCallback(
+    async (items: OpenItem[], scope: string) => {
+      if (!draft || items.length === 0) return;
+      setWorking("suggest");
+      setSuggesting(scope);
+      setError(null);
+      setStatus(items.length === 1 ? "Suggesting ways to settle it…" : `Suggesting ways to settle ${items.length} open items…`);
+      try {
+        const next = await request(
+          `/api/projects/${projectId}/concept-contract/suggest`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              items,
+              requirements: draft.requirements.map(({ id, statement, strength }) => ({ id, statement, strength })),
+            }),
+          },
+          "Could not suggest requirements.",
+        );
+        if (!next) return;
+        onRecord(next);
+        const asked = new Set(items.map(itemKey));
+        // Fresh options start from their own proposed strength.
+        setOptionStrength((current) => Object.fromEntries(
+          Object.entries(current).filter(([choice]) => !asked.has(choice.slice(0, choice.lastIndexOf("\n")))),
+        ));
+        const answered = (next.conceptContract?.suggestions ?? []).filter((s) => asked.has(itemKey(s)));
+        const settled = answered.filter((s) => s.settledBy.length).length;
+        setStatus(
+          answered.length === 0
+            ? "No suggestions came back. Try again, or make it a requirement and write your own."
+            : items.length === 1
+              ? settled ? "A requirement already settles it, so it can go." : "Suggestions are ready. Use one to add it to Must keep."
+              : `Suggestions are ready for ${answered.length} of ${items.length} items` +
+                (settled ? `; ${settled} ${settled === 1 ? "is" : "are"} already settled by a requirement` : "") +
+                ". Use one to add it to Must keep.",
+        );
+      } catch (e) {
+        setStatus(null);
+        setError(e instanceof Error ? e.message : "Could not suggest requirements.");
+      } finally {
+        setWorking(null);
+        setSuggesting(null);
+      }
+    },
+    [draft, onRecord, projectId, request],
+  );
 
   const save = useCallback(
     async (content: Draft, approve: boolean, done: string) => {
@@ -182,6 +292,15 @@ export function ConceptContractPanel({
       ...current,
       requirements: current.requirements.map((item, i) => (i === index ? { ...item, ...patch } : item)),
     }));
+  /** Settle an open item with a requirement: the item leaves its list and the requirement joins Must keep. */
+  const settle = (list: OpenList, index: number, requirement: Requirement) =>
+    update((current) => ({
+      ...current,
+      [list]: current[list].filter((_, i) => i !== index),
+      requirements: [...current.requirements, requirement],
+    }));
+  const suggestionFor = (item: OpenItem) =>
+    (contract?.suggestions ?? []).find((suggestion) => itemKey(suggestion) === itemKey(item));
 
   const approved = contract?.approval === "approved";
   const state = !contract
@@ -189,6 +308,9 @@ export function ConceptContractPanel({
     : approved
       ? dirty ? `Approved, revision ${contract.revision} — unsaved changes` : `Approved, revision ${contract.revision} — followed by every planning agent`
       : dirty ? "Draft — unsaved changes" : "Draft — not applied yet";
+  // Open while there is something to do; an approved, unchanged list closes to
+  // its summary. The user's own choice, once made, wins.
+  const open = !contract || !draft || (openChoice === null ? !(approved && !dirty) : openChoice === "1");
 
   return (
     <section
@@ -199,13 +321,32 @@ export function ConceptContractPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 id="concept-contract-heading" className="text-sm font-semibold uppercase tracking-wide text-slate-400">
-            Concept requirements
+            {contract && draft ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls="concept-contract-body"
+                onClick={() => setOpen(!open)}
+                className="flex items-center gap-1.5 uppercase tracking-wide hover:text-slate-200"
+              >
+                <span aria-hidden="true" className="inline-block w-3 text-[10px]">{open ? "▼" : "▶\uFE0E"}</span>
+                Concept requirements
+              </button>
+            ) : (
+              "Concept requirements"
+            )}
           </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            The facts your film must keep, drawn from your concept as you typed it. Once you approve
-            them, every planning agent treats them as more important than any other plan. Until
-            then they change nothing.
-          </p>
+          {open ? (
+            <p className="mt-1 text-xs text-slate-500">
+              The facts your film must keep, drawn from your concept as you typed it. Once you approve
+              them, every planning agent treats them as more important than any other plan. Until
+              then they change nothing.
+            </p>
+          ) : (
+            <p data-testid="concept-contract-summary" className="mt-1 text-xs text-slate-500">
+              {draft ? summaryOf(draft) : ""}
+            </p>
+          )}
         </div>
         <span
           data-testid="concept-contract-state"
@@ -215,7 +356,7 @@ export function ConceptContractPanel({
         </span>
       </div>
 
-      {!record.conceptOrigin ? (
+      {open && !record.conceptOrigin ? (
         <p className="text-[11px] text-slate-500">
           This project was created before StoryForge kept the concept as you typed it, so the saved
           concept counts as yours.
@@ -229,8 +370,8 @@ export function ConceptContractPanel({
         <button type="button" onClick={() => void find()} disabled={disabled} className={button}>
           {working === "find" ? "Finding requirements…" : "Find requirements"}
         </button>
-      ) : (
-        <div className="space-y-4">
+      ) : !open ? null : (
+        <div id="concept-contract-body" className="space-y-4">
           <div>
             <label htmlFor="concept-adherence" className="block text-xs font-medium text-slate-300">
               How closely the agents follow them
@@ -264,6 +405,8 @@ export function ConceptContractPanel({
                         aria-label={name}
                         value={requirement.statement}
                         disabled={disabled}
+                        // Only on mount: a requirement just added or made from an open item.
+                        autoFocus={index === focusAt}
                         // Grows with its text where the browser can; elsewhere
                         // the row estimate keeps a long statement readable.
                         rows={Math.min(4, Math.max(1, Math.ceil(requirement.statement.length / 45)))}
@@ -301,7 +444,10 @@ export function ConceptContractPanel({
             <button
               type="button"
               disabled={disabled}
-              onClick={() => update((current) => ({ ...current, requirements: [...current.requirements, blankRequirement()] }))}
+              onClick={() => {
+                setFocusAt(draft.requirements.length);
+                update((current) => ({ ...current, requirements: [...current.requirements, blankRequirement()] }));
+              }}
               className={`mt-2 ${button}`}
             >
               Add a requirement
@@ -357,6 +503,26 @@ export function ConceptContractPanel({
             </div>
           ) : null}
 
+          {draft.flexible.length + draft.questions.length ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-white/5 pt-3">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => void suggest(
+                  (["flexible", "questions"] as const).flatMap((list) => draft[list].map((item) => ({ list, item }))),
+                  "all",
+                )}
+                className={button}
+              >
+                {suggesting === "all" ? "Suggesting…" : "Suggest for all"}
+              </button>
+              <p className="text-[11px] text-slate-500">
+                Ready-made requirements for everything left open below, in one request. Nothing
+                applies until you use one and approve.
+              </p>
+            </div>
+          ) : null}
+
           {(["flexible", "questions"] as const).map((list) =>
             draft[list].length ? (
               <div key={list}>
@@ -365,27 +531,100 @@ export function ConceptContractPanel({
                 </h3>
                 <p className="mt-1 text-[11px] text-slate-500">
                   {list === "flexible"
-                    ? "The concept leaves these open, so the agents may choose them."
-                    : "The concept leaves these unclear. Answer one by adding a requirement."}
+                    ? "The concept leaves these open, so the agents may choose them — or settle one yourself."
+                    : "The concept leaves these unclear. Settle one with a suggestion, or make it a requirement and write your answer."}
                 </p>
                 <ul className="mt-1 space-y-1" data-testid={`concept-${list}`}>
-                  {draft[list].map((item, index) => (
-                    <li key={`${list}-${index}`} className="flex items-start justify-between gap-2 text-sm text-slate-300">
-                      <span>{item}</span>
-                      <button
-                        type="button"
-                        aria-label={`Remove “${item}”`}
-                        disabled={disabled}
-                        onClick={() => update((current) => ({
-                          ...current,
-                          [list]: current[list].filter((_, i) => i !== index),
-                        }))}
-                        className={button}
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  ))}
+                  {draft[list].map((item, index) => {
+                    const key = itemKey({ list, item });
+                    const suggestion = suggestionFor({ list, item });
+                    const settledBy = (suggestion?.settledBy ?? []).filter((id) =>
+                      draft.requirements.some((requirement) => requirement.id === id));
+                    return (
+                      <li key={`${key}\n${index}`} className="space-y-1 rounded-md border border-white/5 p-2">
+                        <div className="flex items-start justify-between gap-2 text-sm text-slate-300">
+                          <span>{item}</span>
+                          <div className="flex shrink-0 gap-1">
+                            <button
+                              type="button"
+                              aria-label={`Suggest requirements for “${item}”`}
+                              disabled={disabled}
+                              onClick={() => void suggest([{ list, item }], key)}
+                              className={button}
+                            >
+                              {suggesting === key ? "Suggesting…" : suggestion ? "Suggest again" : "Suggest"}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Make “${item}” a requirement`}
+                              disabled={disabled}
+                              onClick={() => {
+                                setFocusAt(draft.requirements.length);
+                                settle(list, index, { ...blankRequirement(), statement: item });
+                              }}
+                              className={button}
+                            >
+                              Make requirement
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Remove “${item}”`}
+                              disabled={disabled}
+                              onClick={() => update((current) => ({
+                                ...current,
+                                [list]: current[list].filter((_, i) => i !== index),
+                              }))}
+                              className={button}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                        {settledBy.length ? (
+                          <p className="text-[11px] text-emerald-200/80">
+                            Already settled by {settledBy.join(", ")}. Remove it, or keep it open.
+                          </p>
+                        ) : null}
+                        {settledBy.length ? null : suggestion?.options.map((option, o) => {
+                          const choice = `${key}\n${o}`;
+                          const strength = optionStrength[choice] ?? option.strength;
+                          const label = `suggestion ${o + 1} for “${item}”`;
+                          return (
+                            <div key={choice} className="ml-3 flex items-start gap-2 rounded-md bg-white/[0.03] p-2">
+                              <p className="min-w-0 flex-1 text-sm text-slate-200">{option.statement}</p>
+                              <select
+                                aria-label={`How firmly ${label} would hold`}
+                                value={strength}
+                                disabled={disabled}
+                                onChange={(e) => setOptionStrength((current) => ({
+                                  ...current,
+                                  [choice]: e.target.value as Requirement["strength"],
+                                }))}
+                                className="rounded-md border border-white/10 bg-canvas px-1 py-1 text-xs"
+                              >
+                                <option value="hard">Hard</option>
+                                <option value="soft">Soft</option>
+                              </select>
+                              <button
+                                type="button"
+                                aria-label={`Use ${label}`}
+                                disabled={disabled}
+                                onClick={() => settle(list, index, {
+                                  ...blankRequirement(),
+                                  kind: option.kind,
+                                  statement: option.statement,
+                                  strength,
+                                })}
+                                className={button}
+                              >
+                                Use
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ) : null,

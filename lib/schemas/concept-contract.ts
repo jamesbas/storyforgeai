@@ -96,6 +96,32 @@ export const requirementSchema = z.object({
 });
 export type Requirement = z.infer<typeof requirementSchema>;
 
+/** The two lists of things the concept leaves open. */
+export const OPEN_LISTS = ["flexible", "questions"] as const;
+export type OpenList = (typeof OPEN_LISTS)[number];
+
+/** One way to settle an open item, written as a requirement the user can adopt as it stands. */
+export const requirementOptionSchema = z.object({
+  kind: z.enum(REQUIREMENT_KINDS),
+  statement: z.string(),
+  strength: z.enum(["hard", "soft"]),
+});
+export type RequirementOption = z.infer<typeof requirementOptionSchema>;
+
+/**
+ * Suggested ways to settle one item in `flexible` or `questions`, matched to it
+ * by its text. Advice only: nothing here binds an agent until the user adopts
+ * an option as a requirement and approves it.
+ */
+export const openItemSuggestionSchema = z.object({
+  list: z.enum(OPEN_LISTS),
+  item: z.string(),
+  options: z.array(requirementOptionSchema).default([]),
+  /** Requirements that already settle the item, so it can simply go. */
+  settledBy: z.array(z.string()).default([]),
+});
+export type OpenItemSuggestion = z.infer<typeof openItemSuggestionSchema>;
+
 export const conceptContractSchema = z.object({
   version: z.literal(1),
   /**
@@ -120,6 +146,11 @@ export const conceptContractSchema = z.object({
   /** What the concept leaves ambiguous that would change what is on screen. */
   questions: z.array(z.string()).default([]),
   entities: z.array(contractEntitySchema).default([]),
+  /**
+   * Suggestions for the open items. Not reviewed content: storing them neither
+   * changes the revision nor withdraws an approval.
+   */
+  suggestions: z.array(openItemSuggestionSchema).default([]),
 });
 export type ConceptContract = z.infer<typeof conceptContractSchema>;
 
@@ -139,6 +170,19 @@ export const conceptContractUpdateSchema = z.object({
   approve: z.boolean(),
 });
 export type ConceptContractUpdate = z.infer<typeof conceptContractUpdateSchema>;
+
+/**
+ * A request for suggestions: the open items to settle, and the requirements as
+ * the panel holds them, unsaved edits included, so no suggestion contradicts
+ * what the user has just written.
+ */
+export const requirementOptionsRequestSchema = z.object({
+  items: z.array(z.object({ list: z.enum(OPEN_LISTS), item: z.string() })).min(1),
+  requirements: z
+    .array(z.object({ id: z.string(), statement: z.string(), strength: z.enum(["hard", "soft"]) }))
+    .optional(),
+});
+export type RequirementOptionsRequest = z.infer<typeof requirementOptionsRequestSchema>;
 
 /** The contract when it binds anything: approved. A draft constrains nothing. */
 export function approvedContract(contract: ConceptContract | undefined): ConceptContract | undefined {
@@ -299,5 +343,21 @@ export function revisedContract(
     revision,
     approval: approve ? "approved" : "draft",
     approvedAt,
+    suggestions: liveSuggestions(previous.suggestions, content),
   };
+}
+
+/**
+ * The suggestions whose item is still open, without references to requirements
+ * that are gone. An item settled by adopting an option leaves its list, and its
+ * suggestions go with it.
+ */
+export function liveSuggestions(
+  suggestions: readonly OpenItemSuggestion[],
+  content: Pick<ConceptContract, "requirements" | "flexible" | "questions">,
+): OpenItemSuggestion[] {
+  const ids = new Set(content.requirements.map((requirement) => requirement.id));
+  return suggestions
+    .filter((suggestion) => content[suggestion.list].includes(suggestion.item))
+    .map((suggestion) => ({ ...suggestion, settledBy: suggestion.settledBy.filter((id) => ids.has(id)) }));
 }

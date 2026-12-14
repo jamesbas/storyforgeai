@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlanningProvider } from "@/lib/agents/llm/provider";
 import { createProject, generateStoryboard, getProjectRecord } from "@/lib/services/project-service";
-import { extractConceptContract, saveConceptContract } from "@/lib/services/concept-contract-service";
+import { extractConceptContract, saveConceptContract, suggestRequirementOptions } from "@/lib/services/concept-contract-service";
 import { getAgentRun, trackAgentRun } from "@/lib/services/agent-runs";
 import { latestExecution } from "@/lib/schemas/provenance";
 import type { ConceptContractUpdate, Requirement } from "@/lib/schemas/concept-contract";
@@ -139,6 +139,74 @@ describe("reviewing and approving them", () => {
     await expect(saveConceptContract(id, panel({ approve: true }))).rejects.toThrow(/Wait for the current/);
     release();
     await running;
+  });
+
+  it("suggests ways to settle open items without touching the approval", async () => {
+    const { id, contract, panel } = await found();
+    const approved = (await saveConceptContract(id, panel({ approve: true }))).conceptContract!;
+    const recorder = recordingProvider({
+      concept_options: () => ({
+        items: [
+          {
+            index: 0,
+            options: [
+              { kind: "relationship", statement: "The BMW is painted deep blue.", strength: "soft" },
+              { kind: "state", statement: " The  BMW is painted deep blue. ", strength: "soft" },
+              { kind: "entity", statement: "The car is a BMW.", strength: "hard" },
+            ],
+          },
+          { index: 1, settledBy: ["r02", "R99"], options: [{ kind: "state", statement: "It is day.", strength: "soft" }] },
+          { index: 7, options: [{ kind: "state", statement: "Nothing asked for this.", strength: "soft" }] },
+        ],
+      }),
+    });
+    live.provider = recorder.provider;
+
+    const record = await suggestRequirementOptions(id, {
+      items: [
+        { list: "flexible", item: "the paint colour" },
+        { list: "questions", item: "Is it day or night?" },
+        { list: "questions", item: "Not an open item" },
+      ],
+    });
+
+    const after = record.conceptContract!;
+    // Matched by number; repeats of a requirement or of each other dropped; a
+    // relationship without its relation is a state; unknown ids are ignored.
+    expect(after.suggestions).toEqual([
+      {
+        list: "flexible", item: "the paint colour", settledBy: [],
+        options: [{ kind: "state", statement: "The BMW is painted deep blue.", strength: "soft" }],
+      },
+      { list: "questions", item: "Is it day or night?", settledBy: ["R02"], options: [] },
+    ]);
+    expect(after).toMatchObject({ approval: "approved", revision: approved.revision, approvedAt: approved.approvedAt });
+    expect(recorder.calls[0]!.payload).toMatchObject({
+      openItems: [
+        { index: 0, kind: "flexible", text: "the paint colour" },
+        { index: 1, kind: "question", text: "Is it day or night?" },
+      ],
+      requirements: contract.requirements.map((r) => ({ id: r.id, statement: r.statement, strength: r.strength })),
+    });
+    expect(latestExecution(record.executions, "concept_options")?.source).toBe("llm");
+
+    // Settling an item by adopting a suggestion takes its suggestions with it.
+    live.provider = null;
+    const adopted: Requirement = {
+      id: "", kind: "state", statement: "The BMW is painted deep blue.", strength: "soft",
+      source: { kind: "user_approved" }, entityIds: [], observable: "when_in_shot",
+    };
+    const saved = (await saveConceptContract(id, panel({
+      requirements: [...contract.requirements, adopted], flexible: [], approve: true,
+    }))).conceptContract!;
+    expect(saved.suggestions.map((s) => s.item)).toEqual(["Is it day or night?"]);
+    expect(saved.revision).toBe(approved.revision + 1);
+  });
+
+  it("asks for a planning model before suggesting anything", async () => {
+    const { id } = await found();
+    await expect(suggestRequirementOptions(id, { items: [{ list: "flexible", item: "the paint colour" }] }))
+      .rejects.toThrow(/planning model/);
   });
 
   it("is followed by the planners once approved", async () => {

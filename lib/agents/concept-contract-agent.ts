@@ -60,6 +60,16 @@ export const CONCEPT_CONTRACT_SYSTEM = [
   "- Keep every skin tone, ethnicity, age and build the concept gives someone, in its own words.",
   "- Requirements are about the story. Leave out style, camera and editing unless the concept",
   "  makes one of them a requirement.",
+  "- One requirement per fact. Merge requirements that say the same thing in other words, and",
+  "  leave out one another already covers: 'the dog is in the film' is already said by 'the dog",
+  "  sleeps under the kitchen table'. Merge, never drop: every fact the concept states still needs",
+  "  a requirement.",
+  "- A state that holds for only part of the film says when it begins or ends: 'the van stays",
+  "  parked until the family drives away', not 'the van never moves' when the concept later has",
+  "  it leave.",
+  "- No two requirements may contradict each other. Before answering, check each state against",
+  "  every event and every other state; where two clash, word them so both hold, or keep the one",
+  "  the concept states more plainly and move the other to questions.",
   "Return only valid JSON.",
 ].join("\n");
 

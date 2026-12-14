@@ -99,8 +99,9 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
   // What the box held before the first accepted Expand with AI suggestion
   // replaced it. Null while the concept is entirely the user's own text.
   const [typedConcept, setTypedConcept] = useState<string | null>(null);
-  // Not a project setting: it decides where the form goes next.
-  const [findRequirements, setFindRequirements] = useState(true);
+  // Not a project setting: it decides where the form goes next. Off unless
+  // asked for, because reading the concept takes the planning model a while.
+  const [findRequirements, setFindRequirements] = useState(false);
   const [climax, setClimax] = useState("");
   const [aftermathScenes, setAftermathScenes] = useState<number | undefined>(undefined);
   const [references, setReferences] = useState<File[]>([]);

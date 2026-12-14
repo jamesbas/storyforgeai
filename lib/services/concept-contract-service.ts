@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import { repository } from "@/lib/db/store";
 import { PrerequisiteError, ValidationError } from "@/lib/errors";
 import { conceptContractAgent } from "@/lib/agents/concept-contract-agent";
+import { conceptOptionsAgent, type OpenItem } from "@/lib/agents/concept-options-agent";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
 import {
   conceptContractUpdateSchema,
   contractIssues,
+  liveSuggestions,
   nextRequirementId,
+  requirementOptionsRequestSchema,
   revisedContract,
   type ConceptContract,
   type ConceptContractUpdate,
@@ -62,7 +65,7 @@ export async function extractConceptContract(projectId: string): Promise<Project
     const anchored = { originalConcept: texts.typed, originalConceptHash: conceptHash(texts.typed) };
     const contract: ConceptContract = previous
       ? revisedContract({ ...previous, ...anchored }, content, false, now)
-      : { version: 1, revision: 1, approval: "draft", ...anchored, ...content };
+      : { version: 1, revision: 1, approval: "draft", ...anchored, ...content, suggestions: [] };
     const issues = contractIssues(contract);
     if (issues.length) {
       throw new Error(`The concept reader produced an unsound contract: ${issues.map((i) => i.code).join(", ")}`);
@@ -161,4 +164,67 @@ export async function saveConceptContract(projectId: string, raw: unknown): Prom
     requirements: contract.requirements.length,
   });
   return updated;
+}
+
+/**
+ * Suggest ways to settle open items, and say which ones a requirement already
+ * settles.
+ *
+ * Suggestions are advice, so storing them moves neither the revision nor the
+ * approval. They are matched to their item by its text and replace any earlier
+ * ones for the same item. The requirements come from the panel when it sends
+ * them, unsaved edits included, so nothing suggested contradicts what the user
+ * has just written.
+ */
+export async function suggestRequirementOptions(projectId: string, raw: unknown): Promise<ProjectRecord> {
+  const input = requirementOptionsRequestSchema.parse(raw);
+  const before = await getProjectRecord(projectId);
+  const stored = before.conceptContract;
+  if (!stored) throw new PrerequisiteError("Find the concept's requirements before asking for suggestions.");
+  const provider = getPlanningProvider();
+  if (!provider) {
+    throw new PrerequisiteError("Suggestions need a planning model. Settle these by hand, or configure one in Settings.");
+  }
+  await assertIdle(projectId, "suggesting requirements");
+
+  const keyOf = (item: OpenItem) => `${item.list}\n${item.item}`;
+  const items = [...new Map(input.items.map((item) => [keyOf(item), item])).values()]
+    .filter((item) => stored[item.list].includes(item.item));
+  if (items.length === 0) {
+    throw new ValidationError("Those items are no longer open. Save your changes, then ask again.");
+  }
+  const requirements = (input.requirements ?? stored.requirements)
+    .map((r) => ({ id: r.id.trim(), statement: r.statement.replace(/\s+/g, " ").trim(), strength: r.strength }))
+    .filter((r) => r.statement);
+
+  return trackAgentRun(projectId, "contract", "Requirement suggestions", async () => {
+    const executions: ArtifactExecution[] = [];
+    const found = await conceptOptionsAgent(
+      { concept: before.project.concept, items, requirements, project: before.project },
+      provider,
+      { onExecution: (execution) => executions.push(execution), correlationId: randomUUID() },
+    );
+
+    // Read again after the model call, so the write carries nothing stale.
+    const record = await getProjectRecord(projectId);
+    const contract = record.conceptContract;
+    if (!contract) throw new PrerequisiteError("The concept's requirements were removed while suggesting.");
+    const asked = new Set(items.map(keyOf));
+    const suggestions = liveSuggestions(
+      [...contract.suggestions.filter((suggestion) => !asked.has(keyOf(suggestion))), ...found],
+      contract,
+    );
+
+    const updated: ProjectRecord = {
+      ...record,
+      conceptContract: { ...contract, suggestions },
+      executions: executions.reduce<ArtifactExecution[] | undefined>(
+        (all, execution) => appendExecution(all, execution),
+        record.executions,
+      ),
+    };
+    await repository.update(projectId, updated);
+    logEvent("concept_contract.suggested", { projectId, asked: items.length, answered: found.length });
+    return updated;
+  });
 }

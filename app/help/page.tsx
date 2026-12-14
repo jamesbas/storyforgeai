@@ -251,11 +251,12 @@ export default function HelpPage() {
           <p className={p}>
             <strong>What you typed is kept.</strong> Pressing <em>Use this</em> replaces the text in
             the box, but the project also records what you had typed before the first suggestion you
-            accepted. <strong>List the facts the film must keep</strong>, at the foot of the form,
-            then opens the new project on the Agentic Canvas and reads your concept for its
+            accepted. Tick <strong>List the facts the film must keep</strong>, at the foot of the
+            form, and the new project opens on the Agentic Canvas and reads your concept for its
             requirements: facts from your own words are listed as requirements, and anything only
-            the suggestion added is offered separately for you to keep or dismiss. Untick it to go
-            straight to the storyboard; you can find them later from the canvas.
+            the suggestion added is offered separately for you to keep or dismiss. It is off by
+            default, so the form goes straight to the storyboard; you can find them later from the
+            canvas.
           </p>
 
           <h3 className={h3}>Duration &amp; clip length</h3>
@@ -1620,6 +1621,15 @@ export default function HelpPage() {
             Director — is told the requirements outrank every other plan. Approving changed
             requirements marks the arc out of date, and the next storyboard rewrites it unless you
             edited its beats. The image and video prompts are not yet checked against them.
+          </p>
+          <p className={p}>
+            <strong>Settling what the concept leaves open.</strong> Items under <em>Free to
+            decide</em> and <em>Worth settling</em> each have <em>Suggest</em>, which offers two or
+            three ready-made requirements with a proposed hard or soft; <em>Suggest for all</em>{" "}
+            asks for every item in one request. Press <em>Use</em> on one to add it to{" "}
+            <em>Must keep</em>, or <em>Make requirement</em> to write your own answer. An item a
+            requirement already settles says which, so it can go. Once approved, the panel closes
+            to a one-line summary; click its title to open it again.
           </p>
           <p className={p}>
             <strong>View or edit what an agent wrote.</strong> Once an agent has produced something,

@@ -84,7 +84,12 @@ export const PROMPT_VERSIONS = {
   dialogue: "dialogue-v1",
   // v1: lists the facts the concept must keep, each quoting the typed concept,
   // with entities, details left open and questions for the writer.
-  conceptContract: "concept-contract-v1",
+  // v2: merges facts that restate each other, says when a temporary state ends,
+  // and leaves no two requirements contradicting each other.
+  conceptContract: "concept-contract-v2",
+  // v1: two or three ready-made requirements per open item, or the requirement
+  // that already settles it.
+  conceptOptions: "concept-options-v1",
 } as const;
 
 /**
