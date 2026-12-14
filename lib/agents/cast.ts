@@ -1,5 +1,5 @@
 import { referenceImagesOf } from "@/lib/schemas/character";
-import { nudeWithDetail, positiveGarments, wardrobeSentence } from "@/lib/agents/wardrobe";
+import { nudeWithDetail, positiveGarments, renderedOutfit, wardrobeSentence } from "@/lib/agents/wardrobe";
 import { complexionOf, complexionPhrase, conveysComplexion, hasComplexion } from "@/lib/agents/identity";
 import type { Character } from "@/lib/schemas/character";
 
@@ -138,8 +138,8 @@ function boundAppearance(appearance: string, wardrobe: string | undefined): stri
   if (NUDE.test(wardrobe)) return `${body}, completely naked with no clothing.`;
   const detail = nudeWithDetail(wardrobe);
   return detail
-    ? `${body}, nude; ${positiveGarments(detail)}.`
-    : `${body}, dressed in ${positiveGarments(wardrobe)}.`;
+    ? `${body}, nude; ${renderedOutfit(detail)}.`
+    : `${body}, dressed in ${renderedOutfit(wardrobe)}.`;
 }
 
 /** How much of a character's sheet a shot can actually use. */

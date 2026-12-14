@@ -159,9 +159,22 @@ const EUPHEMISMS: readonly RegExp[] = [
  * name genital anatomy is a demand the scene cannot meet — observed live on an
  * undressing scene whose prompt was correct, rejected for `anatomy_unnamed`,
  * and then repaired by pasting the card's action back into a still.
+ *
+ * "Takes her", "enters her" and "engages her" count only where the sentence
+ * stops there or says how. Followed by a noun they are everyday prose — "takes
+ * her mouth", "enters her car" — and live, "the heat shimmer takes him" asked a
+ * departing walker's frame for anatomy and a position. "Climax" counts only as
+ * a verb: the noun is what StoryForge calls a story's turning point.
  */
-const SEX_ACT =
-  /\b(?:sex|sexual|intercourse|penetrat\w*|thrust\w*|straddl\w*|riding|mounts?|mounted|fellati\w*|blow ?job|cunnilingus|going down on|masturbat\w*|orgasm\w*|climax\w*|ejaculat\w*|fuck\w*|cocks?|dicks?|pussy|cunt|penis|vagina|vulva|labia|clitoris|clit|genitals?|makes? love|lovemaking|engages? (?:her|him)|enters? (?:her|him)|takes (?:her|him))\b/i;
+const ACT_MANNER =
+  String.raw`(?=\s*(?:[.,;:!?)\u2014\u2013-]|$)|\s+(?:from behind|from the back|slowly|again|deep(?:er|ly)?|fully|completely|hard|roughly|gently|in one)\b)`;
+const SEX_ACT = new RegExp(
+  String.raw`\b(?:sex|sexual|intercourse|penetrat\w*|thrust\w*|straddl\w*|riding|mounts?|mounted|fellati\w*|blow ?job|cunnilingus|going down on|masturbat\w*|orgasm\w*|climax(?:es|ed|ing)|ejaculat\w*|fuck\w*|cocks?|dicks?|pussy|cunt|penis|vagina|vulva|labia|clitoris|clit|genitals?|makes? love|lovemaking|` +
+    String.raw`(?:engages?|enters?) (?:her|him)${ACT_MANNER}|` +
+    String.raw`takes (?:her|him)(?=\s+(?:from behind|from the back|hard|deep(?:er|ly)?|roughly|fully|completely)\b)|` +
+    String.raw`takes (?:her|him) (?:in|into) (?:her|his|their) (?:mouth|hands?))\b`,
+  "i",
+);
 
 /**
  * Whether the scene leaves anyone out of their clothes.
@@ -169,9 +182,16 @@ const SEX_ACT =
  * A weaker condition than an act, and it gates a different check: clothing the
  * model invented is a fault wherever the card says someone is bare, but only an
  * act can be asked for anatomy, contact and a position.
+ *
+ * Breasts and nipples are anatomy, not a state of undress: "medium sized
+ * breasts" in a character's description, or a nipple pressing through a bikini
+ * top, leaves her clothed. They count only where the card says they are bare.
+ * And "strip" is a verb here, never "a strip of dry dirt" or "the scrub strip
+ * east of the car" — live, those readings made an opening shot of a parked car
+ * an undressing scene, and the repair rewrote everyone in it as naked.
  */
 const UNDRESSED_STATE =
-  /\b(?:nude|nudity|naked|topless|undressed|unclothed|strips?|stripped|bare (?:breasts?|skin|body)|nipples?|breasts)\b/i;
+  /\b(?:nude|nudity|naked|topless|undressed|unclothed|strip(?:s|ped|ping)?\s+(?:off|down|naked|bare|nude|away|her|him|them|herself|himself|themselves)|(?:to|and|then|she|he|they|we|men|women|both)\s+strip|(?<!\b(?:a|the|one|this|that|each|these|those)\s)strips(?!\s+(?:of|club|mall|light|lights|steak)\b)|stripped|bare (?:breasts?|skin|body)|(?:breasts?|nipples?)\s+(?:\w+\s+)?(?:bare|exposed|uncovered|free)|(?:exposed|uncovered|naked|bared)\s+(?:\w+\s+)?(?:breasts?|nipples?))\b/i;
 
 /** Parts a render can draw. Breasts are excluded: they do not establish an act. */
 const GENITAL_ANATOMY =
@@ -889,9 +909,13 @@ export function gateRepairDirective(
   }
   if (codes.includes("wardrobe_contradicts_act")) {
     reasons.push(
-      "you put clothing on someone taking part in the act; every participant is naked unless " +
-        "this scene's wardrobe, the scene card or the visual bible dresses them. A person the " +
-        "card dresses who only touches, fondles or tips someone keeps those clothes",
+      depictsSexAct(ctx.scene)
+        ? "you put clothing on someone taking part in the act; every participant is naked unless " +
+            "this scene's wardrobe, the scene card or the visual bible dresses them. A person the " +
+            "card dresses who only touches, fondles or tips someone keeps those clothes"
+        : "you put clothing on someone the scene card leaves undressed; give each person exactly " +
+            "the clothing this scene's wardrobe and the scene card state, and nothing the card " +
+            "has taken off",
     );
   }
   if (codes.includes("framing_too_tight")) {
@@ -964,9 +988,16 @@ export function repairImagePrompt(
   // the paraphrase index below is built from it. Any act guard already in the
   // prompt is an echo and comes out first; it goes back only if this frame
   // still dresses a participant.
+  //
+  // Only for a scene that depicts an act. The guard speaks of "the act", and the
+  // garment replacement writes "naked" where clothing was: in a frame with no
+  // act, both undress people the card leaves clothed. Such a frame keeps its
+  // flag and its retry, and a person decides.
   let body = withoutActGuard(prompt).trim();
   const dressesParticipant =
-    codes.includes("wardrobe_contradicts_act") && inventedGarments(body, established, scope).length > 0;
+    codes.includes("wardrobe_contradicts_act") &&
+    depictsSexAct(ctx.scene) &&
+    inventedGarments(body, established, scope).length > 0;
   if (dressesParticipant) {
     body = withoutInventedGarments(body, established, scope);
   }

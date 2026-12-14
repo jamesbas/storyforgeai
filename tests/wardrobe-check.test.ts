@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { isNudeState, isUndressed, nudeWithDetail, wardrobeContradictions, wardrobeSentence } from "@/lib/agents/wardrobe";
 import { castPromptSuffix } from "@/lib/agents/cast";
+import { garmentsOnly, positiveGarments } from "@/lib/agents/wardrobe";
 import { inventedGarments, wardrobeConflicts } from "@/lib/agents/prompt-gate";
 import type { Project } from "@/lib/schemas/project";
 import type { Character } from "@/lib/schemas/character";
@@ -243,5 +244,50 @@ describe("a person named only as the object of someone else's action", () => {
   it("still is when a relative clause turns back to them", () => {
     const prompt = "Medium shot. TLBr3f leans toward Juan, who is shirtless and grinning.";
     expect(wardrobeConflicts(prompt, { Juan: JUAN })).toHaveLength(1);
+  });
+});
+
+/**
+ * Live, "only the blue bikini — no shirt" reached every keyframe as a "bare
+ * chest", and the wardrobe check then flagged StoryForge's own sentence as
+ * undressing her. An absence is bare skin only where nothing else covers it.
+ */
+describe("an absent garment where another one covers the same place", () => {
+  it("is dropped rather than called bare skin", () => {
+    const text = positiveGarments("Wearing only the solid blue bikini and nothing else — no shirt, no cover-up, no shoes");
+    expect(text).not.toMatch(/bare chest|no shirt/);
+    expect(text).toContain("bare feet");
+    expect(positiveGarments("white sneakers, no socks")).toBe("white sneakers");
+    expect(positiveGarments("denim skirt, no panties")).toBe("denim skirt");
+    expect(positiveGarments("loose blouse, no bra")).toBe("loose blouse");
+  });
+
+  it("is still bare skin where nothing covers it", () => {
+    expect(positiveGarments("black silk trousers, no shirt")).toBe("black silk trousers, bare chest");
+    expect(positiveGarments("bikini bottoms, no top")).toBe("bikini bottoms, bare chest");
+  });
+});
+
+/**
+ * A stored outfit carries hair, skin and which shoulders are bare, and all of it
+ * went into the continuity sentence — 700 characters for one person, beside a
+ * cast sheet already describing her — until the prompt outgrew its budget.
+ */
+describe("the wardrobe a render prompt is given", () => {
+  it("states the garments, without the body or a doubled verb", () => {
+    const live =
+      "Wearing only the solid blue bikini and nothing else — no shirt, no shoes — the swimwear fabric " +
+      "damp and darkened a shade deeper, bare shoulders, bare ribs, layered shoulder-length blonde hair " +
+      "salt-matted at the ends, natural skin texture visible.";
+    expect(wardrobeSentence("Mara", live)).toBe(
+      "Mara is dressed in only the solid blue bikini and nothing else — bare feet — the swimwear " +
+        "fabric damp and darkened a shade deeper.",
+    );
+  });
+
+  it("keeps a garment clause however much of the body it mentions", () => {
+    expect(garmentsOnly("white towel wrapped around her shoulders, damp hair")).toBe(
+      "white towel wrapped around her shoulders",
+    );
   });
 });

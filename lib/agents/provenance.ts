@@ -35,6 +35,8 @@ export type ExecuteOptions<T> = {
    * that came back short. Returning a reason sends it to the fallback.
    */
   validate?: (value: T) => FailureReason | undefined;
+  /** Says what `validate` found wrong, for the execution record. */
+  rejectionDetail?: (value: T) => string | undefined;
   onExecution?: ExecutionCollector;
   evidence?: { mode: QcEvidenceMode; attachments: number };
   attempted?: { total: number; fromLlm: number };
@@ -97,10 +99,15 @@ export async function executeArtifact<T>(options: ExecuteOptions<T>): Promise<Ex
         detail = result.detail;
       } else {
         const rejected = validate?.(result.value);
-        if (rejected) reason = rejected;
-        else {
+        if (rejected) {
+          reason = rejected;
+          // What was wrong with the answer, and anything the call itself
+          // reported about it — without both, a fallback says only its code.
+          detail = [options.rejectionDetail?.(result.value), result.note].filter(Boolean).join("; ") || undefined;
+        } else {
           value = result.value;
           source = options.source ?? "llm";
+          detail = result.note;
           const outcome = options.outcome?.(result.value);
           if (outcome) {
             source = outcome.source ?? source;

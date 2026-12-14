@@ -371,10 +371,10 @@ export async function storyboardAgent(
       othersWardrobe: Object.keys(now.others).length ? now.others : undefined,
       // Only this batch's beats, so the model is not tempted to cover the rest.
       segmentNumbers,
-      segmentBeats: storyPlan.segmentBeats.slice(start, end),
       emotionalProgression: storyPlan.emotionalProgression.slice(start, end),
-      // The same beats keyed by segment, so a card cannot be written against
-      // the wrong one by miscounting two parallel arrays.
+      // Keyed by segment, so a card cannot be written against the wrong beat by
+      // miscounting a list. Sent once: the same beats also went as a plain
+      // array, which repeated every beat in every request for no gain.
       beatsBySegment: Object.fromEntries(
         segmentNumbers.map((n) => [String(n), storyPlan.segmentBeats[n - 1] ?? ""]),
       ),

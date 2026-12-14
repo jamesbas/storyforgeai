@@ -13,7 +13,19 @@ import { getPlanningModel, getVisionModel } from "@/lib/services/planning-model-
  * malformed JSON used to be indistinguishable from no model at all.
  */
 export type ProviderResult<T> =
-  | { ok: true; value: T; provider: string; model?: string; format?: string }
+  | {
+      ok: true;
+      value: T;
+      provider: string;
+      model?: string;
+      format?: string;
+      /**
+       * Something the caller should know about an answer that is otherwise
+       * usable — such as part of it that could not be written. Recorded as the
+       * execution's detail.
+       */
+      note?: string;
+    }
   | {
       ok: false;
       reason: FailureReason;
@@ -146,8 +158,17 @@ type OpenAiCtor = new (opts: {
  * Small local models often wrap JSON in prose or a fenced block even when asked
  * for raw JSON. Reasoning models may also inline a <think> block in the content
  * rather than splitting it into `reasoning_content`. Recover the JSON either way.
+ *
+ * With `closeUnfinished`, a reply that ends one or two brackets short is closed
+ * as well. Live, a story-arc continuation came back complete apart from its
+ * final `}` and the whole arc fell back to the template. Only for a reply the
+ * model ended itself: one cut off by the token limit is missing content, not
+ * punctuation, and closing it would pass a truncated answer off as whole.
  */
-export function extractJsonObject(content: string): unknown | null {
+export function extractJsonObject(
+  content: string,
+  options: { closeUnfinished?: boolean } = {},
+): unknown | null {
   const withoutThinking = content.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   const trimmed = withoutThinking || content.trim();
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
@@ -168,7 +189,52 @@ export function extractJsonObject(content: string): unknown | null {
       }
     }
   }
+  if (options.closeUnfinished) {
+    for (const candidate of candidates) {
+      const start = candidate.indexOf("{");
+      const closed = start >= 0 ? closedJson(candidate.slice(start)) : undefined;
+      if (closed === undefined) continue;
+      try {
+        return JSON.parse(closed);
+      } catch {
+        // not a missing bracket after all
+      }
+    }
+  }
   return null;
+}
+
+/** Most brackets a reply may be missing and still count as finished. */
+const MAX_MISSING_CLOSERS = 2;
+
+/**
+ * The text with its unclosed brackets closed, or undefined when it does not end
+ * like a finished answer: inside a string, after a comma or colon, or so many
+ * levels short that something other than punctuation is missing.
+ */
+function closedJson(text: string): string | undefined {
+  const open: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (const char of text) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{") open.push("}");
+    else if (char === "[") open.push("]");
+    else if (char === "}" || char === "]") {
+      if (open.pop() !== char) return undefined;
+    }
+  }
+  const body = text.trimEnd();
+  if (inString || open.length === 0 || open.length > MAX_MISSING_CLOSERS || /[,:[{]$/.test(body)) {
+    return undefined;
+  }
+  return body + open.reverse().join("");
 }
 
 /**
@@ -458,7 +524,7 @@ function createOpenAiProvider(): PlanningProvider {
           );
         }
 
-        const json = extractJsonObject(content);
+        const json = extractJsonObject(content, { closeUnfinished: choice?.finish_reason === "stop" });
         if (json === null) {
           // Truncation and garbage look alike in the sample, but need opposite
           // fixes: finish_reason=length means the budget ran out mid-object

@@ -225,4 +225,18 @@ describe("the concept requirements panel", () => {
     render(<ConceptContractPanel projectId="p1" record={recordWith(undefined, false)} locked={false} onRecord={vi.fn()} />);
     expect(screen.getByText(/created before StoryForge kept the concept as you typed it/)).toBeInTheDocument();
   });
+
+  it("shows the concept as typed, and as saved when a suggestion changed it", async () => {
+    const record = {
+      ...recordWith(draft()),
+      conceptOrigin: { typed: "A couple waits in their parked car.", typedHash: "h", recordedAt: "now" },
+    } as ProjectRecord;
+    render(<ConceptContractPanel projectId="p4" record={record} locked={false} onRecord={vi.fn()} />);
+
+    await userEvent.setup().click(screen.getByText("Your concept as typed"));
+    const shown = screen.getByTestId("concept-as-typed");
+    expect(shown).toHaveTextContent("A couple waits in their parked car.");
+    expect(shown).toHaveTextContent("As saved, after the suggestion you accepted");
+    expect(shown).toHaveTextContent(record.project.concept);
+  });
 });

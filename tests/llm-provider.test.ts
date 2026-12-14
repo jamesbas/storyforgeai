@@ -133,6 +133,22 @@ describe("extractJsonObject", () => {
   it("returns null when there is no JSON at all", () => {
     expect(extractJsonObject("I cannot help with that.")).toBeNull();
   });
+
+  /** Live: a story-arc continuation, complete but for its final brace, cost the whole arc. */
+  it("closes a finished reply that is a bracket short, when asked to", () => {
+    const short = '{"entries":{"9":"a","10":"b {x}"},"emotions":{"9":"c"}';
+    expect(extractJsonObject(short)).toBeNull();
+    expect(extractJsonObject(short, { closeUnfinished: true })).toEqual({
+      entries: { "9": "a", "10": "b {x}" },
+      emotions: { "9": "c" },
+    });
+  });
+
+  it("does not close a reply that stopped mid-answer", () => {
+    for (const cut of ['{"entries":{"9":"a","10":"b', '{"entries":{"9":"a",', '{"a":{"b":{"c":[1']) {
+      expect(extractJsonObject(cut, { closeUnfinished: true })).toBeNull();
+    }
+  });
 });
 
 describe("isResponseFormatRejection", () => {

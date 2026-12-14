@@ -157,6 +157,9 @@ export function withSegmentGapsFilled<T>(
     const companionMap = { ...(companion?.read(first.value) ?? {}) };
     const schema = followUpSchema(companion?.key, extras?.shape);
     const rounds = maxRoundsFor(options.segmentCount);
+    // Why segments are still missing when the loop gives up, so a short result
+    // says what happened instead of leaving the execution blank.
+    let stopped: string | undefined;
 
     for (let round = 1; round <= rounds; round += 1) {
       const missing = segmentsMissingFrom(map, options.segmentCount);
@@ -192,7 +195,12 @@ export function withSegmentGapsFilled<T>(
         schema,
         { systemPromptScope: options.systemPromptScope },
       )();
-      if (!filled.ok) break;
+      if (!filled.ok) {
+        stopped =
+          `segments ${window.join(", ")} could not be written: ${filled.reason}` +
+          (filled.detail ? ` (${filled.detail})` : "");
+        break;
+      }
       if (extras) current = extras.merge(current, filled.value, window);
 
       // Keyed by the plain number whatever the model answered with, so the next
@@ -223,11 +231,23 @@ export function withSegmentGapsFilled<T>(
         ...(companion ? { [`filled_${companion.key}`]: addedCompanion } : {}),
         outstanding: outstanding.length,
       });
-      if (added + addedCompanion === 0) break;
+      if (added + addedCompanion === 0) {
+        stopped = `segments ${window.join(", ")} came back empty`;
+        break;
+      }
     }
 
     const written = options.write(current, map);
-    return { ...first, value: companion ? companion.write(written, companionMap) : written };
+    const short = union(
+      segmentsMissingFrom(map, options.segmentCount),
+      companion ? segmentsMissingFrom(companionMap, options.segmentCount) : [],
+    );
+    const note = short.length && stopped ? stopped : first.note;
+    return {
+      ...first,
+      value: companion ? companion.write(written, companionMap) : written,
+      ...(note ? { note } : {}),
+    };
   };
 }
 

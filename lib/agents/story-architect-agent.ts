@@ -432,6 +432,8 @@ export async function storyArchitectAgent(
     // One beat per segment, even if the model returned a different count.
     validate: (plan) =>
       plan.segmentBeats.length === ctx.project.segmentCount ? undefined : "short_collection",
+    rejectionDetail: (plan) =>
+      `the arc has ${plan.segmentBeats.length} of ${ctx.project.segmentCount} beats, so the template arc was used`,
     fallback: () => buildStoryPlan(ctx.project),
     outcome: (plan) => arcOutcome(plan, ctx.project.segmentCount, climax),
   });

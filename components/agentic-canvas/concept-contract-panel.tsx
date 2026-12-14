@@ -363,6 +363,24 @@ export function ConceptContractPanel({
         </p>
       ) : null}
 
+      {open ? (
+        <details data-testid="concept-as-typed" className="rounded-md border border-white/5 px-3 py-2">
+          <summary className="cursor-pointer text-xs font-medium text-slate-300">
+            {record.conceptOrigin ? "Your concept as typed" : "Your concept"}
+          </summary>
+          <p className="mt-2 whitespace-pre-wrap text-sm text-slate-200">
+            {(record.conceptOrigin ? record.conceptOrigin.typed : record.project.concept).trim() ||
+              "Nothing was typed: the concept was written from your reference images."}
+          </p>
+          {record.conceptOrigin && record.project.concept.trim() !== record.conceptOrigin.typed.trim() ? (
+            <>
+              <p className="mt-3 text-xs font-medium text-slate-300">As saved, after the suggestion you accepted</p>
+              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-400">{record.project.concept}</p>
+            </>
+          ) : null}
+        </details>
+      ) : null}
+
       <RunError message={error} />
       <AsyncStatus testId="concept-contract-status" message={status} busy={working !== null} />
 

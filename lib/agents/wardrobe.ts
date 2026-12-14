@@ -201,26 +201,90 @@ export function frameWardrobeByName(
  * the invented garment then travelled: the next frame, conditioned on that one,
  * put the maroon shirt on a different character entirely.
  *
+ * An absence is only bare skin when nothing else covers that part of the body.
+ * "Only the blue bikini — no shirt" became "bare chest", which told the image
+ * model a woman in a bikini top was topless. Where another garment covers the
+ * area, the absence is simply dropped: the garment already says what is worn.
+ *
  * Render prompts only. The stored wardrobe keeps the wording a person wrote.
  */
-const NEGATED_GARMENTS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bno (?:shirt|top|upper garments?)\b/gi, "bare chest"],
+const COVERS_UPPER =
+  /\b(?:bras?|bralettes?|bikini tops?|bikinis?(?!\s+(?:bottoms?|briefs|pants))|swimsuits?|one-pieces?|leotards?|lingerie|corsets?|bustiers?|bodysuits?|teddy|camisoles?|crop tops?|tube tops?|tank tops?|tanks?|tops?|tees?|t-?shirts?|shirts?|blouses?|polos?|henleys?|sweaters?|jumpers?|hoodies?|sweatshirts?|dress(?:es)?|sundress(?:es)?|gowns?|halters?|bodices?|tunics?|jumpsuits?|overalls|pajamas?|pyjamas?|uniforms?)\b/i;
+const COVERS_LOWER =
+  /\b(?:trousers|pants|jeans|slacks|chinos|joggers|sweatpants|leggings|tights|shorts|skirts?|kilts?|sarongs?|dress(?:es)?|sundress(?:es)?|gowns?|bikinis?(?!\s+tops?)|bikini bottoms?|swimsuits?|swim trunks|one-pieces?|leotards?|bodysuits?|jumpsuits?|overalls|boxers|briefs|panties|knickers|thongs?|g-strings?|underwear|pajamas?|pyjamas?|uniforms?)\b/i;
+const COVERS_FEET =
+  /\b(?:shoes|sneakers|trainers|boots|sandals|flip-?flops|heels|stilettos|pumps|flats|loafers|slippers|clogs|mules|moccasins|socks|stockings)\b/i;
+
+const NEGATED_GARMENTS: ReadonlyArray<readonly [RegExp, string, RegExp?]> = [
+  [/\bno (?:shirt|top|upper garments?)\b/gi, "bare chest", COVERS_UPPER],
   [/\bshirtless\b/gi, "bare chest"],
-  [/\bno (?:bra|brassiere)\b/gi, "bare breasts"],
-  [/\bno (?:briefs|panties|knickers|underwear|undergarments)\b/gi, "bare hips"],
-  [/\bno (?:shoes|footwear|socks)\b/gi, "bare feet"],
+  [/\bno (?:bra|brassiere)\b/gi, "bare breasts", COVERS_UPPER],
+  [/\bno (?:briefs|panties|knickers|underwear|undergarments)\b/gi, "bare hips", COVERS_LOWER],
+  [/\bno (?:shoes|footwear|socks)\b/gi, "bare feet", COVERS_FEET],
   [/\bno other (?:garments?|clothing|clothes)\b/gi, "and nothing else"],
 ];
 
+/** Every "no X" or "without X" phrase, which names a garment without anyone wearing it. */
+const ABSENCE = /\b(?:no|without)\s+(?:other\s+)?[\w-]+(?:\s+(?:tops?|bottoms?|garments?|up))?/gi;
+
 export function positiveGarments(wardrobe: string): string {
+  const worn = wardrobe.replace(ABSENCE, " ");
   let text = wardrobe;
-  for (const [pattern, replacement] of NEGATED_GARMENTS) text = text.replace(pattern, replacement);
+  for (const [pattern, replacement, covered] of NEGATED_GARMENTS) {
+    text = text.replace(pattern, covered?.test(worn) ? "" : replacement);
+  }
   return text
     .replace(/,\s*and nothing else/gi, " and nothing else")
+    // Dropped absences leave their separators behind: ", ," and "— ,".
+    .replace(/(?:\s*,\s*){2,}/g, ", ")
+    .replace(/([—–])\s*,\s*/g, "$1 ")
+    .replace(/\s*,\s*([—–])/g, " $1")
     .replace(/\s*,\s*/g, ", ")
     .replace(/\s+/g, " ")
-    .replace(/^[,\s]+|[,\s]+$/g, "")
+    .replace(/(?:\s*[—–]\s*){2,}/g, " — ")
+    .replace(/^[,\s—–]+|[,\s—–]+$/g, "")
     .trim();
+}
+
+/** Words naming something worn, or the state of being without it. */
+const WORN_WORD =
+  /\b(?:bikinis?|swim\w*|one-pieces?|bras?|bralettes?|lingerie|corsets?|bustiers?|bodysuits?|leotards?|teddy|camisoles?|tops?|tanks?|tees?|t-?shirts?|shirts?|blouses?|polos?|henleys?|dress(?:es)?|sundress(?:es)?|gowns?|robes?|jackets?|coats?|blazers?|sweaters?|jumpers?|hoodies?|sweatshirts?|cardigans?|vests?|bodices?|halters?|tunics?|uniforms?|jumpsuits?|overalls|pajamas?|pyjamas?|trousers|pants|jeans|slacks|chinos|joggers|sweatpants|leggings|tights|stockings|shorts|skirts?|kilts?|sarongs?|briefs|panties|knickers|thongs?|g-strings?|boxers|underwear|bottoms?|shoes|sneakers|trainers|boots|sandals|flip-?flops|heels|loafers|slippers|socks|hats?|caps?|beanies?|headbands?|bandanas?|scarf|scarves|gloves|belts?|ties?|jewell?ery|necklaces?|earrings?|bracelets?|rings?|watch(?:es)?|sunglasses|glasses|towels?|cover-ups?|straps?|fabric|cloth(?:es|ing)?|garments?|outfit|nothing|nude|naked|topless|shirtless|barefoot|bare[-\s](?:feet|chest(?:ed)?|breasts?|breasted))\b/i;
+/** Words about the body, hair or skin rather than what covers it. */
+const BODY_WORD =
+  /\b(?:hair|hairline|skin|complexion|eyes?|freckles?|makeup|lips|sweat\w*|sheen|shoulders?|ribs?|thighs?|arms?|legs?|stomach|belly|waist|sternum|collarbones?|neck|face|jaw|build|muscles?|figure|texture)\b/i;
+
+/**
+ * The garments of a wardrobe string, without the body it describes.
+ *
+ * Stored wardrobe states carry whatever the writer put in them — hair, skin,
+ * sweat, which shoulders are bare — and the continuity sentence appended to a
+ * render prompt carried all of it. One live outfit ran to 700 characters, the
+ * cast sheet already described the same person, and the appended text alone
+ * outgrew the prompt's word budget. A clause about the body with no garment in
+ * it goes; a clause naming a garment or its state stays, however long.
+ */
+export function garmentsOnly(wardrobe: string): string {
+  const parts = wardrobe.trim().split(/(\s*[—–;]\s*|\s*,\s*|(?<=\.)\s+)/);
+  const kept: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const clause = parts[i]!;
+    if (!clause.trim()) continue;
+    if (BODY_WORD.test(clause) && !WORN_WORD.test(clause)) continue;
+    if (kept.length) kept.push(parts[i - 1] ?? ", ");
+    kept.push(clause);
+  }
+  const condensed = kept.join("").replace(/[,;\s—–]+$/, "").trim();
+  return condensed || wardrobe.trim();
+}
+
+/** "Wearing only the bikini" as an outfit, so "dressed in" does not read "dressed in Wearing". */
+function withoutWearingVerb(wardrobe: string): string {
+  return wardrobe.trim().replace(/^(?:is\s+)?(?:wearing|wears|dressed in|clad in|clothed in|in(?=\s+(?:a|an|the|her|his|their|only|just|nothing)\b))\s+/i, "");
+}
+
+/** A wardrobe string as the render prompt should state it: garments only, positively worded. */
+export function renderedOutfit(wardrobe: string): string {
+  return positiveGarments(garmentsOnly(withoutWearingVerb(wardrobe)));
 }
 
 /**
@@ -237,7 +301,7 @@ export function positiveGarments(wardrobe: string): string {
 export function othersWardrobeSuffix(others: Record<string, string>, body = ""): string {
   const entries = Object.entries(others).filter(([subject, outfit]) => {
     if (!outfit.trim()) return false;
-    const garments = positiveGarments(outfit.trim()).toLocaleLowerCase();
+    const garments = renderedOutfit(outfit.trim()).toLocaleLowerCase();
     return !body.split(/[.!?]/).some((sentence) =>
       Object.keys(othersInFrame(sentence, { [subject]: outfit })).length > 0 &&
       sentence.toLocaleLowerCase().includes(garments),
@@ -473,8 +537,8 @@ export function isNudeState(wardrobe: string): boolean {
 export function wardrobeSentence(subject: string, wardrobe: string): string {
   if (isUndressed(wardrobe)) return `${subject} is completely naked with no clothing.`;
   const detail = nudeWithDetail(wardrobe);
-  if (detail) return `${subject} is nude; ${positiveGarments(detail)}.`;
-  return `${subject} is dressed in ${positiveGarments(wardrobe)}.`;
+  if (detail) return `${subject} is nude; ${renderedOutfit(detail)}.`;
+  return `${subject} is dressed in ${renderedOutfit(wardrobe)}.`;
 }
 
 /** The project's wardrobe for a character, falling back to the library default. */

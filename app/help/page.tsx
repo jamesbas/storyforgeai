@@ -1026,10 +1026,13 @@ export default function HelpPage() {
             the word <em>shirt</em> in front of the model and it draws one — a man written that way
             came back in a maroon polo, and because the next frame is rendered against the last, the
             invented shirt then moved onto a different character. Absences are rewritten to the skin
-            for you (&quot;no shirt&quot; becomes &quot;bare chest&quot;, &quot;no other
-            garments&quot; becomes &quot;and nothing else&quot;), but the shortest path to a reliable
-            render is to write it that way yourself. The one exception is <code>nude</code>, which
-            is recognised as a wardrobe state rather than an outfit.
+            for you where nothing else covers it (&quot;no shirt&quot; becomes &quot;bare
+            chest&quot;, &quot;no other garments&quot; becomes &quot;and nothing else&quot;), and
+            dropped where something does — &quot;a bikini, no shirt&quot; keeps the bikini top on
+            rather than calling her chest bare. The wardrobe added to a render prompt names
+            garments only; hair and skin are left to the character&apos;s description. The shortest
+            path to a reliable render is still to write it that way yourself. The one exception is{" "}
+            <code>nude</code>, which is recognised as a wardrobe state rather than an outfit.
           </p>
           <p className={p}>
             That wardrobe is a <em>starting</em> outfit, not a fixed one. It is repeated into every
@@ -1629,7 +1632,9 @@ export default function HelpPage() {
             asks for every item in one request. Press <em>Use</em> on one to add it to{" "}
             <em>Must keep</em>, or <em>Make requirement</em> to write your own answer. An item a
             requirement already settles says which, so it can go. Once approved, the panel closes
-            to a one-line summary; click its title to open it again.
+            to a one-line summary; click its title to open it again. <em>Your concept as typed</em>{" "}
+            shows the words the requirements came from, and the saved concept too when an{" "}
+            <em>Expand with AI</em> suggestion changed it.
           </p>
           <p className={p}>
             <strong>View or edit what an agent wrote.</strong> Once an agent has produced something,

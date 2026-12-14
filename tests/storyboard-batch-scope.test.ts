@@ -168,13 +168,15 @@ describe("the plans a storyboard batch is shown", () => {
     const { provider, payloads } = recording();
     await storyboardAgent(ctx(), provider);
 
-    const second = payloads[1] as { beatsBySegment: Record<string, string> };
+    const second = payloads[1] as { beatsBySegment: Record<string, string>; segmentBeats?: unknown };
     expect(second.beatsBySegment).toEqual({
       "5": "beat 5",
       "6": "beat 6",
       "7": "beat 7",
       "8": "beat 8",
     });
+    // Once: the same beats also went as a list, repeating every one in every request.
+    expect(second.segmentBeats).toBeUndefined();
   });
 
   it("tells the batch not to bring a later beat forward", async () => {

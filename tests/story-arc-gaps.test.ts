@@ -127,5 +127,24 @@ describe("a story arc that stops short of the segment count", () => {
     await storyArchitectAgent(ctx(executions), provider);
     const run = executions.find((e) => e.artifact === "story_plan");
     expect(run?.fallbackReason).toBe("short_collection");
+    // Says why, not only the code: live, a first run fell back with a blank detail.
+    expect(run?.detail).toMatch(/^the arc has 2 of 24 beats, so the template arc was used; segments 3, .* came back empty$/);
+  });
+
+  it("names a continuation that could not be read", async () => {
+    const executions: ArtifactExecution[] = [];
+    const provider = {
+      name: "fake",
+      async generateJson(_system: string, user: string) {
+        if ((JSON.parse(user) as { writeOnlyTheseSegments?: number[] }).writeOnlyTheseSegments) return null;
+        return {
+          projectId: "p", logline: "l", synopsis: "s",
+          segmentBeats: ["beat 1", "beat 2"], emotionalProgression: ["f1", "f2"],
+        };
+      },
+    } as unknown as PlanningProvider;
+
+    await storyArchitectAgent(ctx(executions), provider);
+    expect(executions.find((e) => e.artifact === "story_plan")?.detail).toMatch(/segments 3, .* could not be written: unknown/);
   });
 });

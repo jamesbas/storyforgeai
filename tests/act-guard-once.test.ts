@@ -113,6 +113,46 @@ describe("withoutActGuard", () => {
   });
 });
 
+/**
+ * Live, the opening shot of a parked car was read as undressing: its card had
+ * "a strip of dry dirt" and, in a woman's description, "medium sized breasts".
+ * The repair then wrote the act sentence into a frame with no act and replaced
+ * her bikini with "naked".
+ */
+describe("a frame with no act in it", () => {
+  const opening = (extra = ""): ImageGateContext => ({
+    ...ctx(["Mara"]),
+    scene: {
+      id: "p-scene-001",
+      actionDescription: "Mara sits in the passenger seat of the parked car.",
+      visualDescription: `On the east side a strip of dry dirt, the scrub strip east of the car. Mara, blonde, medium sized breasts.${extra}`,
+      storyBeat: "They wait in the car.",
+    } as SceneDraft,
+    establishedWardrobe: { start: "blue bikini", end: "blue bikini" },
+  });
+  const prompt = "Wide shot. Mara sits in the passenger seat in a blue bikini and a white t-shirt.";
+
+  it("is not read as undressing because of a strip of ground or a description", () => {
+    expect(gateImagePrompt(prompt, "start", opening())).not.toContain("wardrobe_contradicts_act");
+  });
+
+  it.each(["She strips off the dress.", "They strip her on the back seat.", "She strips."])(
+    "still reads %j as undressing",
+    (visualDescription) => {
+      const scene = { ...opening().scene, visualDescription } as SceneDraft;
+      expect(gateImagePrompt(prompt, "start", { ...opening(), scene })).toContain("wardrobe_contradicts_act");
+    },
+  );
+
+  it("is never given the act sentence or has clothing taken off", () => {
+    const undressed = opening(" She is topless.");
+    expect(gateImagePrompt(prompt, "start", undressed)).toContain("wardrobe_contradicts_act");
+    const repaired = repairImagePrompt(prompt, "start", ["wardrobe_contradicts_act"], undressed);
+    expect(repaired).not.toContain(GUARD);
+    expect(repaired).toContain("white t-shirt");
+  });
+});
+
 describe("the guard does not travel from scene to scene", () => {
   async function setup() {
     const created = await createProject({

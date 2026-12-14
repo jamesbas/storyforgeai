@@ -79,3 +79,28 @@ describe("an act somebody talks about is not an act the frame shows", () => {
     expect(depictsSexAct(scene)).toBe(true);
   });
 });
+
+/**
+ * Live: "the heat shimmer takes him" — a walker vanishing into the haze — had
+ * the closing frame of a film asked for anatomy and a position.
+ */
+describe("everyday prose that shares a word with an act", () => {
+  it.each([
+    "Marcus keeps walking and the heat shimmer takes him — the boil erases him.",
+    "He takes her mouth again.",
+    "She enters her car and shuts the door.",
+    "He engages her in conversation.",
+    "The climax: the car pulls out of the lot.",
+  ])("is not an act: %j", (actionDescription) => {
+    expect(depictsSexAct(draft({ actionDescription }))).toBe(false);
+  });
+
+  it.each([
+    "He takes her from behind against the counter.",
+    "Mara takes him into her mouth.",
+    "He enters her slowly.",
+    "She climaxes with her head thrown back.",
+  ])("is still an act: %j", (actionDescription) => {
+    expect(depictsSexAct(draft({ actionDescription }))).toBe(true);
+  });
+});
