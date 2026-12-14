@@ -64,6 +64,8 @@ export async function enqueueDurableSceneBatch(
 }
 
 export async function drainDurableSceneBatch(projectId: string, taskId: string): Promise<void> {
+  // Checked once the batch is over, not between renders: see `checkKeyframesAfterRun`.
+  const rendered: string[] = [];
   await drainTask(projectId, taskId, {
     runEntry: async (entry, hooks): Promise<RunOutcome> => {
       // FR-6. Cheap, and it is what makes resuming a half-finished batch safe.
@@ -77,6 +79,7 @@ export async function drainDurableSceneBatch(projectId: string, taskId: string):
         await generateSceneMedia(projectId, entry.ref, {
           onJobSubmitted: (jobId) => hooks.onSubmitted(jobId),
         });
+        rendered.push(entry.ref);
         return { kind: "completed" };
       } catch (err) {
         const detail = err instanceof Error ? err.message : "Failed";
@@ -110,6 +113,14 @@ export async function drainDurableSceneBatch(projectId: string, taskId: string):
       return "unknown";
     },
   });
+  try {
+    const { checkKeyframesAfterRun } = await import("@/lib/services/scene-check-service");
+    await checkKeyframesAfterRun(projectId, rendered);
+  } catch (err) {
+    logEvent("scene.keyframe_check_failed", {
+      projectId, sceneId: "run", error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 export async function cancelDurableSceneBatch(projectId: string): Promise<number> {

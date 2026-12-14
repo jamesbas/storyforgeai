@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.29** | 2026-12-14 | **Keyframes are checked after a run renders them, not between renders.** In 3.28 a batch checked each scene's keyframes straight after rendering them. Where WanGP and the vision model share one GPU, every switch between them reloads a model, so that cost two model loads for every scene. A full generation batch now renders every keyframe first, checks them all back to back, and only then applies the face swap and renders the clips, so a wrong frame is still never animated. With **Check and re-render once**, the failing frames are rendered again together and checked again together; a kept end frame is carried into the next scene, and an end frame edited from it follows. Keyframes you render for selected scenes, one scene, or a single preview are checked once that run finishes, through the Scene check queue, and are only flagged. The progress bar shows **Checking keyframes** while it runs, and the setting is now called **Check keyframes after they render**. |
 | **3.28** | 2026-12-14 | **Keyframes can be checked as they render, and rendered once more when they come out wrong.** A correct prompt can still render someone in the wrong seat, one person twice, or the wrong place, and nothing looked at the picture until you did. The new **Check keyframes** looks at a scene's rendered keyframes with the vision model and asks five things: is everyone in their seat or position (judged from the vehicle, not the side of the picture), are exactly the expected people in frame, is it the right place, are the clothes right, and is the scene's action shown. Run it from a scene's **Scene check** panel or for selected scenes. With **Check keyframes as they render** (Project, Settings, Scene check), a batch, a scene's generation and a keyframe rerun run it on each scene before its clip and before its end frame is carried into the next scene. **Check and flag** records what is wrong and carries on; **Check and re-render once** also renders a failing frame again on a new seed and keeps whichever has fewer problems. It is on, as Check and flag, by default only for a project with approved concept requirements; other projects render exactly as before. A check that cannot run never stops a batch. Each check is one vision call per scene, and where WanGP and the vision model share a GPU the model is reloaded for every scene. |
 | **3.27** | 2026-12-14 | **Scene check, QC and Refine with feedback now read your approved requirements.** A Scene check compared a scene's prompts only with its card, and a card can already have lost something your concept asked for, so a scene that moved a couple out of their car passed. Once requirements are approved, Scene check is given the ones that apply to the scene and told they outrank the card, and it reports a prompt or card that leaves one out or contradicts it under a new **concept** category; a finding that quotes a requirement is kept rather than discarded. Its quick rules now include the written-prompt check from 3.26, and **Fix** on a missing car, place or seat adds the sentence that states it, ahead of the cast and wardrobe text, without a model call. QC's verdict after a batch and **Refine with feedback** are given the same requirements, and a feedback preview made before the requirements changed can no longer be applied after. A project without approved requirements is reviewed exactly as before and its existing Scene check results stay current; a project with them shows its checks as out of date until they are run again. |
 | **3.26** | 2026-12-14 | **Keyframe prompts are checked against your approved requirements, Krea prompts now fit what Krea reads, and keyframes hold each scene's key action.** Each written keyframe prompt is now checked for what a word can settle. Where the car is in frame, it must be named by its make or model, not just "the car". The place must be the one your requirement names (the parking lot, not only the trail beside it). Anyone whose seat is set must be put in that seat by its role, and "the right-hand seat" is caught. A frame that misses one is retried once and told exactly which; if the retry misses it too, a short sentence stating it is added. A frame that puts someone in the wrong seat is never patched, because it would then state both seats; it is shown as a prompt warning instead. Sentences carrying a requirement survive trimming, an extreme close-up of a detail is not asked to name the car or the seat, and prompts you edit by hand get the check as a warning only. Krea 2, Turbo and RAW alike, reads about the first 507 tokens of a prompt (roughly 380 words) and silently drops the rest. Measured keyframe prompts of 430 to 530 words were losing their last 40 to 130 words, which is where the cast and wardrobe text sits. When a Krea model is the project's image model, its prompts are now held to 350 words whatever the length settings allow, and each person's action comes before their appearance; other image models are unchanged. The Storyboard Artist now ends a card on its key physical action held at its clearest moment and starts the release in the next card, and the end keyframe shows that moment rather than the one after, so the video model has the action to animate toward. Rewrite prompts to apply the checks, the Krea limit and the new end frames; the Storyboard Artist's rule applies to storyboards generated from now on. |
 | **3.25** | 2026-12-14 | **The rule for naming seats now reaches only scenes that have a seat or a vehicle in them.** 3.24 asked the image and video prompt writers to name a seat by its role — "the front passenger seat" rather than "the right-hand seat" — and sent that instruction with every scene of every project. Its examples are car seats, so a story with no car at all could have been nudged toward one. The rule is now given only to a scene whose card mentions a seat or a vehicle; every other scene is written exactly as before 3.24. Concept requirements were never shared between projects: each project's come only from its own concept and apply only once you approve them. |
-| **3.24** | 2026-12-14 | **Image and video prompts now receive each scene's approved requirements, and seats are named by role.** The image and video prompt writers saw only the scene card, so a fact the card left out — the make of the car, which seat someone sits in, that the place is a parking lot — could not reach a keyframe. Once the cards exist, one request to the planning model now reads them and decides where each approved requirement applies: facts that hold for the whole film go to every scene, and something that happens goes only to the scenes that show it. Each scene's prompt writers are given exactly those and told they outrank the card's wording, and the place, the vehicle and who sits where are always included. The reading is kept with the project and repeated only when a card or the approved requirements change. For every project, prompts now name a seat by its role — "the front passenger seat" — instead of "the right-hand seat", which image models read as a side of the picture and which had put a passenger behind the wheel. To use it on an existing storyboard, rewrite its scenes' prompts. Prompts are not yet checked against the requirements once written. |
 
 ---
 
@@ -1028,9 +1028,9 @@ asks to change one. A project without approved requirements is checked exactly a
 before, and its existing Scene check results stay current.
 
 **What they do not do yet.** Events, states and anything not settled by naming
-something are not checked in the written prompt by a rule. A rendered keyframe is
-checked against the requirements as it renders where [Check keyframes as they
-render](#scene-check) is on — by default for a project with approved requirements —
+something are not checked in the written prompt by a rule. Rendered keyframes are
+checked against the requirements once they have rendered where [Check keyframes after
+they render](#scene-check) is on — by default for a project with approved requirements —
 but nothing checks a rendered clip against them. A correct prompt can still render
 someone in the wrong seat; the keyframe check is what catches it.
 
@@ -1206,19 +1206,28 @@ keyframe check is the one exception, described below, and only where it is switc
   previous scene was checked there and is not reported again. Without a vision model it
   says so and finds nothing.
 
-**Keyframes are checked as they render.** With **Check keyframes as they render** on
-(Project → Settings → Scene check), a render batch, a scene's generation and a keyframe
-rerun look at each scene's keyframes right after they render: before its clip is made,
-before the face swap, and before its end frame is carried into the next scene. **Check and
-flag** records what is wrong on the scene's Scene check panel, under **Keyframes**, and
-the batch carries on. **Check and re-render once** also renders each failing frame one
-more time on a new seed, checks it again, and keeps whichever has fewer problems (the
-original on a tie), flagging it if neither is clean; a kept re-render becomes the
-scene's seed. A check that cannot run never stops a batch. It is on, as **Check and flag**,
-by default for a project with approved [concept requirements](#concept-requirements),
-and off for any other project until you choose it. Each check is one call to the vision
-model; where WanGP and the vision model share one GPU, that model is loaded again for
-every scene, which adds time to a batch.
+**Keyframes are checked after they render.** With **Check keyframes after they render**
+on (Project → Settings → Scene check), the check runs once a run's keyframes exist, never
+between renders: where WanGP and the vision model share one GPU, every switch between
+them is a model load, so the vision model loads once per run rather than once per scene.
+
+- **A full generation batch** (the phased run used when a cast member has face swap on)
+  renders every scene's keyframes, then checks them all back to back, before the face
+  swap and the clips — so a wrong frame is never animated. With **Check and re-render
+  once**, every failing frame is then rendered again on a new seed (all together), the
+  changed scenes are checked again (all together), and each scene keeps whichever version
+  has fewer problems — the original on a tie. A kept end frame is carried into the next
+  scene, and an end frame that was rendered as an edit of that start is rendered again to
+  follow it. A kept re-render's seed becomes the scene's seed.
+- **Keyframes you render for selected scenes, one scene's generation, or a preview** are
+  checked once that run finishes, through the same queue as **Check selected scenes**.
+  These only flag, under either setting: the run is over, and where a clip was rendered
+  straight after its keyframes, replacing a frame would leave the clip showing the old one.
+
+**Check and flag** records what is wrong on the scene's Scene check panel, under
+**Keyframes**. A check that cannot run never stops a batch. It is on, as **Check and
+flag**, by default for a project with approved [concept requirements](#concept-requirements),
+and off for any other project until you choose it.
 
 Every finding quotes the text it rests on, and one whose quotation is not in the scene
 is discarded. A finding about a rendered frame quotes what was expected instead, since

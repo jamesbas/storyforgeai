@@ -7,6 +7,7 @@ import {
   runQuickCheck,
   sceneCheckInputHash,
   sceneCheckSources,
+  sceneFrames,
 } from "@/lib/agents/scene-check";
 import { proposeFix, type CardFixField, type FixProposal } from "@/lib/agents/scene-check-fix";
 import { rebuiltPrompts } from "@/lib/agents/cast-sheet";
@@ -34,6 +35,7 @@ import { NotFoundError, ValidationError } from "@/lib/errors";
 import { logEvent } from "@/lib/telemetry";
 import {
   changedOnlyByFixes,
+  keyframeCheckMode,
   openFindings,
   SCENE_CHECK_DEPTHS,
   sceneCheckFixApplySchema,
@@ -313,7 +315,7 @@ export async function checkSceneNow(
   const check = depth === "quick"
     ? await runQuickCheck({ input, rules, provider, previous, sceneId })
     : depth === "keyframes"
-      ? await keyframeCheckOf(record, sources, input, previous)
+      ? await keyframeCheckOf(sources, input, previous)
       : await (async () => {
           const vision = await visionAvailable();
           return runDeepCheck({
@@ -343,16 +345,11 @@ export async function checkSceneNow(
  * start frame was rendered for this scene and is.
  */
 async function keyframeCheckOf(
-  record: ProjectRecord,
   sources: NonNullable<ReturnType<typeof sceneCheckSources>>,
   input: ReturnType<typeof buildSceneCheckInput>,
   previous: SceneCheck | undefined,
 ): Promise<SceneCheck> {
-  const sceneId = sources.scene.id;
-  const attempts = record.attempts?.[sceneId] ?? [];
-  const chosen = attempts.find((attempt) => attempt.approved) ?? attempts[attempts.length - 1];
-  const startInherited = !record.previews?.[sceneId]?.startFramePath && Boolean(chosen?.startImageInherited);
-  return lookAtKeyframes(sources, input, previous, startInherited);
+  return lookAtKeyframes(sources, input, previous, Boolean(sources.startInherited));
 }
 
 async function lookAtKeyframes(
@@ -395,6 +392,7 @@ export async function checkRenderedKeyframes(
   const sources = {
     ...base,
     frames: { ...(frames.start ? { start: frames.start } : {}), ...(frames.end ? { end: frames.end } : {}) },
+    startInherited: frames.startInherited,
   };
   // Freshly rendered, so these are the renders themselves; the swap comes later.
   sources.renderedFrames = sources.frames;
@@ -410,6 +408,25 @@ export async function checkRenderedKeyframes(
 /** Store a check as it was, for a batch that kept the frames an earlier check looked at. */
 export async function restoreSceneCheck(projectId: string, sceneId: string, check: SceneCheck): Promise<void> {
   await saveCheck(projectId, sceneId, check);
+}
+
+/**
+ * Check the keyframes a run rendered, once the run has finished.
+ *
+ * For renders that go scene by scene — a keyframe rerun of selected scenes, one
+ * scene's generation, a preview — rather than as a phased batch. The checks are
+ * queued back to back, so the vision model loads once for the run rather than
+ * between every render. They only flag: the run is over, and where a clip was
+ * rendered straight after its keyframes, replacing a frame would leave the clip
+ * showing the old one.
+ */
+export async function checkKeyframesAfterRun(projectId: string, sceneIds: readonly string[]): Promise<void> {
+  if (!sceneIds.length) return;
+  const record = await getProjectRecord(projectId);
+  if (keyframeCheckMode(record.project, record.conceptContract) === "off") return;
+  const withFrames = sceneIds.filter((sceneId) => sceneFrames(record, sceneId).end);
+  if (!withFrames.length) return;
+  await enqueueSceneChecks(projectId, withFrames, "keyframes");
 }
 
 /** Merge into the record as it is now; the check took long enough for it to move. */

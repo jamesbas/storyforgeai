@@ -1004,7 +1004,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             generation and agentic runs are never held.
           </p>
           <label className="block text-xs text-slate-400">
-            Check keyframes as they render
+            Check keyframes after they render
             <select
               value={project.keyframeCheck ?? "default"}
               disabled={busy}
@@ -1027,15 +1027,19 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             </select>
           </label>
           <p className="text-xs text-slate-500">
-            As each scene&apos;s keyframes render, the vision model looks at them before the clip is
-            made and before the end frame is carried into the next scene: who sits where, how many
-            people are in frame, the place, the clothing, and whether the scene&apos;s action is shown.
-            <strong> Check and flag</strong> records what is wrong on the scene&apos;s Scene check
-            panel; <strong>Check and re-render once</strong> also renders a failing frame again on a
-            new seed and keeps whichever comes back clean, flagging it if neither does. It is on by
-            default for a project with approved concept requirements. Each check is one call to the
-            vision model; on a single GPU shared with WanGP, that model is loaded again for every
-            scene. Run it by hand any time with <strong>Check keyframes</strong>.
+            Once a run has rendered its keyframes, the vision model looks at them: who sits where,
+            how many people are in frame, the place, the clothing, and whether the scene&apos;s action
+            is shown. A full generation batch checks every scene back to back after its last keyframe
+            and before the face swap and the clips, so a wrong frame is never animated; keyframes you
+            render for selected scenes, one scene, or a preview are checked once that run finishes.
+            Either way the vision model loads once per run, not between renders.
+            <strong> Check and flag</strong> records what is wrong on each scene&apos;s Scene check
+            panel. <strong>Check and re-render once</strong> also, in a full generation batch, renders
+            every failing frame again on a new seed, checks those again, and keeps whichever version has
+            fewer problems; a replaced end frame is carried into the next scene. Elsewhere it flags
+            only, since the run is over (and a clip may already be made from the frame). It is on by
+            default for a project with approved concept requirements. Run it by hand any time with
+            <strong> Check keyframes</strong>.
           </p>
         </div>
 

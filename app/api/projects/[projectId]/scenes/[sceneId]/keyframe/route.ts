@@ -6,6 +6,7 @@ import {
   generateSceneKeyframe,
 } from "@/lib/services/media-service";
 import { toErrorResponse } from "@/lib/http";
+import { checkKeyframesAfterRun } from "@/lib/services/scene-check-service";
 import { assertManualRunAllowed, trackSceneRender } from "@/lib/services/generation-busy";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +33,8 @@ export async function POST(
     const record = await trackSceneRender(params.projectId, "Keyframe preview", () =>
       generateSceneKeyframe(params.projectId, params.sceneId, purpose),
     );
+    // Queued, not awaited: the check runs on its own queue once the render is done.
+    void checkKeyframesAfterRun(params.projectId, [params.sceneId]).catch(() => undefined);
     return NextResponse.json(record, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return toErrorResponse(err);

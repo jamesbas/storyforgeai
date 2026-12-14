@@ -707,6 +707,10 @@ async function drain(): Promise<void> {
 
   try {
     let firstScene = true;
+    // Scenes this run rendered one at a time, by project: their keyframes are
+    // checked once the run is over, not between renders (see
+    // `checkKeyframesAfterRun`). A phased batch checks its own.
+    const renderedOneByOne = new Map<string, string[]>();
     for (;;) {
       const next = state.entries
         .filter((entry) => entry.state === "pending")
@@ -763,6 +767,9 @@ async function drain(): Promise<void> {
           else await generateSceneMedia(next.projectId, next.sceneId);
           next.state = "completed";
           next.error = undefined;
+          if (next.scope !== "video") {
+            renderedOneByOne.set(next.projectId, [...(renderedOneByOne.get(next.projectId) ?? []), next.sceneId]);
+          }
           break;
         } catch (err) {
           const message =
@@ -792,6 +799,17 @@ async function drain(): Promise<void> {
         }
       }
       next.finishedAt = new Date().toISOString();
+    }
+    for (const [projectId, sceneIds] of renderedOneByOne) {
+      try {
+        // Loaded here: the check service reaches this queue.
+        const { checkKeyframesAfterRun } = await import("@/lib/services/scene-check-service");
+        await checkKeyframesAfterRun(projectId, sceneIds);
+      } catch (err) {
+        logEvent("scene.keyframe_check_failed", {
+          projectId, sceneId: "run", error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   } finally {
     state.running = false;

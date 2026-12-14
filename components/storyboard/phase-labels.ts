@@ -5,6 +5,7 @@ export type BatchPhase = PhaseProgress["phase"];
 /** What each phase is actually doing, in the user's terms rather than the code's. */
 const PHASE_LABELS: Record<BatchPhase, string> = {
   keyframes: "Rendering keyframes",
+  keyframe_check: "Checking keyframes",
   face_swap: "Applying face swap",
   video: "Rendering clips",
   qc: "Scoring results",
@@ -13,6 +14,7 @@ const PHASE_LABELS: Record<BatchPhase, string> = {
 /** The same phases as they read on a single scene's chip. */
 const SCENE_PHASE_RUNNING: Record<BatchPhase, string> = {
   keyframes: "rendering keyframes",
+  keyframe_check: "checking keyframes",
   face_swap: "swapping face",
   video: "rendering clip",
   qc: "scoring",
@@ -20,6 +22,7 @@ const SCENE_PHASE_RUNNING: Record<BatchPhase, string> = {
 
 const SCENE_PHASE_DONE: Record<BatchPhase, string> = {
   keyframes: "keyframes done",
+  keyframe_check: "keyframes checked",
   face_swap: "face swapped",
   video: "clip done",
   qc: "scored",

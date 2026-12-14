@@ -76,7 +76,7 @@ export const taskKindSchema = z.enum(TASK_KINDS);
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 /** Matches media-service `PhaseName`, plus the canvas run's single phase. */
-export const TASK_PHASES = ["keyframes", "face_swap", "video", "qc", "plan"] as const;
+export const TASK_PHASES = ["keyframes", "keyframe_check", "face_swap", "video", "qc", "plan"] as const;
 export const taskPhaseSchema = z.enum(TASK_PHASES);
 export type TaskPhase = (typeof TASK_PHASES)[number];
 

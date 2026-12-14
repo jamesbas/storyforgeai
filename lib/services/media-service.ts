@@ -1076,7 +1076,7 @@ export async function canRunPhased(record: ProjectRecord, sceneIds: string[]): P
   return faceSwapSubjects(await resolveProjectCast(record.project)).length > 0;
 }
 
-export type PhaseName = "keyframes" | "face_swap" | "video" | "qc";
+export type PhaseName = "keyframes" | "keyframe_check" | "face_swap" | "video" | "qc";
 
 /**
  * Generate a whole batch in model-ordered phases.
@@ -1179,6 +1179,8 @@ export async function generateProjectMediaPhased(
       /** Pre-swap renders, set when phase 2 replaces a frame. */
       startSource?: string;
       endSource?: string;
+      /** The end frame was rendered as an edit of the start frame. */
+      conditionOnStart?: boolean;
     }
   >();
 
@@ -1262,7 +1264,7 @@ export async function generateProjectMediaPhased(
         ),
       );
 
-      let rendered = {
+      const rendered = {
         start: startPath,
         end: endRender.path,
         startId,
@@ -1277,43 +1279,13 @@ export async function generateProjectMediaPhased(
             : undefined,
       };
 
-      // Looked at before the clip and before the end frame is carried on, so a
-      // wrong frame is not animated and not inherited by the next scene.
-      const checkMode = keyframeCheckMode(record.project, record.conceptContract);
-      if (checkMode !== "off") {
-        const original = rendered;
-        rendered = await checkBatchKeyframes(projectId, record, scene, rendered, checkMode, async (seeded, which) => {
-          let { start, startId: againStartId } = original;
-          if (which.includes("start") && !original.inherited) {
-            const again = await run(() => renderKeyframe(seeded, scene, "start_frame",
-              scene.prompts.startFramePrompt, castRefsFor(scene, scene.prompts.startFramePrompt, "start"), [], []));
-            if (again.path) {
-              start = again.path;
-              againStartId = again.id;
-            }
-          }
-          // An end frame edited from the start frame has to follow a new one.
-          let { end, endId: againEndId } = original;
-          if (which.includes("end") || (start !== original.start && conditionOnStart)) {
-            const again = await run(() => renderKeyframe(seeded, scene, "end_frame",
-              endFramePromptFor(seeded, scene, conditionOnStart), castRefsFor(scene, scene.prompts.endFramePrompt, "end"),
-              conditionOnStart ? [start!] : [], []));
-            if (again.path) {
-              end = again.path;
-              againEndId = again.id;
-            }
-          }
-          return { ...original, start, startId: againStartId, end, endId: againEndId };
-        });
-      }
-
       // Banked here rather than after the swap phase. Until the attempt exists
       // the storyboard has nothing to show for hours of GPU time, and a cancel
       // discards it; phase 2 rewrites this same attempt with the swapped face.
       const attemptId = await bankKeyframes(projectId, scene, rendered);
-      frames.set(scene.id, { ...rendered, attemptId });
+      frames.set(scene.id, { ...rendered, attemptId, conditionOnStart });
 
-      previousEnd = rendered.end;
+      previousEnd = endRender.path;
       previousScene = scene;
       hooks.onPhaseProgress?.((done += 1), failedFrames);
       hooks.onSceneClearPhase?.(scene.id, "keyframes");
@@ -1329,6 +1301,34 @@ export async function generateProjectMediaPhased(
       );
       hooks.onPhaseProgress?.(done, (failedFrames += 1));
     }
+  }
+
+  // ---- Phase 1b: look at every keyframe, on the vision model ---------------
+  // After all of them rather than scene by scene: on one GPU, WanGP and the
+  // vision model evict each other, so a check between scenes reloaded both for
+  // every scene. Still before the swap and the clips, so a frame that comes back
+  // wrong is never animated.
+  const checkMode = keyframeCheckMode(record.project, record.conceptContract);
+  if (checkMode !== "off" && !hooks.shouldCancel?.()) {
+    await checkBatchKeyframes(projectId, record, scenes, frames, checkMode, {
+      hooks,
+      rerender: async (seeded, scene, which, start, conditionOnStart) => {
+        const out: { start?: { path: string; id: string }; end?: { path: string; id: string } } = {};
+        if (which.start) {
+          const again = await run(() => renderKeyframe(seeded, scene, "start_frame",
+            scene.prompts.startFramePrompt, castRefsFor(scene, scene.prompts.startFramePrompt, "start"), [], []));
+          if (again.path) out.start = { path: again.path, id: again.id };
+        }
+        if (which.end) {
+          const from = out.start?.path ?? start;
+          const again = await run(() => renderKeyframe(seeded, scene, "end_frame",
+            endFramePromptFor(seeded, scene, conditionOnStart), castRefsFor(scene, scene.prompts.endFramePrompt, "end"),
+            conditionOnStart && from ? [from] : [], []));
+          if (again.path) out.end = { path: again.path, id: again.id };
+        }
+        return out;
+      },
+    });
   }
 
   // ---- Phase 2: swap every distinct frame, on the edit model ---------------
@@ -1567,68 +1567,243 @@ function keyframeProblems(check: SceneCheck | undefined, startInherited: boolean
     (finding.field === "endImage" || (finding.field === "startImage" && !startInherited))).length;
 }
 
+/** A batch's frames for one scene, as phase 1 left them. */
+type BatchFrames = {
+  start?: string;
+  end?: string;
+  startId?: string;
+  endId?: string;
+  attemptId?: string;
+  inherited?: boolean;
+  conditionOnStart?: boolean;
+};
+
+type RenderedFrame = { path: string; id: string };
+
 /**
- * Look at a scene's freshly rendered keyframes before the batch moves on
- * (SPEC-013 Phase 3), and under `rerender` give a failing frame one more try
- * on a new seed.
+ * Look at every keyframe a batch rendered, then — under `rerender` — render
+ * each failing frame once more on a new seed (SPEC-013 Phase 3).
  *
- * Never stops the batch: a check that cannot run is logged and the frames go
- * on as rendered, exactly as with the check off. Of an original and a
- * re-render, the one with fewer open problems is kept — the original on a tie,
- * so a re-render that fixed nothing does not churn the seed — and the stored
- * check and the scene's seed are the ones that belong to the frames kept.
+ * Grouped, not per scene: all the checks, then all the re-renders, then all the
+ * second checks. On one GPU each switch between WanGP and the vision model is a
+ * model load, so this costs three switches however many scenes there are.
+ *
+ * A re-rendered end frame is the next scene's start under carried continuity,
+ * so it is carried on, and an end frame that was rendered as an edit of that
+ * start is rendered again to follow it. Then, in scene order: a re-render is
+ * kept only when its check finds fewer open problems (the original on a tie,
+ * so a re-render that fixed nothing does not churn the seed); an end frame
+ * edited from a start that did not stay is never kept; and an end frame whose
+ * start was replaced keeps its re-render, because the original was edited from
+ * a picture that is gone. The stored check and the seed are always the ones
+ * belonging to the frames kept. A check or render that fails never stops the
+ * batch: the frames go on as rendered.
  */
-async function checkBatchKeyframes<T extends { start?: string; end?: string; inherited: boolean }>(
+async function checkBatchKeyframes(
   projectId: string,
   record: ProjectRecord,
-  scene: Scene,
-  rendered: T,
+  scenes: readonly Scene[],
+  frames: Map<string, BatchFrames>,
   mode: Exclude<KeyframeCheckMode, "off">,
-  rerender: (seeded: ProjectRecord, which: readonly ("start" | "end")[]) => Promise<T>,
-): Promise<T> {
+  options: {
+    hooks: {
+      onPhase?: (phase: PhaseName, total: number) => void;
+      onPhaseProgress?: (completed: number, failed: number) => void;
+      onSceneEnterPhase?: (sceneId: string, phase: PhaseName) => void;
+      onSceneClearPhase?: (sceneId: string, phase: PhaseName) => void;
+      shouldCancel?: () => boolean;
+    };
+    rerender: (
+      seeded: ProjectRecord,
+      scene: Scene,
+      which: { start: boolean; end: boolean },
+      start: string | undefined,
+      conditionOnStart: boolean,
+    ) => Promise<{ start?: RenderedFrame; end?: RenderedFrame }>;
+  },
+): Promise<void> {
   // Loaded here: the check service reaches the render queue, which reaches this module.
   const { checkRenderedKeyframes, restoreSceneCheck } = await import("@/lib/services/scene-check-service");
-  const look = (frames: T) => checkRenderedKeyframes(projectId, scene.id, {
-    start: frames.start, end: frames.end, startInherited: frames.inherited,
-  });
-  let first: SceneCheck | undefined;
-  try {
-    first = await look(rendered);
-  } catch (err) {
-    logEvent("scene.keyframe_check_failed", { projectId, sceneId: scene.id, error: err instanceof Error ? err.message : String(err) });
-    return rendered;
-  }
-  const failing = failingKeyframes(first).filter((frame) => frame === "end" || !rendered.inherited);
-  if (mode !== "rerender" || !failing.length || first?.coverage !== "complete") return rendered;
+  const { hooks } = options;
+  const checkable = scenes.filter((scene) => frames.get(scene.id)?.end);
+  if (!checkable.length) return;
 
-  const seed = randomInt(0, 2 ** 31 - 1);
-  const seeded: ProjectRecord = {
-    ...record,
-    project: { ...record.project, sceneSeeds: { ...(record.project.sceneSeeds ?? {}), [scene.id]: seed } },
+  const lookAll = async (items: readonly { scene: Scene; start?: string; end?: string; inherited: boolean }[]) => {
+    const out = new Map<string, SceneCheck | undefined>();
+    hooks.onPhase?.("keyframe_check", items.length);
+    let done = 0;
+    let failed = 0;
+    for (const item of items) {
+      if (hooks.shouldCancel?.()) break;
+      hooks.onSceneEnterPhase?.(item.scene.id, "keyframe_check");
+      try {
+        out.set(item.scene.id, await checkRenderedKeyframes(projectId, item.scene.id, {
+          start: item.start, end: item.end, startInherited: item.inherited,
+        }));
+        done += 1;
+      } catch (err) {
+        failed += 1;
+        logEvent("scene.keyframe_check_failed", {
+          projectId, sceneId: item.scene.id, error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      hooks.onPhaseProgress?.(done, failed);
+      hooks.onSceneClearPhase?.(item.scene.id, "keyframe_check");
+    }
+    return out;
   };
-  let again: T;
-  let second: SceneCheck | undefined;
-  try {
-    again = await rerender(seeded, failing);
-    if (again.start === rendered.start && again.end === rendered.end) return rendered;
-    second = await look(again);
-  } catch (err) {
-    logEvent("scene.keyframe_rerender_failed", { projectId, sceneId: scene.id, error: err instanceof Error ? err.message : String(err) });
-    if (first) await restoreSceneCheck(projectId, scene.id, first);
-    return rendered;
+
+  const first = await lookAll(checkable.map((scene) => {
+    const entry = frames.get(scene.id)!;
+    return { scene, start: entry.start, end: entry.end, inherited: Boolean(entry.inherited) };
+  }));
+  if (mode !== "rerender" || hooks.shouldCancel?.()) return;
+
+  const ownFailing = (scene: Scene) => {
+    const check = first.get(scene.id);
+    const failing = check?.coverage === "complete" ? failingKeyframes(check) : [];
+    return { start: failing.includes("start") && !frames.get(scene.id)!.inherited, end: failing.includes("end") };
+  };
+  type Plan = {
+    scene: Scene;
+    own: { start: boolean; end: boolean };
+    seed?: number;
+    /** The previous scene's re-rendered end frame, which this scene opens on if it is kept. */
+    carried?: string;
+    start?: RenderedFrame;
+    end?: RenderedFrame;
+  };
+  const plans = new Map<string, Plan>();
+  const failingCount = checkable.filter((scene) => ownFailing(scene).start || ownFailing(scene).end).length;
+  if (!failingCount) return;
+
+  hooks.onPhase?.("keyframes", failingCount);
+  let rerendered = 0;
+  for (const [index, scene] of checkable.entries()) {
+    if (hooks.shouldCancel?.()) break;
+    const entry = frames.get(scene.id)!;
+    const own = ownFailing(scene);
+    const previous = checkable[index - 1];
+    const previousPlan = previous && previous.sceneNumber === scene.sceneNumber - 1 ? plans.get(previous.id) : undefined;
+    const carried = entry.inherited && previousPlan?.end && entry.start === frames.get(previous!.id)!.end
+      ? previousPlan.end.path
+      : undefined;
+    const conditioned = Boolean(entry.conditionOnStart);
+    const endFollows = Boolean(carried && conditioned) || (own.start && conditioned);
+    if (!own.start && !own.end && !endFollows) {
+      if (carried) plans.set(scene.id, { scene, own, carried });
+      continue;
+    }
+    const plan: Plan = { scene, own, carried };
+    if (own.start || own.end) plan.seed = randomInt(0, 2 ** 31 - 1);
+    const seeded: ProjectRecord = plan.seed === undefined ? record : {
+      ...record,
+      project: { ...record.project, sceneSeeds: { ...(record.project.sceneSeeds ?? {}), [scene.id]: plan.seed } },
+    };
+    hooks.onSceneEnterPhase?.(scene.id, "keyframes");
+    try {
+      Object.assign(plan, await options.rerender(seeded, scene, { start: own.start, end: own.end || endFollows },
+        carried ?? entry.start, conditioned));
+    } catch (err) {
+      logEvent("scene.keyframe_rerender_failed", {
+        projectId, sceneId: scene.id, error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    hooks.onSceneClearPhase?.(scene.id, "keyframes");
+    if (own.start || own.end) hooks.onPhaseProgress?.((rerendered += 1), 0);
+    plans.set(scene.id, plan);
   }
-  const before = keyframeProblems(first, rendered.inherited);
-  const after = keyframeProblems(second, again.inherited);
-  const keep = second?.coverage === "complete" && after < before;
-  logEvent("scene.keyframes_rerendered", {
-    projectId, sceneId: scene.id, frames: failing, before, after, kept: keep ? "rerender" : "original",
+
+  const changed = [...plans.values()].filter((plan) => plan.start || plan.end);
+  const second = await lookAll(changed.map((plan) => {
+    const entry = frames.get(plan.scene.id)!;
+    return {
+      scene: plan.scene,
+      start: plan.start?.path ?? plan.carried ?? entry.start,
+      end: plan.end?.path ?? entry.end,
+      inherited: Boolean(entry.inherited),
+    };
+  }));
+
+  const finalEnd = new Map<string, string | undefined>();
+  for (const [index, scene] of checkable.entries()) {
+    const entry = frames.get(scene.id)!;
+    const plan = plans.get(scene.id);
+    finalEnd.set(scene.id, entry.end);
+    if (!plan) continue;
+    const previous = checkable[index - 1];
+    const previousKept = plan.carried !== undefined && previous !== undefined && finalEnd.get(previous.id) === plan.carried;
+    const conditioned = Boolean(entry.conditionOnStart);
+    const before = first.get(scene.id);
+    const after = second.get(scene.id);
+    const inherited = Boolean(entry.inherited);
+    const ownFailed = plan.own.start || plan.own.end;
+    // A re-rendered end edited from a carried start can only stand with that start.
+    const endBasisHolds = !plan.end || !conditioned || !plan.carried || previousKept;
+    const better = after?.coverage === "complete" &&
+      keyframeProblems(after, inherited) < keyframeProblems(before, inherited);
+
+    const kept = {
+      start: previousKept ? plan.carried : entry.start,
+      startId: entry.startId,
+      end: entry.end,
+      endId: entry.endId,
+    };
+    let outcome: "rerender" | "follows_start" | "original" = "original";
+    if (ownFailed && better && endBasisHolds && (plan.start || plan.end)) {
+      kept.start = plan.start?.path ?? kept.start;
+      kept.startId = plan.start?.id ?? kept.startId;
+      kept.end = plan.end?.path ?? kept.end;
+      kept.endId = plan.end?.id ?? kept.endId;
+      outcome = "rerender";
+    } else if (previousKept && conditioned && plan.end) {
+      kept.end = plan.end.path;
+      kept.endId = plan.end.id;
+      outcome = "follows_start";
+    }
+
+    // Each second check overwrote the stored one; the frames kept decide which stands.
+    if (outcome === "original" && after && before) await restoreSceneCheck(projectId, scene.id, before);
+    if (outcome !== "original" && plan.seed !== undefined) await pinSceneSeed(projectId, scene.id, plan.seed);
+    if (kept.start !== entry.start || kept.end !== entry.end) {
+      frames.set(scene.id, { ...entry, ...kept });
+      if (entry.attemptId) await rebankKeyframes(projectId, scene.id, entry.attemptId, kept);
+    }
+    finalEnd.set(scene.id, kept.end);
+    if (ownFailed || outcome !== "original") {
+      logEvent("scene.keyframes_rerendered", {
+        projectId, sceneId: scene.id, outcome,
+        before: keyframeProblems(before, inherited), after: after ? keyframeProblems(after, inherited) : null,
+      });
+    }
+  }
+}
+
+/** Point a banked attempt at the frames a keyframe check kept. */
+async function rebankKeyframes(
+  projectId: string,
+  sceneId: string,
+  attemptId: string,
+  frames: { start?: string; startId?: string; end?: string; endId?: string },
+): Promise<void> {
+  const record = await getProjectRecord(projectId);
+  const attempts = record.attempts?.[sceneId] ?? [];
+  if (!attempts.some((attempt) => attempt.id === attemptId)) return;
+  await repository.update(projectId, {
+    ...record,
+    attempts: {
+      ...(record.attempts ?? {}),
+      [sceneId]: attempts.map((attempt) => attempt.id === attemptId
+        ? {
+            ...attempt,
+            startImagePath: frames.start,
+            endImagePath: frames.end,
+            settingsIds: [frames.startId, frames.endId].filter((id): id is string => id !== undefined),
+          }
+        : attempt),
+    },
+    project: { ...record.project, updatedAt: new Date().toISOString() },
   });
-  if (!keep) {
-    if (first) await restoreSceneCheck(projectId, scene.id, first);
-    return rendered;
-  }
-  await pinSceneSeed(projectId, scene.id, seed);
-  return again;
 }
 
 /** Record the seed a kept re-render was drawn from, so a preview predicts it again. */
@@ -2216,7 +2391,7 @@ export async function generateSceneMedia(
   // Continuing from the previous clip supplies the opening state, so it skips
   // the start frame but still renders the destination end frame. Wan2GP can use
   // a source video and an end image together on LTX and H3.
-  const firstStart =
+  const start =
     continuing || continuity.startImagePath
       ? null
       : await keyframe("start_frame", scene.prompts.startFramePrompt);
@@ -2236,58 +2411,18 @@ export async function generateSceneMedia(
    * corrected.
    */
   const inheritedStart = Boolean(continuity.startImagePath);
-  const referenceFrame = continuity.startImagePath ?? firstStart?.path;
+  const referenceFrame = continuity.startImagePath ?? start?.path;
   const conditionOnStartFrame = Boolean(referenceFrame) && conditionEndOnStart(
     record, scene, inheritedStart,
     !inheritedStart && await imageModelEditsSourceFrames(record.project),
   );
 
   const endPrompt = endFramePromptFor(record, scene, conditionOnStartFrame);
-  const firstEnd = await keyframe(
+  const end = await keyframe(
     "end_frame",
     endPrompt,
     conditionOnStartFrame && referenceFrame ? [referenceFrame] : [],
   );
-
-  // Looked at before the faces are corrected and the clip is rendered, exactly
-  // as the batch does — see `checkBatchKeyframes`.
-  type Rendered = Awaited<ReturnType<typeof keyframe>>;
-  let checked: { start?: string; end?: string; inherited: boolean; startRender: Rendered | null; endRender: Rendered } = {
-    start: firstStart?.path ?? continuity.startImagePath,
-    end: firstEnd.path,
-    inherited: !firstStart,
-    startRender: firstStart,
-    endRender: firstEnd,
-  };
-  const checkMode = keyframeCheckMode(record.project, record.conceptContract);
-  if (checkMode !== "off") {
-    const original = checked;
-    checked = await checkBatchKeyframes(projectId, record, scene, checked, checkMode, async (seeded, which) => {
-      const render = async (purpose: "start_frame" | "end_frame", prompt: string, extraRefs: string[]) =>
-        renderKeyframe(seeded, scene, purpose, prompt,
-          await resolveCastReferenceImages(seeded, scene, prompt, purpose === "start_frame" ? "start" : "end"), extraRefs, []);
-      let startRender = original.startRender;
-      if (which.includes("start") && startRender) {
-        const again = await render("start_frame", scene.prompts.startFramePrompt, []);
-        if (again.path) startRender = again;
-      }
-      let endRender = original.endRender;
-      const reference = continuity.startImagePath ?? startRender?.path;
-      if (which.includes("end") || (startRender !== original.startRender && conditionOnStartFrame)) {
-        const again = await render("end_frame", endPrompt, conditionOnStartFrame && reference ? [reference] : []);
-        if (again.path) endRender = again;
-      }
-      return {
-        start: startRender?.path ?? continuity.startImagePath,
-        end: endRender.path,
-        inherited: original.inherited,
-        startRender,
-        endRender,
-      };
-    });
-  }
-  const start = checked.startRender;
-  const end = checked.endRender;
 
   // Both frames are rendered, so the edit model loads once for the pair. A
   // pinned opening frame joins them only when it was pinned as swappable.
@@ -2347,10 +2482,7 @@ export async function generateSceneMedia(
     imageRendersSkipped: (continuing ? 1 : 0) + (continuity.startImagePath ? 1 : 0),
   });
 
-  // The check stored its verdict, and a kept re-render its seed, on the record
-  // since this run read it; saving the attempt over that snapshot would drop both.
-  const current = checkMode !== "off" ? await getProjectRecord(projectId) : record;
-  const existing = current.attempts?.[sceneId] ?? [];
+  const existing = record.attempts?.[sceneId] ?? [];
   const attempt: SceneAttempt = {
     id: randomUUID(),
     sceneId,
@@ -2370,7 +2502,7 @@ export async function generateSceneMedia(
     createdAt: new Date().toISOString(),
   };
 
-  return persistThenScore(projectId, scene, attempt, existing, current, renderVideo);
+  return persistThenScore(projectId, scene, attempt, existing, record, renderVideo);
 }
 
 /**

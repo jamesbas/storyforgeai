@@ -100,6 +100,12 @@ export type SceneCheckSources = {
   frames?: { start?: string; end?: string };
   /** The renders behind them, which identify the frames to a keyframe check; see `sceneRenderedFrames`. */
   renderedFrames?: { start?: string; end?: string };
+  /**
+   * The start frame was carried in from the previous scene and checked there.
+   * A keyframe check shows it for context, never reports it, and so is not made
+   * out of date when it changes.
+   */
+  startInherited?: boolean;
   /** The project's contract; its binding scopes the requirements to this scene. */
   contract?: ConceptContract;
 };
@@ -161,8 +167,23 @@ export function sceneCheckSources(
     cinematographyPlan: record.cinematographyPlan,
     frames: sceneFrames(record, sceneId),
     renderedFrames: sceneRenderedFrames(record, sceneId),
+    startInherited: startCarriedIn(record, sceneId),
     contract: record.conceptContract,
   };
+}
+
+/** Whether the start frame standing for a scene was carried in rather than rendered for it. */
+export function startCarriedIn(record: Pick<ProjectRecord, "attempts" | "previews">, sceneId: string): boolean {
+  if (record.previews?.[sceneId]?.startFramePath) return false;
+  const attempts = record.attempts?.[sceneId] ?? [];
+  const chosen = attempts.find((attempt) => attempt.approved) ?? attempts[attempts.length - 1];
+  return Boolean(chosen?.startImageInherited);
+}
+
+/** What a keyframe check's result is tied to: this scene's own renders. */
+function keyframeIdentity(sources: SceneCheckSources): { start?: string; end?: string } {
+  const { start, end } = sources.renderedFrames ?? sources.frames ?? {};
+  return { ...(start && !sources.startInherited ? { start } : {}), ...(end ? { end } : {}) };
 }
 
 /** What a check of this scene reads. Pure, so the browser can tell when a result is out of date. */
@@ -221,8 +242,9 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
           frames: sources.frames ?? {},
         }
       : {}),
-    // The frames are what a keyframe check is about, so a re-render makes it out of date.
-    ...(depth === "keyframes" ? { frames: sources.renderedFrames ?? sources.frames ?? {} } : {}),
+    // The frames are what a keyframe check is about, so a re-render makes it out
+    // of date — but not a carried-in start frame, which it never judges.
+    ...(depth === "keyframes" ? { frames: keyframeIdentity(sources) } : {}),
     ...(requirements.length ? { requirements } : {}),
   };
 }

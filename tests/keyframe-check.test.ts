@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ZodType, ZodTypeDef } from "zod";
 
 /**
@@ -10,8 +10,22 @@ import type { ZodType, ZodTypeDef } from "zod";
 const vision = vi.hoisted(() => ({
   answers: [] as unknown[],
   calls: [] as { user: string; images: string[] }[],
+  order: [] as ("render" | "check")[],
   available: true,
 }));
+/**
+ * The character library is one file under the data dir, shared by every test
+ * file that runs alongside this one; a face-swapped cast member written there
+ * concurrently can be lost. Set before any module reads the config.
+ */
+const dataDir = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "storyforge-keyframe-check-"));
+  process.env.STORYFORGE_DATA_DIR = dir;
+  return dir;
+});
 vi.mock("@/lib/agents/llm/provider", async (original) => ({
   ...(await original<typeof import("@/lib/agents/llm/provider")>()),
   visionAvailable: async () => vision.available,
@@ -20,6 +34,7 @@ vi.mock("@/lib/agents/llm/provider", async (original) => ({
     generateJson: async <T,>(system: string, user: string, schema: ZodType<T, ZodTypeDef, unknown>, options?: { images?: string[] }) => {
       if (!system.startsWith("You are the Keyframe Check")) return null;
       vision.calls.push({ user, images: [...(options?.images ?? [])] });
+      vision.order.push("check");
       const answer = vision.answers.shift() ?? { findings: [] };
       return schema.parse(answer);
     },
@@ -32,7 +47,12 @@ vi.mock("@/lib/agents/qc-agent", async (original) => ({
 
 import { createProject, generateStoryboard, getProjectRecord } from "@/lib/services/project-service";
 import { generateProjectMediaPhased, generateSceneMedia } from "@/lib/services/media-service";
-import { checkSceneNow, summariseSceneChecks } from "@/lib/services/scene-check-service";
+import {
+  checkKeyframesAfterRun,
+  checkSceneNow,
+  getSceneCheckProgress,
+  summariseSceneChecks,
+} from "@/lib/services/scene-check-service";
 import { createCharacter, setReferenceImage } from "@/lib/services/character-service";
 import { failingKeyframes, runKeyframeCheck, type SceneCheckInput } from "@/lib/agents/scene-check";
 import { keyframeCheckMode, type ModelFinding, type SceneCheck } from "@/lib/schemas/scene-check";
@@ -43,9 +63,10 @@ import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import { bmwContract } from "@/tests/fixtures/concept-drift-bmw";
 
 /**
- * SPEC-013 Phase 3: each scene's keyframes are looked at as they render —
- * before the clip and before the end frame is carried on — and, when asked,
- * a failing frame is rendered once more on a new seed.
+ * SPEC-013 Phase 3: keyframes are looked at once they have rendered — a
+ * phased batch checks all of them after its last keyframe and before the face
+ * swap and the clips, so WanGP and the vision model swap the GPU once rather
+ * than per scene — and, when asked, failing frames are rendered once more.
  */
 
 const seatWrong = (field: "startImage" | "endImage" = "endImage"): ModelFinding => ({
@@ -54,10 +75,16 @@ const seatWrong = (field: "startImage" | "endImage" = "endImage"): ModelFinding 
   explanation: "The wife is drawn behind the wheel.",
 });
 
+afterAll(async () => {
+  const { rm } = await import("node:fs/promises");
+  await rm(dataDir, { recursive: true, force: true });
+});
+
 beforeEach(() => {
   setWangpClient(new MockWangpClient());
   vision.answers = [];
   vision.calls = [];
+  vision.order = [];
   vision.available = true;
 });
 
@@ -82,6 +109,52 @@ async function oneScene(options: { contract?: boolean; keyframeCheck?: "off" | "
 /** The frame paths each vision call was shown, in order. */
 const shown = () => vision.calls.map((call) => call.images.map((image) => image.replace(/^frame:/, "")));
 
+/** Every WanGP job and every vision call, in the order they happened. */
+class SequencedWangp extends MockWangpClient {
+  async generate(settings: Record<string, unknown>) {
+    vision.order.push("render");
+    return super.generate(settings);
+  }
+}
+
+async function settled(projectId: string): Promise<void> {
+  for (let i = 0; i < 200 && getSceneCheckProgress(projectId).active; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function referenceUpload(): File {
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  return { type: "image/png", size: bytes.byteLength, arrayBuffer: async () => bytes.buffer } as unknown as File;
+}
+
+/** Two scenes, a face-swapped cast member and carried continuity: the batch that runs phased. */
+async function phasedProject(keyframeCheck?: "flag" | "rerender"): Promise<ProjectRecord> {
+  const character = await setReferenceImage((await createCharacter({
+    name: "Mara", description: "A woman in her forties with dark hair.", faceSwap: true,
+  })).id, referenceUpload());
+  const created = await createProject({
+    concept: "Mara waits in her parked BMW in a park's parking area.",
+    requestedDurationSeconds: 40,
+    useCharacterLibrary: true,
+    characterIds: [character.id],
+    sceneContinuity: "reuse_end_frame",
+  });
+  const record = await generateStoryboard(created.id);
+  const updated: ProjectRecord = {
+    ...record,
+    conceptContract: bmwContract(),
+    project: {
+      ...record.project,
+      ...(keyframeCheck ? { keyframeCheck } : {}),
+      // Pinned up front, so a test can tell whether a re-render moved one.
+      sceneSeeds: Object.fromEntries(record.storyboard!.scenes.map((scene, index) => [scene.id, 1000 + index])),
+    },
+  };
+  await repository.update(record.project.id, updated);
+  return updated;
+}
+
 describe("whether a batch checks keyframes", () => {
   it("checks by default only where requirements are approved, and an explicit choice wins", () => {
     expect(keyframeCheckMode({}, bmwContract())).toBe("flag");
@@ -93,38 +166,129 @@ describe("whether a batch checks keyframes", () => {
 
   it("does not call the vision model when it is off", async () => {
     const record = await oneScene({ contract: false });
-    await generateSceneMedia(record.project.id, record.storyboard!.scenes[0]!.id);
+    const sceneId = record.storyboard!.scenes[0]!.id;
+    await generateSceneMedia(record.project.id, sceneId);
+    await checkKeyframesAfterRun(record.project.id, [sceneId]);
+    await settled(record.project.id);
     expect(vision.calls).toHaveLength(0);
     expect((await getProjectRecord(record.project.id)).sceneChecks).toBeUndefined();
   });
 });
 
-describe("checking a scene's keyframes as they render", () => {
-  it("flags what the frames show wrong, on the scene's own check, before anything else is rendered", async () => {
+describe("a phased batch", () => {
+  it("renders every keyframe first, then checks them all, then swaps faces and renders clips", async () => {
+    setWangpClient(new SequencedWangp());
+    vision.answers = [{ findings: [seatWrong()] }, { findings: [] }];
+    const record = await phasedProject();
+    const [first, second] = record.storyboard!.scenes;
+
+    await generateProjectMediaPhased(record.project.id, record.storyboard!.scenes.map((scene) => scene.id));
+
+    // Scene 1's start and end, scene 2's end (its start is carried), then both
+    // checks back to back — one load of the vision model — and only then the rest.
+    expect(vision.order.slice(0, 5)).toEqual(["render", "render", "render", "check", "check"]);
+    expect(vision.order.slice(5)).not.toContain("check");
+    expect(vision.order.slice(5)).toContain("render");
+    const [firstShown, secondShown] = shown();
+    expect(secondShown![0]).toBe(firstShown![1]);
+
+    const stored = await getProjectRecord(record.project.id);
+    const summary = await summariseSceneChecks(stored);
+    // Flagged, not re-rendered: the frames checked are the frames kept.
+    expect(stored.attempts![first!.id]![0]!.endImageSourcePath ?? stored.attempts![first!.id]![0]!.endImagePath).toBe(firstShown![1]);
+    expect(summary[first!.id]!.keyframes).toBe("issues");
+    // Still current after the face swap rewrote the attempts.
+    expect(summary[second!.id]!.keyframes).toBe("passed");
+  });
+
+  it("re-renders the failing frames together, re-checks them together, and carries a kept end frame on", async () => {
+    setWangpClient(new SequencedWangp());
+    vision.answers = [{ findings: [seatWrong()] }, { findings: [] }, { findings: [] }];
+    const record = await phasedProject("rerender");
+    const [first, second] = record.storyboard!.scenes;
+    const seedBefore = (await getProjectRecord(record.project.id)).project.sceneSeeds?.[first!.id];
+
+    await generateProjectMediaPhased(record.project.id, record.storyboard!.scenes.map((scene) => scene.id));
+
+    const checks = vision.order.map((step, index) => step === "check" ? index : -1).filter((index) => index >= 0);
+    // Two first checks, then the re-render(s), then the second check(s), with no
+    // vision call between any two renders of a group.
+    expect(vision.order.slice(0, 5)).toEqual(["render", "render", "render", "check", "check"]);
+    expect(vision.order[5]).toBe("render");
+    expect(checks.length).toBeGreaterThanOrEqual(3);
+    const regroup = vision.order.slice(5, checks[2]);
+    expect(regroup.every((step) => step === "render")).toBe(true);
+
+    const stored = await getProjectRecord(record.project.id);
+    const rerenderedEnd = shown()[2]![1]!;
+    const attemptOne = stored.attempts![first!.id]![0]!;
+    const attemptTwo = stored.attempts![second!.id]![0]!;
+    expect(attemptOne.endImageSourcePath ?? attemptOne.endImagePath).toBe(rerenderedEnd);
+    // The next scene opens on the frame that was kept, not the one replaced.
+    expect(attemptTwo.startImageSourcePath ?? attemptTwo.startImagePath).toBe(rerenderedEnd);
+    expect(stored.project.sceneSeeds?.[first!.id]).not.toBe(seedBefore);
+    const summary = await summariseSceneChecks(stored);
+    expect(summary[first!.id]!.keyframes).toBe("passed");
+    expect(summary[second!.id]!.keyframes).toBe("passed");
+  });
+
+  it("keeps the original frames, check and seed when the re-render is no better", async () => {
+    vision.answers = [{ findings: [seatWrong()] }, { findings: [] }, { findings: [seatWrong()] }];
+    const record = await phasedProject("rerender");
+    const [first, second] = record.storyboard!.scenes;
+    const seedBefore = (await getProjectRecord(record.project.id)).project.sceneSeeds?.[first!.id];
+
+    await generateProjectMediaPhased(record.project.id, record.storyboard!.scenes.map((scene) => scene.id));
+
+    const stored = await getProjectRecord(record.project.id);
+    const [firstShown] = shown();
+    const attemptOne = stored.attempts![first!.id]![0]!;
+    const attemptTwo = stored.attempts![second!.id]![0]!;
+    expect(attemptOne.endImageSourcePath ?? attemptOne.endImagePath).toBe(firstShown![1]);
+    expect(attemptTwo.startImageSourcePath ?? attemptTwo.startImagePath).toBe(firstShown![1]);
+    expect(stored.project.sceneSeeds?.[first!.id]).toBe(seedBefore);
+    expect(stored.sceneChecks?.[first!.id]?.keyframes?.findings).toHaveLength(1);
+  });
+});
+
+describe("keyframes rendered scene by scene", () => {
+  it("are checked once the run is over, and only flagged", async () => {
     vision.answers = [{ findings: [seatWrong()] }];
-    const record = await oneScene();
+    const record = await oneScene({ keyframeCheck: "rerender" });
     const sceneId = record.storyboard!.scenes[0]!.id;
 
     await generateSceneMedia(record.project.id, sceneId);
+    expect(vision.calls).toHaveLength(0);
+    await checkKeyframesAfterRun(record.project.id, [sceneId]);
+    await settled(record.project.id);
 
     const stored = await getProjectRecord(record.project.id);
     const attempt = stored.attempts![sceneId]![0]!;
     expect(shown()).toEqual([[attempt.startImagePath, attempt.endImagePath]]);
-    expect(JSON.parse(vision.calls[0]!.user)).toMatchObject({
-      attached: ["start", "end"],
-      requirements: [{ id: "R01" }, { id: "R03" }, { id: "R05" }],
-    });
-    const check = stored.sceneChecks?.[sceneId]?.keyframes;
-    expect(check).toMatchObject({ depth: "keyframes", coverage: "complete", mode: "text+vision" });
-    expect(check!.findings).toEqual([expect.objectContaining({ code: "seat_wrong", category: "concept", origin: "vision" })]);
+    expect(stored.attempts![sceneId]).toHaveLength(1);
+    expect(stored.sceneChecks?.[sceneId]?.keyframes?.findings).toEqual([
+      expect.objectContaining({ code: "seat_wrong", category: "concept", origin: "vision" }),
+    ]);
     expect((await summariseSceneChecks(stored))[sceneId]!.keyframes).toBe("issues");
+  });
+
+  it("is marked unchecked, not passed, without a vision model", async () => {
+    vision.available = false;
+    const record = await oneScene();
+    const sceneId = record.storyboard!.scenes[0]!.id;
+    await generateSceneMedia(record.project.id, sceneId);
+    await checkKeyframesAfterRun(record.project.id, [sceneId]);
+    await settled(record.project.id);
+
+    expect((await getProjectRecord(record.project.id)).sceneChecks?.[sceneId]?.keyframes).toMatchObject({
+      coverage: "failed", detail: expect.stringContaining("No vision model"),
+    });
   });
 
   it("can be run by hand on any project's current frames, whatever the batch setting", async () => {
     const record = await oneScene({ contract: false });
     const sceneId = record.storyboard!.scenes[0]!.id;
     await generateSceneMedia(record.project.id, sceneId);
-    expect(vision.calls).toHaveLength(0);
 
     vision.answers = [{ findings: [{ ...seatWrong(), code: "person_duplicated", explanation: "She is drawn twice." }] }];
     const check = await checkSceneNow(record.project.id, sceneId, "keyframes");
@@ -134,91 +298,6 @@ describe("checking a scene's keyframes as they render", () => {
     expect(shown()).toEqual([[attempt.startImagePath, attempt.endImagePath]]);
     expect(check.findings).toEqual([expect.objectContaining({ code: "person_duplicated", category: "staging" })]);
     expect((await summariseSceneChecks(stored))[sceneId]!.keyframes).toBe("issues");
-  });
-
-  it("renders a failing frame once more on a new seed, and keeps it when it comes back clean", async () => {
-    vision.answers = [{ findings: [seatWrong()] }, { findings: [] }];
-    const record = await oneScene({ keyframeCheck: "rerender" });
-    const sceneId = record.storyboard!.scenes[0]!.id;
-    const seedBefore = (await getProjectRecord(record.project.id)).project.sceneSeeds?.[sceneId];
-
-    await generateSceneMedia(record.project.id, sceneId);
-
-    const stored = await getProjectRecord(record.project.id);
-    const attempt = stored.attempts![sceneId]![0]!;
-    const [first, second] = shown();
-    // Only the failing end frame was rendered again; the start frame stayed.
-    expect(second![0]).toBe(first![0]);
-    expect(second![1]).not.toBe(first![1]);
-    expect(attempt.endImagePath).toBe(second![1]);
-    expect(stored.sceneChecks?.[sceneId]?.keyframes?.findings).toEqual([]);
-    expect(stored.project.sceneSeeds?.[sceneId]).not.toBe(seedBefore);
-  });
-
-  it("keeps the original frame, its check and its seed when the re-render is no better", async () => {
-    vision.answers = [{ findings: [seatWrong()] }, { findings: [seatWrong()] }];
-    const record = await oneScene({ keyframeCheck: "rerender" });
-    const sceneId = record.storyboard!.scenes[0]!.id;
-
-    await generateSceneMedia(record.project.id, sceneId);
-
-    const stored = await getProjectRecord(record.project.id);
-    const [first] = shown();
-    expect(vision.calls).toHaveLength(2);
-    expect(stored.attempts![sceneId]![0]!.endImagePath).toBe(first![1]);
-    expect(stored.sceneChecks?.[sceneId]?.keyframes?.findings).toHaveLength(1);
-    expect((await summariseSceneChecks(stored))[sceneId]!.keyframes).toBe("issues");
-  });
-
-  it("goes on rendering, marked unchecked, without a vision model", async () => {
-    vision.available = false;
-    const record = await oneScene();
-    const sceneId = record.storyboard!.scenes[0]!.id;
-
-    await generateSceneMedia(record.project.id, sceneId);
-
-    const stored = await getProjectRecord(record.project.id);
-    expect(stored.attempts![sceneId]).toHaveLength(1);
-    expect(stored.sceneChecks?.[sceneId]?.keyframes).toMatchObject({
-      coverage: "failed", detail: expect.stringContaining("No vision model"),
-    });
-  });
-});
-
-describe("in a phased batch", () => {
-  function referenceUpload(): File {
-    const bytes = new Uint8Array([1, 2, 3, 4]);
-    return { type: "image/png", size: bytes.byteLength, arrayBuffer: async () => bytes.buffer } as unknown as File;
-  }
-
-  it("checks each scene before the next inherits its end frame, and stays current after the face swap", async () => {
-    const character = await setReferenceImage((await createCharacter({
-      name: "Mara", description: "A woman in her forties with dark hair.", faceSwap: true,
-    })).id, referenceUpload());
-    const created = await createProject({
-      concept: "Mara waits in her parked BMW in a park's parking area.",
-      requestedDurationSeconds: 40,
-      useCharacterLibrary: true,
-      characterIds: [character.id],
-      sceneContinuity: "reuse_end_frame",
-    });
-    const record = await generateStoryboard(created.id);
-    await repository.update(record.project.id, { ...record, conceptContract: bmwContract() });
-    const [first, second] = record.storyboard!.scenes;
-
-    await generateProjectMediaPhased(record.project.id, record.storyboard!.scenes.map((scene) => scene.id));
-
-    const stored = await getProjectRecord(record.project.id);
-    expect(vision.calls).toHaveLength(2);
-    const [firstShown, secondShown] = shown();
-    // The second scene opens on the first scene's end frame, as checked.
-    expect(secondShown![0]).toBe(firstShown![1]);
-    expect(JSON.parse(vision.calls[1]!.user).attached).toEqual(["start", "end"]);
-    const summary = await summariseSceneChecks(stored);
-    for (const scene of [first!, second!]) {
-      expect(stored.sceneChecks?.[scene.id]?.keyframes?.coverage).toBe("complete");
-      expect(summary[scene.id]!.keyframes).toBe("passed");
-    }
   });
 });
 
