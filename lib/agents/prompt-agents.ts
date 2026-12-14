@@ -96,6 +96,13 @@ import {
 } from "@/lib/agents/video-prompt-gate";
 import type { ConceptContract, RequirementBinding } from "@/lib/schemas/concept-contract";
 import { sceneRequirementsDirective, sceneRequirementsPayload } from "@/lib/agents/requirement-binding";
+import {
+  requirementDrops,
+  requirementSentences,
+  sceneRequirementChecks,
+  withRequirementClauses,
+  type RequirementDrop,
+} from "@/lib/agents/requirement-gate";
 /**
  * The two prompt passes, each its own model call.
  *
@@ -210,6 +217,14 @@ export const IMAGE_PROMPT_SYSTEM =
   "camera move or a sequence of events — an image has no time in it, and those words are read as " +
   "description and drawn. Every character must wear identical clothing in both, and the " +
   "location, lighting and time of day must match. " +
+  // The clip is animated toward the end frame. An end frame on the moment after
+  // a grab lets go, opening on a frame from before it, leaves the act itself to
+  // the video model's invention.
+  "When the scene's action is a physical act — a kiss, a touch, a grab, a handover, a blow — the " +
+  "end frame holds it at its clearest instant, the contact in place and facing the lens, not " +
+  "the moment after it releases; show it released only when the card's action itself ends on " +
+  "the release. The clip is animated toward the end frame, so an act no keyframe shows is one " +
+  "the video model has to invent. " +
   // A family of four, described as four separate "X wears ..." clauses, rendered
   // as five people. The count was stated once in prose at the top of the prompt,
   // far from the bodies it governed; restating it beside them fixed it.
@@ -468,6 +483,9 @@ export async function attachScenePrompts(
       settings: budgets,
       people: Math.max(frameParticipants.start.people, frameParticipants.end.people),
     };
+    // What a word can settle of the requirements bound to this scene. Empty
+    // without an approved contract, which leaves the gate exactly as it was.
+    const requirementChecks = sceneRequirementChecks(context.contract, context.binding, draft);
 
     // Kept scenes still advance the seam and the wardrobe walk; they just cost
     // nothing and keep whatever was written or hand-edited before.
@@ -753,9 +771,17 @@ export async function attachScenePrompts(
         wardrobeChange: Boolean(wardrobe?.within.length),
         inheritsOpening,
         clipCarriesArrivals: generationStages(project.generationMode).video,
+        ...(requirementChecks.length ? { requirements: requirementChecks } : {}),
       };
-      const gated: { codes: PromptGateCode[]; repaired: PromptGateCode[]; unresolved: PromptGateCode[]; trimmed: boolean } = {
-        codes: [], repaired: [], unresolved: [], trimmed: false,
+      const gated: {
+        codes: PromptGateCode[];
+        repaired: PromptGateCode[];
+        unresolved: PromptGateCode[];
+        trimmed: boolean;
+        /** Requirement ids still left out or contradicted after the repair. */
+        requirements: string[];
+      } = {
+        codes: [], repaired: [], unresolved: [], trimmed: false, requirements: [],
       };
       const gatedVideo: ClipSalvage = { initial: [], salvaged: [], unresolved: [] };
       const finaliseImagePart = (part: ImagePart): ImagePart => {
@@ -776,6 +802,7 @@ export async function attachScenePrompts(
         finaliseImagePart,
         imageBudgetContext,
         inheritedStartFramePrompt !== undefined,
+        (text) => requirementSentences(text, requirementChecks),
       );
       const imageResult = skipImage
         ? null
@@ -818,6 +845,7 @@ export async function attachScenePrompts(
               const parts = [
                 ...(gated.repaired.length ? [`repaired=${gated.repaired.join(",")}`] : []),
                 ...(gated.unresolved.length ? [`unresolved=${gated.unresolved.join(",")}`] : []),
+                ...(gated.requirements.length ? [`requirements=${gated.requirements.join(",")}`] : []),
                 ...(gated.trimmed ? ["trimmed=over_budget"] : []),
               ];
               const mode = editsCarriedFrame
@@ -840,6 +868,7 @@ export async function attachScenePrompts(
           kind: "image",
           codes: gated.codes,
           unresolved: gated.unresolved,
+          ...(gated.requirements.length ? { requirements: gated.requirements } : {}),
         });
       }
       // The deterministic builder is a template, not an author: it can keep the
@@ -974,6 +1003,7 @@ export async function attachScenePrompts(
       scene: draft, participants: sceneCast.map((person) => person.name),
       frameParticipants, knownParticipants: knownNames, wardrobeByPerson: currentWardrobe,
       explicit: false, inheritsOpening, identities,
+      ...(requirementChecks.length ? { requirements: requirementChecks } : {}),
     };
     const warnings = skipImage ? [] : [
       ...imagePromptWarnings(imagePart.startFramePrompt, "start", validation),
@@ -1023,6 +1053,9 @@ function gateFindings(
   editing = false,
   inheritedStartFramePrompt?: string,
 ): PromptGateCode[] {
+  // The edit keeps the frame it is given, which already holds the place, the
+  // car and the seating; asking its few words to restate them would rewrite it.
+  const editGate = { ...gate, requirements: undefined };
   return [
     ...new Set([
       ...(inheritedStartFramePrompt === undefined
@@ -1031,7 +1064,7 @@ function gateFindings(
       ...gateImagePrompt(part.endFramePrompt, "end", gate),
       ...(editing
         ? [
-            ...gateImagePrompt(part.endFrameEditPrompt ?? "", "end", gate),
+            ...gateImagePrompt(part.endFrameEditPrompt ?? "", "end", editGate),
             ...(/^Edit the supplied reference frame\b/i.test(part.endFrameEditPrompt ?? "")
               ? [] : ["prompt_blank" as const]),
           ]
@@ -1044,19 +1077,56 @@ function gateFindings(
   ];
 }
 
+/**
+ * The requirements a finished pair leaves out or contradicts, once each. The
+ * inherited opening is not this scene's to change, so it is not asked.
+ */
+function requirementFindings(
+  part: ImagePart,
+  gate: ImageGateContext,
+  inheritedStartFramePrompt?: string,
+): RequirementDrop[] {
+  if (!gate.requirements?.length) return [];
+  const found = new Map<string, RequirementDrop>();
+  const frames = inheritedStartFramePrompt === undefined
+    ? [part.startFramePrompt, part.endFramePrompt]
+    : [part.endFramePrompt];
+  for (const text of frames) {
+    for (const dropped of requirementDrops(text, gate.requirements)) {
+      // A contradiction outranks an omission in the other frame: it is the one a repair cannot fix.
+      if (!found.has(dropped.id) || dropped.reason === "contradicted") found.set(dropped.id, dropped);
+    }
+  }
+  return [...found.values()];
+}
+
+const hardCount = (drops: readonly RequirementDrop[]) => drops.filter((d) => d.strength === "hard").length;
+
 function repairPart(
   part: ImagePart,
   gate: ImageGateContext,
   editing = false,
   inheritedStartFramePrompt?: string,
+  prepare: (part: ImagePart) => ImagePart = (p) => p,
 ): ImagePart {
   const start = gateImagePrompt(part.startFramePrompt, "start", gate);
   const end = gateImagePrompt(part.endFramePrompt, "end", gate);
-  const startFramePrompt = inheritedStartFramePrompt ??
+  let startFramePrompt = inheritedStartFramePrompt ??
     (start.length ? repairImagePrompt(part.startFramePrompt, "start", start, gate) : part.startFramePrompt);
-  const endFramePrompt = end.length
+  let endFramePrompt = end.length
     ? repairImagePrompt(part.endFramePrompt, "end", end, gate)
     : part.endFramePrompt;
+  // Read from the finished frame, which carries the setting and cast text the
+  // composer adds, so nothing those already state is appended a second time.
+  if (gate.requirements?.length) {
+    const finished = prepare({ ...part, startFramePrompt, endFramePrompt });
+    if (inheritedStartFramePrompt === undefined) {
+      startFramePrompt = withRequirementClauses(
+        startFramePrompt, requirementDrops(finished.startFramePrompt, gate.requirements));
+    }
+    endFramePrompt = withRequirementClauses(
+      endFramePrompt, requirementDrops(finished.endFramePrompt, gate.requirements));
+  }
   // A garment the model invented for a participant cannot be argued away in
   // the positive prompt, where naming it at all embeds it. The negative is the
   // only place "not this" means anything.
@@ -1075,7 +1145,7 @@ function repairPart(
     startFramePrompt,
     endFramePrompt,
     ...(editing ? {
-      endFrameEditPrompt: gateImagePrompt(part.endFrameEditPrompt ?? "", "end", gate).length ||
+      endFrameEditPrompt: gateImagePrompt(part.endFrameEditPrompt ?? "", "end", { ...gate, requirements: undefined }).length ||
         !/^Edit the supplied reference frame\b/i.test(part.endFrameEditPrompt ?? "")
         ? buildCarriedFrameEditPrompt(endFramePrompt, gate.wardrobeChange)
         : part.endFrameEditPrompt,
@@ -1146,6 +1216,8 @@ function imageBudget(
   finalise: (part: ImagePart) => ImagePart,
   budget: BudgetContext,
   immutableStart = false,
+  /** Sentences carrying an approved requirement, which a trim keeps. */
+  protect: (text: string) => string[] = () => [],
 ): ImageBudget {
   const frames = (["startFramePrompt", "endFramePrompt", "endFrameEditPrompt"] as const)
     .filter((frame) => !immutableStart || frame !== "startFramePrompt");
@@ -1182,6 +1254,7 @@ function imageBudget(
         fitted[frame] = trimToBudget(text, limit, 1, [
           ...named,
           ...imageConstraintSentences(text),
+          ...protect(text),
           ...(frame === "endFrameEditPrompt" ? sentences.filter((sentence) =>
             /\b(?:preserve|keep|unchanged|identity references)\b/i.test(sentence),
           ) : []),
@@ -1213,6 +1286,7 @@ function gatedImageCall(
     repaired: PromptGateCode[];
     unresolved: PromptGateCode[];
     trimmed: boolean;
+    requirements: string[];
   },
   budget: ImageBudget,
   editing: boolean,
@@ -1274,10 +1348,13 @@ function gatedImageCall(
 
     let best = first;
     let bestWidened = firstWidened;
+    const firstDropped = requirementFindings(budget.prepare(first.value), gate, inheritedStartFramePrompt);
+    let bestHard = hardCount(firstDropped);
+    let bestCodes = codes.length;
     const retried = await providerCall(
       provider,
       system +
-        (codes.length ? gateRepairDirective(codes, gate) : "") +
+        (codes.length ? gateRepairDirective(codes, gate, firstDropped) : "") +
         (budget.exceeds(first.value) ? SHORTEN_PROMPT_DIRECTIVE : "") +
         bodyDirective(first.value),
       `${user}\nPrevious answer to rewrite:\n${JSON.stringify(first.value)}`,
@@ -1293,14 +1370,19 @@ function gatedImageCall(
         markWidened(retryWidened);
         return retry;
       }
-      if (retryCodes.length <= codes.length) {
+      // A hard requirement kept outranks any number of other findings: those
+      // the repair can often fix, a dropped requirement it may not.
+      const retryHard = hardCount(requirementFindings(budget.prepare(retry.value), gate, inheritedStartFramePrompt));
+      if (retryHard < bestHard || (retryHard === bestHard && retryCodes.length <= bestCodes)) {
         best = retry;
         bestWidened = retryWidened;
+        bestHard = retryHard;
+        bestCodes = retryCodes.length;
       }
     }
 
     gated.codes = gateFindings(budget.prepare(best.value), gate, editing, inheritedStartFramePrompt);
-    let repaired = repairPart(best.value, gate, editing, inheritedStartFramePrompt);
+    let repaired = repairPart(best.value, gate, editing, inheritedStartFramePrompt, budget.prepare);
     if (budget.exceeds(repaired)) {
       repaired = budget.fit(repaired);
       gated.trimmed = true;
@@ -1311,6 +1393,8 @@ function gatedImageCall(
     gated.unresolved = gateFindings(budget.prepare(repaired), gate, editing, inheritedStartFramePrompt);
     if (budget.exceeds(repaired)) gated.unresolved.push("over_budget");
     gated.repaired = gated.codes.filter((code) => !gated.unresolved.includes(code));
+    gated.requirements = requirementFindings(budget.prepare(repaired), gate, inheritedStartFramePrompt)
+      .map((dropped) => dropped.id);
     markWidened(bestWidened);
     return { ...best, value: repaired };
   };

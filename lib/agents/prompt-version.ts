@@ -33,7 +33,9 @@ export const PROMPT_VERSIONS = {
   // user message (batchInstructions), behind the material every batch shares.
   // v9: approved concept requirements ride in the shared prefix and outrank
   // every plan.
-  storyboard: "storyboard-v9",
+  // v10: a card with a physical act ends on that act held, and the release
+  // begins the next card, so the closing keyframe shows it.
+  storyboard: "storyboard-v10",
   // v10: Krea 2 is told its published prompting rules — natural-language
   // paragraph, bound attributes, concrete light and materials, quoted lettering,
   // no quality tags or weighting syntax, and a short task-specific negative.
@@ -49,7 +51,11 @@ export const PROMPT_VERSIONS = {
   // v15: given the scene's approved concept requirements, and told to name a
   // seat by its role rather than as a side of the car or a depth in the cabin.
   // v16: the seat rule only for a scene whose card has a seat or a vehicle.
-  imagePrompt: "image-prompt-v16",
+  // v17: the end frame holds a physical act at its clearest instant; a frame
+  // that leaves out or contradicts an approved requirement is retried, then
+  // repaired; on Krea, each person's action comes before their appearance and
+  // the prompt is held under what Krea reads.
+  imagePrompt: "image-prompt-v17",
   // v4: a scene continuing from the one before it is handed its actual opening
   // frame in the payload, not just told about it in the system prompt.
   // v8: story characters are named in the cast line, and Ref2VA binds each

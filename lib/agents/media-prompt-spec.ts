@@ -312,11 +312,23 @@ export function visualWordCount(text: string, dialogue?: readonly { line: string
 }
 
 /**
+ * Krea 2 reads at most 512 text tokens and drops the rest without a word
+ * (WanGP's Krea 2 conditioner and Krea's own encoder both truncate there,
+ * leaving about 507 for the prompt). The text StoryForge appends — cast,
+ * wardrobe, the look — sits at the end, so it was what went: live keyframes of
+ * 430–530 words lost their last 40–130. Measured on those prompts with the
+ * Qwen3-VL tokenizer Krea uses: 1.26–1.37 tokens a word, so 350 words leaves
+ * room for names the tokenizer splits finely.
+ */
+export const KREA_PROMPT_WORDS = 350;
+
+/**
  * Word ceiling per family and segment length.
  *
  * Wan's published image-to-video formula is motion plus camera and nothing
  * more, so it gets the tightest budget. Video budgets cover visual prose;
- * verbatim speech is additional and has its own duration check.
+ * verbatim speech is additional and has its own duration check. A Krea image
+ * prompt is held under what its encoder reads, whatever the settings allow.
  */
 export function wordBudget(
   family: ModelFamily,
@@ -328,7 +340,8 @@ export function wordBudget(
   if (kind === "image") {
     const base = settings.imageWords ?? (family === "qwen" ? 140 : 120);
     const extra = Math.max(0, Math.floor(budget.people ?? 1) - 1) * settings.wordsPerExtraPerson;
-    return Math.min(Math.max(settings.imageMaxWords, base), base + extra);
+    const ceiling = Math.min(Math.max(settings.imageMaxWords, base), base + extra);
+    return family === "krea" ? Math.min(ceiling, KREA_PROMPT_WORDS) : ceiling;
   }
   if (settings.videoWords !== null) return settings.videoWords;
   switch (family) {

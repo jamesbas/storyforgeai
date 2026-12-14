@@ -908,7 +908,7 @@ export async function updateScenePrompts(
     prompts: {
       ...s.prompts,
       promptWarnings: storedPromptWarnings(s, storedSceneImageContext(
-        record.project, s, cast, record.storyboard!.visualBible, record.storyboard!.scenes,
+        record.project, s, cast, record.storyboard!.visualBible, record.storyboard!.scenes, record.conceptContract,
       )),
     },
   });
@@ -1074,7 +1074,7 @@ export async function updateSceneCard(
   edited.prompts = {
     ...edited.prompts,
     promptWarnings: storedPromptWarnings(edited, storedSceneImageContext(
-      record.project, edited, cast, record.storyboard.visualBible, record.storyboard.scenes,
+      record.project, edited, cast, record.storyboard.visualBible, record.storyboard.scenes, record.conceptContract,
     )),
   };
 
@@ -1299,7 +1299,7 @@ export async function regenerateScenesPrompts(
           prompts: {
             ...s.prompts,
             promptWarnings: storedPromptWarnings(s, storedSceneImageContext(
-              record.project, s, cast, record.storyboard!.visualBible, narrowed,
+              record.project, s, cast, record.storyboard!.visualBible, narrowed, record.conceptContract,
             )),
           },
         }
@@ -1314,7 +1314,7 @@ export async function regenerateScenesPrompts(
           prompts: {
             ...s.prompts,
             promptWarnings: storedPromptWarnings(s, storedSceneImageContext(
-              record.project, s, cast, record.storyboard!.visualBible, carriedForward.scenes,
+              record.project, s, cast, record.storyboard!.visualBible, carriedForward.scenes, record.conceptContract,
             )),
           },
         }

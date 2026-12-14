@@ -55,7 +55,13 @@ export function imagePromptDirective(family: ModelFamily): string {
         "describing the visible result — not a tag list, and never instructions to the model. " +
         "After the framing, lead with the subject and what they are doing, then placement and " +
         "spatial relationships, then the setting, then light, then materials and palette; keep " +
-        "anything essential early. Bind every attribute to the person or object it belongs to, " +
+        "anything essential early. Krea reads only about the first 380 words and silently drops " +
+        "the rest, so in each person's sentence give their name, then what they are doing and " +
+        "what they touch, then where they are, and only then how they look: the frame's key " +
+        "action and point of contact belong in the first third of the prompt, never after a " +
+        "long appearance description. Place each person once; a position stated twice can be " +
+        "drawn as a second person. " +
+        "Bind every attribute to the person or object it belongs to, " +
         "so it is clear who wears which colour and who holds what. Describe light by its source, " +
         "direction and visible effect — a window on the left casting soft highlights across one " +
         "cheek — rather than a mood word, and name materials by how they look, such as brushed " +

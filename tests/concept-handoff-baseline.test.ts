@@ -107,26 +107,43 @@ describe("Phase 0 baseline: original-concept requirements at the render-prompt h
       image_prompt: () => HANDOFF_IMAGE_ANSWER,
       video_prompt: () => HANDOFF_VIDEO_ANSWER,
     });
+    const executions: ArtifactExecution[] = [];
     let kept: unknown;
 
     const snapshot = await runStoryboardOrchestrator(project, {
       provider,
       contract,
+      onExecution: (execution) => executions.push(execution),
       onRequirementBinding: (binding) => { kept = binding; },
     });
 
+    // The writer ignored R01 the first time, so the requirement gate spends the
+    // one retry on it (SPEC-013 §8.4).
     expect(calls.map((call) => call.agent)).toEqual([
-      "intake", "story_architect", "visual_bible", "storyboard", "requirement_binding", "image_prompt", "video_prompt",
+      "intake", "story_architect", "visual_bible", "storyboard", "requirement_binding",
+      "image_prompt", "image_prompt", "video_prompt",
     ]);
     expect(kept).toMatchObject({ revision: contract.revision, throughout: ["R01", "R03"] });
+    const [first, retry] = calls.filter((c) => c.agent === "image_prompt");
     for (const call of calls.filter((c) => c.agent === "image_prompt" || c.agent === "video_prompt")) {
       // Flipped from BASELINE (F01): the car and the roof now reach the writer.
       expect(requirementsIn(call.user)).toEqual(["R01", "R02", "R03", "R04", "R05"]);
       expect(call.system).toContain("They outrank the scene card");
     }
-    // BASELINE until the requirement gate (§8.4): a writer that ignores them
-    // still ships a frame without R01, and nothing flags it yet.
-    expect(requirementsIn(snapshot.scenes[0]!.prompts.startFramePrompt)).not.toContain("R01");
+    expect(first!.system).not.toContain("this is your one retry");
+    expect(retry!.system).toContain('R01 "The car is a BMW."');
+
+    // Flipped from BASELINE: a writer that ignores R01 twice no longer ships a
+    // frame without it. The repair states it, and the run says it had to.
+    const prompts = snapshot.scenes[0]!.prompts;
+    expect(requirementsIn(prompts.startFramePrompt)).toContain("R01");
+    expect(requirementsIn(prompts.endFramePrompt)).toContain("R01");
+    expect(prompts.startFramePrompt.match(/The car is a BMW\./g)).toHaveLength(1);
+    expect(prompts.promptWarnings ?? []).not.toContainEqual(expect.stringContaining("requirement_dropped"));
+    const image = executions.find((execution) => execution.artifact.endsWith(".image_prompt"))!;
+    expect(image).toMatchObject({ source: "hybrid", fallbackReason: "invalid_set" });
+    expect(image.detail).toContain("repaired=requirement_dropped");
+    expect(image.detail).not.toContain("requirements=");
   });
 
   /**

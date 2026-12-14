@@ -15,6 +15,7 @@ import type { SceneAttempt } from "@/lib/schemas/generation";
 import {
   BMW_CONCEPT,
   REQUIREMENT_IDS,
+  bmwContract,
   bmwProject,
   cardText,
   driftedScene,
@@ -55,6 +56,18 @@ describe("Phase 0 baseline: a card that has already drifted passes the local che
     expect(gateImagePrompt(scene.prompts.endFramePrompt, "end", context)).toEqual([]);
     expect(storedPromptWarnings(scene, context)).toEqual([]);
     expect(ruleFindings(sources)).toEqual([]);
+  });
+
+  it("is flagged by the stored-prompt warnings once the approved contract is supplied", () => {
+    // Flipped from BASELINE (F08) for the prompts: "a silver car" is the car
+    // in view without the make that makes it this car. Advisory only — the
+    // stored prompts are not rewritten.
+    const context = storedSceneImageContext(project, scene, [], undefined, [scene], bmwContract());
+    expect(storedPromptWarnings(scene, context)).toEqual([
+      "start: requirement_dropped (R01)",
+      "end: requirement_dropped (R01)",
+    ]);
+    expect(scene.prompts.startFramePrompt).not.toContain("BMW");
   });
 
   it("is reviewed by Scene Check without the concept and comes back passed", async () => {

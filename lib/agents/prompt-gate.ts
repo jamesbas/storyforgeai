@@ -13,6 +13,12 @@ import { focalSide, sideVisibleIn } from "@/lib/media/viewpoint";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
 import { mentionsParticipant, physicalContradictions, type FrameParticipantPair } from "@/lib/agents/frame-contract";
 import type { IdentityAnchor } from "@/lib/agents/identity";
+import {
+  requirementDrops,
+  seatNamedBySide,
+  type RequirementCheck,
+  type RequirementDrop,
+} from "@/lib/agents/requirement-gate";
 
 /**
  * The acceptance gate between "the agent was instructed correctly" and "this
@@ -64,6 +70,10 @@ export const PROMPT_GATE_CODES = [
   "pose_conflict",
   "limb_conflict",
   "over_budget",
+  /** An approved requirement this frame shows is left out or contradicted (SPEC-013 §8.4). */
+  "requirement_dropped",
+  /** A seat named by its side, which an image model reads as the side of the picture. */
+  "seat_named_by_side",
 ] as const;
 export type PromptGateCode = (typeof PROMPT_GATE_CODES)[number];
 
@@ -115,6 +125,12 @@ export type ImageGateContext = {
    * left to report is a prompt someone edited it out of.
    */
   identities?: readonly IdentityAnchor[];
+  /**
+   * The approved requirements bound to this scene that a word can settle.
+   * Absent without an approved contract. Never applied to an edit prompt: the
+   * frame it edits already holds the place, the car and who sits where.
+   */
+  requirements?: readonly RequirementCheck[];
 };
 
 /**
@@ -796,6 +812,11 @@ export function gateImagePrompt(
   const side = focalSide(ctx.scene.actionDescription);
   if (side && !sideVisibleIn(text, side)) codes.push("focal_point_hidden");
 
+  if (ctx.requirements?.length) {
+    if (requirementDrops(text, ctx.requirements).length) codes.push("requirement_dropped");
+    if (seatNamedBySide(text, ctx.requirements)) codes.push("seat_named_by_side");
+  }
+
   if (!ctx.explicit) return codes;
   if (EUPHEMISMS.some((pattern) => pattern.test(text))) codes.push("euphemism");
 
@@ -847,8 +868,34 @@ export function gateFramePair(
 export function gateRepairDirective(
   codes: readonly PromptGateCode[],
   ctx: ImageGateContext,
+  dropped: readonly RequirementDrop[] = [],
 ): string {
   const reasons: string[] = [];
+  if (codes.includes("requirement_dropped") && dropped.length) {
+    const missing = dropped.filter((d) => d.reason === "missing");
+    const contradicted = dropped.filter((d) => d.reason === "contradicted");
+    const quote = (list: readonly RequirementDrop[]) =>
+      list.map((d) => `${d.id} "${tidy(d.statement)}"`).join(", ");
+    if (missing.length) {
+      reasons.push(
+        `the prompt leaves out approved requirements this frame shows — ${quote(missing)}; state each ` +
+          "one in plain physical words, naming the place, the vehicle and every seat as the requirement does",
+      );
+    }
+    if (contradicted.length) {
+      reasons.push(
+        `the prompt puts someone in a different seat from the approved requirements — ${quote(contradicted)}; ` +
+          "seat each person exactly as stated and remove the sentence that seats them elsewhere",
+      );
+    }
+  }
+  if (codes.includes("seat_named_by_side")) {
+    reasons.push(
+      "you named a seat by its side, such as 'the right-hand seat'; an image model reads that as the " +
+        "side of the picture, which turns with the camera. Name every seat by its role — the driver's " +
+        "seat, the front passenger seat, the rear seat behind the driver",
+    );
+  }
   if (codes.includes("participant_unexpected")) {
     reasons.push("the prompt added someone outside this frame's visibility list; remove that person's description, not the intended framing");
   }
@@ -862,7 +909,7 @@ export function gateRepairDirective(
     reasons.push(
       `neither frame described what the scene actually shows — "${tidy(ctx.scene.actionDescription)}" ` +
         "Both frames must describe that same action: the start frame at the instant it begins, " +
-        "the end frame at the instant it finishes",
+        "the end frame holding it at its clearest instant with the contact still in place",
     );
   }
   if (codes.includes("participant_missing")) {

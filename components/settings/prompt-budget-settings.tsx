@@ -173,7 +173,9 @@ export function PromptBudgetSettingsForm() {
             and wardrobe text StoryForge appends after the model&apos;s answer, and grows by the
             per-person amount for every person beyond the first in the frame, up to the maximum.
             Spoken dialogue is not counted against the video limit. Leave the one-person image
-            and video boxes empty to keep each model&apos;s built-in default.
+            and video boxes empty to keep each model&apos;s built-in default. Krea 2 image prompts
+            are held to 350 words whatever is set here: Krea reads about 507 tokens and silently
+            drops the rest, which is where the appended cast and wardrobe text sits.
           </p>
           <button
             type="submit"

@@ -82,6 +82,14 @@ export const storyboardSystem = (segmentSeconds: number, dialogueRequired = true
   "camera movement, transition in/out, continuity notes, and any music or SFX notes. " +
   "Scope the action to what can actually happen in " +
   `${segmentSeconds} seconds. ` +
+  // Each card's closing moment becomes the end keyframe, and under carried
+  // continuity the next scene's opening too: the image the clip is animated
+  // toward. A grab that starts and lets go inside one card is in neither frame.
+  "When a card contains a physical act — a kiss, a touch, a grab, a handover, a blow — end its " +
+  "action on that act held at its clearest instant, the contact still in place, and let the " +
+  "release begin the next card. The card's last moment becomes the keyframe the video model " +
+  "animates toward, so an act that starts and ends inside one card appears in no keyframe at " +
+  "all. Only the story's final card may end on the release. " +
   dialoguePolicy(dialogueRequired, dialogueDepth) + " " +
   // This gates the face swap and nothing else. It once said "the main
   // character's face", which a model reasonably read as false for any scene

@@ -12,6 +12,8 @@ import { visibilityFromPrompts } from "@/lib/agents/frame-contract";
 import { gateVideoPrompt, type VideoGateContext } from "@/lib/agents/video-prompt-gate";
 import { storyCharacters } from "@/lib/agents/cast";
 import { identityAnchors, missingComplexion } from "@/lib/agents/identity";
+import { requirementDrops, sceneRequirementChecks } from "@/lib/agents/requirement-gate";
+import type { ConceptContract } from "@/lib/schemas/concept-contract";
 
 /**
  * A frame prompt that names someone without the skin tone or ethnicity their
@@ -41,8 +43,14 @@ export function imagePromptWarnings(
   // A structured prompt has nowhere the composer can state a skin tone, so
   // flagging it would ask for a fix nothing can apply.
   const structured = text.trimStart().startsWith("{");
+  // An edit keeps the picture it edits, place and seating included.
+  const gate = kind === "edit" ? { ...context, requirements: undefined } : context;
+  const dropped = gate.requirements?.length ? requirementDrops(prose, gate.requirements) : [];
   return [
-    ...gateImagePrompt(prose, frame, context).map((code) => `${frame}: ${code}`),
+    ...gateImagePrompt(prose, frame, gate).map((code) =>
+      code === "requirement_dropped" && dropped.length
+        ? `${frame}: ${code} (${dropped.map((d) => d.id).join(", ")})`
+        : `${frame}: ${code}`),
     ...wardrobeConflicts(prose, context.wardrobeByPerson?.[frame] ?? {}, context.knownParticipants)
       .map((message) => `${frame}: ${message}`),
     ...(kind === "frame" && !structured ? identityWarnings(prose, frame, context) : []),
@@ -68,6 +76,8 @@ export function storedSceneImageContext(
   cast: readonly Character[],
   bible?: VisualBible,
   scenes: readonly Scene[] = [scene],
+  /** The project's contract; its binding scopes the requirements to this scene. */
+  contract?: ConceptContract,
 ): ImageGateContext {
   const wardrobe = wardrobeTimeline(project, scenes, cast, bible).get(scene.id);
   const known = [...new Set([
@@ -79,6 +89,7 @@ export function storedSceneImageContext(
     ...scene, frameVisibility: visibilityFromPrompts(scene.prompts.startFramePrompt, scene.prompts.endFramePrompt, known),
   };
   const story = storyCharacters(bible, cast);
+  const requirements = sceneRequirementChecks(contract, contract?.binding, scene);
   return {
     ...basicImageContext(current, known, {
       start: frameWardrobeByName(wardrobe, "start", cast, current.frameVisibility?.start),
@@ -88,6 +99,7 @@ export function storedSceneImageContext(
       ...cast,
       ...story.map((person) => ({ name: person.name, description: person.identity })),
     ]),
+    ...(requirements.length ? { requirements } : {}),
   };
 }
 

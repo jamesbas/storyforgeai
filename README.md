@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.26** | 2026-12-14 | **Keyframe prompts are checked against your approved requirements, Krea prompts now fit what Krea reads, and keyframes hold each scene's key action.** Each written keyframe prompt is now checked for what a word can settle. Where the car is in frame, it must be named by its make or model, not just "the car". The place must be the one your requirement names (the parking lot, not only the trail beside it). Anyone whose seat is set must be put in that seat by its role, and "the right-hand seat" is caught. A frame that misses one is retried once and told exactly which; if the retry misses it too, a short sentence stating it is added. A frame that puts someone in the wrong seat is never patched, because it would then state both seats; it is shown as a prompt warning instead. Sentences carrying a requirement survive trimming, an extreme close-up of a detail is not asked to name the car or the seat, and prompts you edit by hand get the check as a warning only. Krea 2, Turbo and RAW alike, reads about the first 507 tokens of a prompt (roughly 380 words) and silently drops the rest. Measured keyframe prompts of 430 to 530 words were losing their last 40 to 130 words, which is where the cast and wardrobe text sits. When a Krea model is the project's image model, its prompts are now held to 350 words whatever the length settings allow, and each person's action comes before their appearance; other image models are unchanged. The Storyboard Artist now ends a card on its key physical action held at its clearest moment and starts the release in the next card, and the end keyframe shows that moment rather than the one after, so the video model has the action to animate toward. Rewrite prompts to apply the checks, the Krea limit and the new end frames; the Storyboard Artist's rule applies to storyboards generated from now on. |
 | **3.25** | 2026-12-14 | **The rule for naming seats now reaches only scenes that have a seat or a vehicle in them.** 3.24 asked the image and video prompt writers to name a seat by its role — "the front passenger seat" rather than "the right-hand seat" — and sent that instruction with every scene of every project. Its examples are car seats, so a story with no car at all could have been nudged toward one. The rule is now given only to a scene whose card mentions a seat or a vehicle; every other scene is written exactly as before 3.24. Concept requirements were never shared between projects: each project's come only from its own concept and apply only once you approve them. |
 | **3.24** | 2026-12-14 | **Image and video prompts now receive each scene's approved requirements, and seats are named by role.** The image and video prompt writers saw only the scene card, so a fact the card left out — the make of the car, which seat someone sits in, that the place is a parking lot — could not reach a keyframe. Once the cards exist, one request to the planning model now reads them and decides where each approved requirement applies: facts that hold for the whole film go to every scene, and something that happens goes only to the scenes that show it. Each scene's prompt writers are given exactly those and told they outrank the card's wording, and the place, the vehicle and who sits where are always included. The reading is kept with the project and repeated only when a card or the approved requirements change. For every project, prompts now name a seat by its role — "the front passenger seat" — instead of "the right-hand seat", which image models read as a side of the picture and which had put a passenger behind the wheel. To use it on an existing storyboard, rewrite its scenes' prompts. Prompts are not yet checked against the requirements once written. |
 | **3.23** | 2026-12-14 | **A project no longer disappears from the Projects list after a restart because of a long outfit.** The Storyboard Artist can write a wardrobe change of any length, but a saved project allowed at most 400 characters for one, and a project that does not match the saved format is skipped when the app starts. A storyboard with one longer outfit kept working until the next restart and then vanished from the list, although nothing in its file was lost. Wardrobe changes now have no length limit, so such a project loads again, and when a project cannot be loaded the log now names the field that stopped it. |
 | **3.22** | 2026-12-14 | **Keyframe prompts keep each person's outfit as approved, and your concept as typed is shown beside its requirements.** Several faults could make a keyframe prompt stray from the wardrobe you set. An outfit listing a garment as absent was always rewritten as skin showing in that place, even where another garment of the outfit covered it, so a swimsuit top could be described as missing; an absence is now dropped where something else covers the same place. Ordinary scene wording — "a strip of dry dirt", a character's description, "the heat shimmer takes him" — could be misread as a wardrobe change, and the automatic repair could then remove garments from that frame's prompt; those phrases are now read correctly, and the repair never removes garments from a scene that does not call for it. The wardrobe added to a render prompt names garments only, leaving hair and skin to the character's description, so prompts stay within their word budget, and it no longer reads "dressed in Wearing". A planning reply missing only its final closing bracket is now read instead of discarded — this had sent a story arc back to the template — and when an arc does fall back, its record says why. Each storyboard request stops sending every beat twice, saving tokens on local models. The **Concept requirements** panel shows **Your concept as typed**, with the saved concept beside it when an **Expand with AI** suggestion changed it. |
-| **3.21** | 2026-12-14 | **Settle what your concept leaves open with ready-made suggestions, and keep the requirements panel out of the way.** Turning an item under **Free to decide** or **Worth settling** into a requirement meant writing it from scratch. Each item now has **Suggest**, which offers two or three ready-made requirements with a proposed hard or soft, and **Suggest for all** asks for every open item in one request. Press **Use** to add one to **Must keep**, or **Make requirement** to write your own answer; an item that a requirement already settles says which one, so it can go. Suggestions never contradict your requirements, unsaved edits included, and change nothing until you use one and approve. Once approved, the **Concept requirements** panel closes to a one-line summary so the crew below stays in view, and it remembers whether you opened it. The reader that finds requirements now merges facts that restate each other, says when a state lasts only part of the film, and avoids pairs that contradict each other, such as a car that never moves in a story where it drives away; press **Find requirements** again to use it on an existing project. **List the facts the film must keep** on the New Project form is now off by default, so a new project goes straight to the storyboard unless you tick it. |
 
 ---
 
@@ -619,6 +619,10 @@ neutral one.
   and no quality tags or weighting syntax. The project style follows the framing.
   Turbo ignores negative prompts, so its exclusions are folded in as the thing to
   render instead; RAW and RAW Edit sample with guidance and receive theirs directly.
+  Krea reads about the first 507 tokens of a prompt (roughly 380 words) and silently
+  drops the rest, so Krea image prompts are held to 350 words whatever the prompt
+  length settings allow, and each person's action and point of contact is written
+  before their appearance so the important part comes early.
 - **Wan** asks for motion and camera and little else, so its clip prompts are short.
 - **LTX** wants one flowing present-tense paragraph, and writes its own soundtrack
   from that prompt, so ambience and dialogue belong in it.
@@ -628,7 +632,7 @@ neutral one.
   descriptions cannot overwrite those established states. In reference mode a
   speaking character's voice sample is bound as `<Audio N>` beside their lines.
 
-### Four rules that decide whether a shot comes out right
+### Five rules that decide whether a shot comes out right
 
 These are the ones worth knowing before writing a character, because the app can
 only compensate so far.
@@ -666,6 +670,15 @@ wardrobe and all. Neither a lower camera nor a wider shot size fixed it under
 test; seating everyone did. Sit the odd one down, or choose a wide or full shot
 that can hold them head to foot. The prompt panel warns when a frame stages mixed
 heights in a shot too tight for them.
+
+**Hold the act in a keyframe.** The video model animates toward the end frame, and
+with carried continuity that frame also opens the next scene. An act that starts
+and finishes inside one segment, such as a hand reaching out and then letting go,
+is in neither keyframe, so the clip has to invent it. The Storyboard Artist ends a
+card on its key physical act held at its clearest moment (the handshake still
+clasped, the hand still on what it holds) and lets the release begin the next card. The
+image prompt writer's end frame shows that moment with the contact in view, not
+the moment after it.
 
 Wardrobe is bound into the sentence describing the person who wears it rather than
 stated afterwards, for the same reason: an outfit on its own is an attribute with
@@ -985,10 +998,29 @@ passenger seat — because an image model reads "the right-hand seat" as the rig
 of the picture. A scene with no seat or vehicle is never given that rule, so a story
 without a car is not handed one.
 
-**What they do not do yet.** Nothing yet checks that a written prompt actually states
-each requirement, and nothing checks a rendered keyframe or clip against them — the
-[Concept fidelity check](#concept-fidelity-check) compares frames with what you typed.
-An image model can still put someone in the wrong seat from a correct prompt.
+**Written prompts are checked against them.** After a scene's keyframe prompts are
+written, StoryForge checks the parts a word can settle. Where the car is in the
+frame, it must be named by what makes it that car (the make or the model, not just
+"the car"). The place must be the most specific one the requirement names (the lot,
+not only the trail it sits on), except in a close-up. Wherever a seated person is
+named, their seat must be named by role, and no sentence may put them in another
+seat. A prompt that names a seat as "the right-hand seat" is caught too. A frame that
+fails gets the scene's one retry, told exactly which requirements it missed. If the
+retry misses them too, a short sentence stating each missing one is added, such as
+"The setting is a trailhead parking lot." A frame that puts someone in the wrong
+seat is never patched, since it would then state both seats; it is recorded on the
+run and shown as a prompt warning. An extreme close-up on a detail is not asked to
+name the car or the seat. When a prompt is trimmed to fit its word limit, sentences
+that carry a requirement are kept. People are not checked by name, because a story
+names them its own way, and adding someone to a frame because a nickname is missing
+is how a frame ends up with a duplicate. Prompts you edit by hand get the same
+check as a warning only, and are never rewritten.
+
+**What they do not do yet.** Events, states and anything not settled by naming
+something are not checked in the written prompt, and nothing checks a rendered
+keyframe or clip against the requirements yet — the [Concept fidelity
+check](#concept-fidelity-check) compares frames with what you typed. An image model
+can still put someone in the wrong seat from a correct prompt.
 
 ## Concept images
 

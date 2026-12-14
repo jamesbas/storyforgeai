@@ -750,7 +750,7 @@ async function keyframeManifest(
     validation: {
       frame: purpose === "start_frame" ? "start" : "end",
       context: storedSceneImageContext(record.project, scene, cast, record.storyboard?.visualBible,
-        record.storyboard?.scenes),
+        record.storyboard?.scenes, record.conceptContract),
     },
     loras: resolveSceneLoras(record.project, scene.id, "image"),
   });

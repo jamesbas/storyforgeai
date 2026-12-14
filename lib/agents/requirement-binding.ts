@@ -223,6 +223,25 @@ export function contractWithBinding<C extends ConceptContract | undefined>(
   return contract && bound?.fresh ? { ...contract, binding: bound.binding } : contract;
 }
 
+/**
+ * The approved requirements bound to one scene, in contract order: everything
+ * throughout plus what the scene itself shows, without the ones no frame can
+ * show. Empty without an approved contract. A binding from another revision is
+ * ignored rather than trusted, and the deterministic one stands in.
+ */
+export function sceneRequirements(
+  contract: ConceptContract | undefined,
+  binding: RequirementBinding | undefined,
+  scene: BindableScene,
+): Requirement[] {
+  const approved = approvedContract(contract);
+  if (!approved?.requirements.length) return [];
+  const scoped = binding && binding.revision === approved.revision ? binding : deterministicBinding(approved, [scene]);
+  const own = scoped.scenes.find((entry) => entry.sceneId === scene.id)?.requirementIds ?? [];
+  const ids = new Set([...scoped.throughout, ...own]);
+  return approved.requirements.filter((r) => ids.has(r.id) && r.observable !== "never");
+}
+
 /** The requirements one scene's prompts are given, as the prompt writers see them. */
 export type SceneRequirementsPayload = {
   instruction: string;
@@ -240,13 +259,7 @@ export function sceneRequirementsPayload(
   binding: RequirementBinding | undefined,
   scene: BindableScene,
 ): SceneRequirementsPayload | undefined {
-  const approved = approvedContract(contract);
-  if (!approved?.requirements.length) return undefined;
-  const scoped = binding && binding.revision === approved.revision ? binding : deterministicBinding(approved, [scene]);
-  const own = scoped.scenes.find((entry) => entry.sceneId === scene.id)?.requirementIds ?? [];
-  const ids = new Set([...scoped.throughout, ...own]);
-  const items = approved.requirements
-    .filter((r) => ids.has(r.id) && r.observable !== "never")
+  const items = sceneRequirements(contract, binding, scene)
     .map((r) => ({ id: r.id, statement: r.statement, strength: r.strength }));
   if (!items.length) return undefined;
   return {
