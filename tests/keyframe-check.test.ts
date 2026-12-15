@@ -47,6 +47,7 @@ vi.mock("@/lib/agents/qc-agent", async (original) => ({
 
 import { createProject, generateStoryboard, getProjectRecord } from "@/lib/services/project-service";
 import { generateProjectMediaPhased, generateSceneMedia } from "@/lib/services/media-service";
+import { enqueueKeyframeRerun, enqueueProjectScenes, resetSceneQueue, waitForQueue } from "@/lib/services/scene-queue";
 import {
   checkKeyframesAfterRun,
   checkSceneNow,
@@ -298,6 +299,105 @@ describe("keyframes rendered scene by scene", () => {
     expect(shown()).toEqual([[attempt.startImagePath, attempt.endImagePath]]);
     expect(check.findings).toEqual([expect.objectContaining({ code: "person_duplicated", category: "staging" })]);
     expect((await summariseSceneChecks(stored))[sceneId]!.keyframes).toBe("issues");
+  });
+});
+
+describe("a keyframe rerun of selected scenes", () => {
+  async function twoScenes(keyframeCheck: "flag" | "rerender"): Promise<ProjectRecord> {
+    const created = await createProject({
+      concept: "A husband and wife sit in their parked BMW in a park's parking area.",
+      requestedDurationSeconds: 40,
+      sceneContinuity: "reuse_end_frame",
+      generationMode: "keyframes_only",
+    });
+    const record = await generateStoryboard(created.id);
+    const updated: ProjectRecord = {
+      ...record,
+      conceptContract: bmwContract(),
+      project: {
+        ...record.project,
+        keyframeCheck,
+        sceneSeeds: Object.fromEntries(record.storyboard!.scenes.map((scene, index) => [scene.id, 2000 + index])),
+      },
+    };
+    await repository.update(record.project.id, updated);
+    return updated;
+  }
+  const endOf = (record: ProjectRecord, sceneId: string) => {
+    const attempts = record.attempts?.[sceneId] ?? [];
+    return (attempts.find((a) => a.approved) ?? attempts[attempts.length - 1])?.endImagePath;
+  };
+  const startOf = (record: ProjectRecord, sceneId: string) => {
+    const attempts = record.attempts?.[sceneId] ?? [];
+    return (attempts.find((a) => a.approved) ?? attempts[attempts.length - 1])?.startImagePath;
+  };
+
+  beforeEach(() => resetSceneQueue());
+
+  it("renders the failing scene again together after the run, keeps the better frame, and the next scene follows it", async () => {
+    setWangpClient(new SequencedWangp());
+    // First checks: scene 1 wrong, scene 2 fine. Second checks: both fine.
+    vision.answers = [{ findings: [seatWrong()] }, { findings: [] }, { findings: [] }, { findings: [] }];
+    const record = await twoScenes("rerender");
+    const [first, second] = record.storyboard!.scenes;
+
+    await enqueueKeyframeRerun(record.project.id, [first!.id, second!.id]);
+    await waitForQueue();
+
+    // The run's renders, both checks, the re-renders (scene 1 on a new seed and
+    // scene 2 to follow it), then both second checks — never interleaved.
+    const firstCheck = vision.order.indexOf("check");
+    expect(vision.order.slice(firstCheck, firstCheck + 2)).toEqual(["check", "check"]);
+    const regroup = vision.order.slice(firstCheck + 2);
+    const nextCheck = regroup.indexOf("check");
+    expect(nextCheck).toBeGreaterThan(0);
+    expect(regroup.slice(0, nextCheck).every((step) => step === "render")).toBe(true);
+    expect(regroup.slice(nextCheck)).toEqual(["check", "check"]);
+
+    const stored = await getProjectRecord(record.project.id);
+    expect(stored.attempts![first!.id]).toHaveLength(2);
+    expect(stored.project.sceneSeeds?.[first!.id]).not.toBe(2000);
+    expect(stored.project.sceneSeeds?.[second!.id]).toBe(2001);
+    expect(startOf(stored, second!.id)).toBe(endOf(stored, first!.id));
+    const summary = await summariseSceneChecks(stored);
+    expect(summary[first!.id]!.keyframes).toBe("passed");
+    expect(summary[second!.id]!.keyframes).toBe("passed");
+  });
+
+  it("puts everything back when the new frame is no better, the scene that follows included", async () => {
+    vision.answers = [{ findings: [seatWrong()] }, { findings: [] }, { findings: [seatWrong()] }, { findings: [] }];
+    const record = await twoScenes("rerender");
+    const [first, second] = record.storyboard!.scenes;
+
+    await enqueueKeyframeRerun(record.project.id, [first!.id, second!.id]);
+    await waitForQueue();
+
+    const stored = await getProjectRecord(record.project.id);
+    expect(stored.attempts![first!.id]).toHaveLength(1);
+    expect(stored.attempts![second!.id]).toHaveLength(1);
+    expect(stored.project.sceneSeeds?.[first!.id]).toBe(2000);
+    expect(startOf(stored, second!.id)).toBe(endOf(stored, first!.id));
+    expect(stored.sceneChecks?.[first!.id]?.keyframes?.findings).toHaveLength(1);
+    expect((await summariseSceneChecks(stored))[first!.id]!.keyframes).toBe("issues");
+  });
+
+  it("only flags when the run made a clip", async () => {
+    vision.answers = [{ findings: [seatWrong()] }];
+    const record = await oneScene({ keyframeCheck: "rerender" });
+    const sceneId = record.storyboard!.scenes[0]!.id;
+    await repository.update(record.project.id, {
+      ...(await getProjectRecord(record.project.id)),
+      project: { ...(await getProjectRecord(record.project.id)).project, generationMode: "video_segments" },
+    });
+
+    await enqueueProjectScenes(record.project.id, { includeGenerated: true });
+    await waitForQueue();
+    await settled(record.project.id);
+
+    const stored = await getProjectRecord(record.project.id);
+    expect(vision.calls).toHaveLength(1);
+    expect(stored.attempts![sceneId]).toHaveLength(1);
+    expect(stored.sceneChecks?.[sceneId]?.keyframes?.findings).toHaveLength(1);
   });
 });
 

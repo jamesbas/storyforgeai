@@ -64,6 +64,14 @@ const ALREADY_RESOLVED =
   "Run the check again to confirm.";
 
 /**
+ * A rendered frame that is wrong while its prompt is right. Checking it again
+ * would only look at the same picture, so what it needs is a new render.
+ */
+const PROMPT_ALREADY_ASKS =
+  "The prompt already asks for this — the image model drew it differently. Re-render this frame on a new " +
+  "seed rather than changing the prompt.";
+
+/**
  * A rewrite rather than a repair: far longer or far shorter than the text it
  * replaces. The edit is meant to be a few words, so either is a model that did
  * not follow the instruction, and applying it would cost the hand edits.
@@ -139,7 +147,9 @@ export async function proposeFix(args: {
   });
   if (!value) return { error: "The model returned no usable fix." };
   const revisedBody = value.revised.trim();
-  if (revisedBody === body.trim()) return { error: ALREADY_RESOLVED };
+  if (revisedBody === body.trim()) {
+    return { error: finding.field === "startImage" || finding.field === "endImage" ? PROMPT_ALREADY_ASKS : ALREADY_RESOLVED };
+  }
   if (body.trimStart().startsWith("{")) {
     try {
       JSON.parse(revisedBody);

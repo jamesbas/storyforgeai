@@ -197,6 +197,39 @@ export function SceneCheckPanel({
   const [preview, setPreview] = useState<{ findingId: string; value: FixPreview } | null>(null);
   const [fixBusy, setFixBusy] = useState<string | null>(null);
   const [fixErrors, setFixErrors] = useState<Record<string, string>>({});
+  const [rerender, setRerender] = useState<{ busy: boolean; message?: string; failed?: boolean }>({ busy: false });
+
+  /**
+   * A frame that came out wrong from a prompt that is right needs a new
+   * sample, not a new prompt: drop the scene's seed and queue its keyframes.
+   * The keyframe check runs again on its own once they have rendered.
+   */
+  const rerenderOnNewSeed = async () => {
+    setRerender({ busy: true });
+    try {
+      const seed = await fetch(`/api/projects/${projectId}/scenes/${sceneId}/seed`, { method: "DELETE" });
+      if (!seed.ok) {
+        const body = (await seed.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `Could not take a new seed (HTTP ${seed.status})`);
+      }
+      const res = await fetch(`/api/projects/${projectId}/queue?keyframes=1`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sceneIds: [sceneId] }),
+      });
+      const body = (await res.json().catch(() => null)) as { followOn?: number[]; error?: string } | null;
+      if (!res.ok) throw new Error(body?.error ?? `Could not queue the re-render (HTTP ${res.status})`);
+      const follow = body?.followOn?.length
+        ? ` Scene ${body.followOn.join(", ")} opens on this scene's end frame; re-render it too so it follows.`
+        : "";
+      setRerender({
+        busy: false,
+        message: `Queued on a new seed. The keyframes are checked again once they have rendered.${follow}`,
+      });
+    } catch (e) {
+      setRerender({ busy: false, failed: true, message: e instanceof Error ? e.message : "Could not queue the re-render" });
+    }
+  };
   // Selection belongs to one result; a re-run reuses finding ids, so it is keyed by when it ran.
   const selectionKey = check && depth ? `${depth}:${check.checkedAt}` : "";
   const [selection, setSelection] = useState<{ key: string; ids: string[] }>({ key: "", ids: [] });
@@ -387,6 +420,14 @@ export function SceneCheckPanel({
               </p>
             ) : null}
             {check.detail ? <p className="text-[11px] text-sky-200/80">{check.detail}</p> : null}
+            {rerender.message ? (
+              <p
+                className={`text-[11px] ${rerender.failed ? "text-red-300" : "text-sky-200/90"}`}
+                data-testid="scene-check-rerender-status"
+              >
+                {rerender.message}
+              </p>
+            ) : null}
             {actionable && check.findings.filter(fixable).length > 1 ? (
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
                 <button
@@ -487,6 +528,18 @@ export function SceneCheckPanel({
                               className="rounded-md border border-white/10 px-2.5 py-1 text-slate-400 hover:border-white/25 disabled:opacity-50"
                             >
                               {accepted ? "Undo acceptance" : "Accept as intentional"}
+                            </button>
+                          ) : null}
+                          {finding.field === "startImage" || finding.field === "endImage" ? (
+                            <button
+                              type="button"
+                              onClick={() => void rerenderOnNewSeed()}
+                              disabled={busy || Boolean(running) || rerender.busy}
+                              data-testid="scene-check-rerender"
+                              title="The prompt may already be right; a new sample of the same prompt often is."
+                              className="rounded-md border border-white/15 px-2.5 py-1 hover:border-accent disabled:opacity-50"
+                            >
+                              {rerender.busy ? "Queuing…" : "Re-render on a new seed"}
                             </button>
                           ) : null}
                         </div>

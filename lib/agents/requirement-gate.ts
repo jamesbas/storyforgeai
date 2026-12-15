@@ -297,14 +297,23 @@ export function seatNamedBySide(text: string, checks: readonly RequirementCheck[
   return checks.some((check) => check.kind === "seat") && SEAT_BY_SIDE.test(text);
 }
 
-/** The sentences of a prompt that carry a requirement, which a trim must not cut. */
+/**
+ * The sentences of a prompt that carry a requirement, which a trim must not cut:
+ * the first that names each one. Every sentence that mentions the car or the
+ * seat is not needed — in a story set in a car that is nearly all of them, and
+ * protecting them all left a prompt that could not be shortened at all.
+ */
 export function requirementSentences(text: string, checks: readonly RequirementCheck[]): string[] {
   if (!checks.length) return [];
-  const names = checks.flatMap((check) => check.kind === "named" ? check.names : [...check.seats]);
-  return splitSentences(text).filter((sentence) => {
-    const folded = fold(sentence);
-    return names.some((name) => containsWords(folded, name));
-  });
+  const sentences = splitSentences(text);
+  const folded = sentences.map(fold);
+  const kept = new Set<number>();
+  for (const check of checks) {
+    const names = check.kind === "named" ? check.names : check.seats;
+    const at = folded.findIndex((sentence) => names.some((name) => containsWords(sentence, name)));
+    if (at >= 0) kept.add(at);
+  }
+  return [...kept].sort((a, b) => a - b).map((index) => sentences[index]!);
 }
 
 /**

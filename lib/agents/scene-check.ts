@@ -720,7 +720,9 @@ export const KEYFRAME_CHECK_SYSTEM =
   "a beach.\n" +
   "4. wardrobe — each person wears what `wardrobe.<frame>` gives them.\n" +
   "5. act — the scene's key action, from `action` and the frame's prompt, is visibly shown at that " +
-  "instant: the contact or pose it describes is in the picture.\n\n" +
+  "instant: the one contact, handover or pose the moment is about. Judge only that. Where a hand " +
+  "rests, which way a head is turned, or where a limb sits is secondary detail: do not report it " +
+  "unless it is the key action itself.\n\n" +
   "Use these codes: seat_wrong, person_missing, person_extra, person_duplicated, location_wrong, " +
   "wardrobe_wrong, act_not_shown. field is 'startImage' or 'endImage'. Severity 'error' for a " +
   "wrong seat, a missing, extra or duplicated person, or the wrong place; 'warning' for wardrobe " +

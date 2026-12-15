@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { attachScenePrompts } from "@/lib/agents/prompt-agents";
 import {
   requirementDrops,
+  requirementSentences,
   sceneRequirementChecks,
   seatNamedBySide,
   withRequirementClauses,
@@ -159,6 +160,13 @@ describe("a seated person is put in their own seat by its role", () => {
 });
 
 describe("the repair", () => {
+  it("protects only the first sentence that carries each requirement from a trim", () => {
+    const text = `${SETTING} Mara sits in the passenger seat. The Volvo's paint is dusty. The Volvo's tyres are new.`;
+    expect(requirementSentences(text, checks())).toEqual([
+      "In the trailhead parking lot, the silver Volvo V60 is parked.",
+      "Mara sits in the passenger seat.",
+    ]);
+  });
   it("states what is missing once, in physical words, and repeats nothing", () => {
     const text = "Medium shot. Mara sits in the right-hand seat of the car.";
     const once = withRequirementClauses(text, requirementDrops(text, checks()));

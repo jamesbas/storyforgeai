@@ -5,11 +5,13 @@ import {
   generateProjectMediaPhased,
   regenerateSceneKeyframes,
   regenerateSceneVideo,
+  rerenderFailingKeyframesAfterRun,
 } from "@/lib/services/media-service";
 import type { PhaseName } from "@/lib/services/media-service";
 import { getProjectRecord } from "@/lib/services/project-service";
 import { unloadPlanningModelForGeneration } from "@/lib/services/llm-runtime-service";
 import { generationStages, DEFAULT_SCENE_CONTINUITY } from "@/lib/types";
+import { keyframeCheckMode } from "@/lib/schemas/scene-check";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import { config } from "@/lib/config";
 import { NotFoundError, ValidationError } from "@/lib/errors";
@@ -93,6 +95,12 @@ type QueueStore = {
   running: boolean;
   cancelRequested: Set<string>;
   phases: Map<string, PhaseProgress>;
+  /**
+   * Projects whose finished run is still having its keyframes checked and
+   * re-rendered. The run's entries are all done, but the worker is not, and
+   * the project must read as busy until it is.
+   */
+  afterRun: Map<string, PhaseProgress>;
 };
 
 const globalRef = globalThis as unknown as { __storyforgeSceneQueue?: QueueStore };
@@ -103,9 +111,11 @@ function store(): QueueStore {
     running: false,
     cancelRequested: new Set(),
     phases: new Map(),
+    afterRun: new Map(),
   };
   // A store created before `phases` existed would otherwise be missing it.
   globalRef.__storyforgeSceneQueue.phases ??= new Map();
+  globalRef.__storyforgeSceneQueue.afterRun ??= new Map();
   return globalRef.__storyforgeSceneQueue;
 }
 
@@ -120,12 +130,13 @@ export function getQueue(projectId: string): {
   const entries = state.entries
     .filter((entry) => entry.projectId === projectId)
     .sort((a, b) => a.sceneNumber - b.sceneNumber);
-  const active = entries.some((e) => e.state === "pending" || e.state === "running");
+  const afterRun = state.afterRun.get(projectId);
+  const active = entries.some((e) => e.state === "pending" || e.state === "running") || Boolean(afterRun);
   return {
     entries,
     active,
     remaining: entries.filter((e) => e.state === "pending" || e.state === "running").length,
-    ...(active ? { phase: state.phases.get(projectId) } : {}),
+    ...(afterRun ? { phase: afterRun } : active ? { phase: state.phases.get(projectId) } : {}),
   };
 }
 
@@ -416,7 +427,7 @@ export async function enqueueKeyframeRerun(
 /** Projects with scenes pending or running — for the GPU-wide busy check. */
 export function activeSceneQueueProjects(): string[] {
   const active = store().entries.filter((e) => e.state === "pending" || e.state === "running");
-  return [...new Set(active.map((e) => e.projectId))];
+  return [...new Set([...active.map((e) => e.projectId), ...store().afterRun.keys()])];
 }
 
 /**
@@ -707,109 +718,108 @@ async function drain(): Promise<void> {
 
   try {
     let firstScene = true;
-    // Scenes this run rendered one at a time, by project: their keyframes are
-    // checked once the run is over, not between renders (see
-    // `checkKeyframesAfterRun`). A phased batch checks its own.
-    const renderedOneByOne = new Map<string, string[]>();
+    // Round again if anything was queued while the last run's keyframes were
+    // being checked: nothing else will start the worker for it.
     for (;;) {
-      const next = state.entries
-        .filter((entry) => entry.state === "pending")
-        .sort((a, b) => a.sceneNumber - b.sceneNumber)[0];
-      if (!next) break;
+      // Scenes this run rendered one at a time, by project: their keyframes are
+      // checked once the run is over, not between renders. A phased batch checks
+      // its own.
+      const renderedOneByOne = new Map<string, { sceneIds: string[]; clips: boolean }>();
+      for (;;) {
+        const next = state.entries
+          .filter((entry) => entry.state === "pending")
+          .sort((a, b) => a.sceneNumber - b.sceneNumber)[0];
+        if (!next) break;
 
-      if (state.cancelRequested.has(next.projectId)) {
-        next.state = "cancelled";
-        next.finishedAt = new Date().toISOString();
-        continue;
-      }
-
-      // Grouping a whole project by model saves a model load per job, and a load
-      // costs more than the job. Only worth it for a real batch, so a single
-      // pending scene still runs the immediate path below. A clip-only batch is
-      // already one model throughout, so there is nothing for phasing to group;
-      // a frames-only batch has no clip phase to defer, which is what phasing is.
-      const pending = state.entries.filter(
-        (entry) => entry.projectId === next.projectId && entry.state === "pending",
-      );
-      if (
-        next.scope === "full" &&
-        pending.length > 1 &&
-        (await drainPhased(
-          next.projectId,
-          pending.filter((entry) => entry.scope === "full"),
-        ))
-      ) {
-        firstScene = false;
-        continue;
-      }
-
-      // Let WanGP release the previous scene's model before the next one loads.
-      // Back-to-back submissions are what push a tight card into CUDA faults.
-      if (!firstScene && config.sceneQueue.settleDelayMs > 0) {
-        await sleep(config.sceneQueue.settleDelayMs);
-      }
-      // Not only on the first scene: QC at the end of every scene is an LLM
-      // round-trip, so the planning model is back on the card by the time the
-      // next scene wants it. Clearing once at enqueue only helped scene one.
-      if (!firstScene) await freeGpuForGeneration();
-      firstScene = false;
-
-      next.state = "running";
-      next.startedAt = new Date().toISOString();
-      const maxAttempts = 1 + Math.max(0, config.sceneQueue.retryAttempts);
-
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        next.attempts = attempt;
-        try {
-          if (next.scope === "video") await regenerateSceneVideo(next.projectId, next.sceneId);
-          else if (next.scope === "keyframes")
-            await regenerateSceneKeyframes(next.projectId, next.sceneId);
-          else await generateSceneMedia(next.projectId, next.sceneId);
-          next.state = "completed";
-          next.error = undefined;
-          if (next.scope !== "video") {
-            renderedOneByOne.set(next.projectId, [...(renderedOneByOne.get(next.projectId) ?? []), next.sceneId]);
-          }
-          break;
-        } catch (err) {
-          const message =
-            err instanceof NotFoundError || err instanceof ValidationError
-              ? err.message
-              : err instanceof Error
-                ? err.message
-                : "Generation failed";
-          const retryable = attempt < maxAttempts && TRANSIENT_FAULT.test(message);
-
-          logEvent("scene_queue.failed", {
-            projectId: next.projectId,
-            sceneId: next.sceneId,
-            attempt,
-            retrying: retryable,
-            error: message,
-          });
-
-          if (!retryable) {
-            // One scene failing must not abandon the rest: a transient fault on
-            // scene 3 should not cost scenes 4 through 10.
-            next.state = "failed";
-            next.error = message;
-            break;
-          }
-          await sleep(config.sceneQueue.retryDelayMs);
+        if (state.cancelRequested.has(next.projectId)) {
+          next.state = "cancelled";
+          next.finishedAt = new Date().toISOString();
+          continue;
         }
+
+        // Grouping a whole project by model saves a model load per job, and a load
+        // costs more than the job. Only worth it for a real batch, so a single
+        // pending scene still runs the immediate path below. A clip-only batch is
+        // already one model throughout, so there is nothing for phasing to group;
+        // a frames-only batch has no clip phase to defer, which is what phasing is.
+        const pending = state.entries.filter(
+          (entry) => entry.projectId === next.projectId && entry.state === "pending",
+        );
+        if (
+          next.scope === "full" &&
+          pending.length > 1 &&
+          (await drainPhased(
+            next.projectId,
+            pending.filter((entry) => entry.scope === "full"),
+          ))
+        ) {
+          firstScene = false;
+          continue;
+        }
+
+        // Let WanGP release the previous scene's model before the next one loads.
+        // Back-to-back submissions are what push a tight card into CUDA faults.
+        if (!firstScene && config.sceneQueue.settleDelayMs > 0) {
+          await sleep(config.sceneQueue.settleDelayMs);
+        }
+        // Not only on the first scene: QC at the end of every scene is an LLM
+        // round-trip, so the planning model is back on the card by the time the
+        // next scene wants it. Clearing once at enqueue only helped scene one.
+        if (!firstScene) await freeGpuForGeneration();
+        firstScene = false;
+
+        next.state = "running";
+        next.startedAt = new Date().toISOString();
+        const maxAttempts = 1 + Math.max(0, config.sceneQueue.retryAttempts);
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          next.attempts = attempt;
+          try {
+            if (next.scope === "video") await regenerateSceneVideo(next.projectId, next.sceneId);
+            else if (next.scope === "keyframes")
+              await regenerateSceneKeyframes(next.projectId, next.sceneId);
+            else await generateSceneMedia(next.projectId, next.sceneId);
+            next.state = "completed";
+            next.error = undefined;
+            if (next.scope !== "video") {
+              const run = renderedOneByOne.get(next.projectId) ?? { sceneIds: [], clips: false };
+              renderedOneByOne.set(next.projectId, {
+                sceneIds: [...run.sceneIds, next.sceneId],
+                clips: run.clips || next.scope === "full",
+              });
+            }
+            break;
+          } catch (err) {
+            const message =
+              err instanceof NotFoundError || err instanceof ValidationError
+                ? err.message
+                : err instanceof Error
+                  ? err.message
+                  : "Generation failed";
+            const retryable = attempt < maxAttempts && TRANSIENT_FAULT.test(message);
+
+            logEvent("scene_queue.failed", {
+              projectId: next.projectId,
+              sceneId: next.sceneId,
+              attempt,
+              retrying: retryable,
+              error: message,
+            });
+
+            if (!retryable) {
+              // One scene failing must not abandon the rest: a transient fault on
+              // scene 3 should not cost scenes 4 through 10.
+              next.state = "failed";
+              next.error = message;
+              break;
+            }
+            await sleep(config.sceneQueue.retryDelayMs);
+          }
+        }
+        next.finishedAt = new Date().toISOString();
       }
-      next.finishedAt = new Date().toISOString();
-    }
-    for (const [projectId, sceneIds] of renderedOneByOne) {
-      try {
-        // Loaded here: the check service reaches this queue.
-        const { checkKeyframesAfterRun } = await import("@/lib/services/scene-check-service");
-        await checkKeyframesAfterRun(projectId, sceneIds);
-      } catch (err) {
-        logEvent("scene.keyframe_check_failed", {
-          projectId, sceneId: "run", error: err instanceof Error ? err.message : String(err),
-        });
-      }
+      for (const [projectId, run] of renderedOneByOne) await checkRunKeyframes(projectId, run);
+      if (!state.entries.some((entry) => entry.state === "pending")) break;
     }
   } finally {
     state.running = false;
@@ -824,6 +834,44 @@ async function drain(): Promise<void> {
   }
 }
 
+/**
+ * Look at the keyframes a scene-by-scene run rendered, once it is over.
+ *
+ * Under "check and re-render once", and only when the run made no clip, the
+ * failing frames are rendered again here, inside the worker, so the project
+ * reads as busy and nothing else renders alongside. Otherwise the checks are
+ * queued on the Scene check queue and only flag.
+ */
+async function checkRunKeyframes(projectId: string, run: { sceneIds: string[]; clips: boolean }): Promise<void> {
+  const state = store();
+  try {
+    const record = await getProjectRecord(projectId);
+    const mode = keyframeCheckMode(record.project, record.conceptContract);
+    if (mode === "off") return;
+    const clipsMade = run.clips && generationStages(record.project.generationMode).video;
+    if (mode === "rerender" && !clipsMade) {
+      state.afterRun.set(projectId, { phase: "keyframe_check", completed: 0, total: run.sceneIds.length, failed: 0 });
+      await rerenderFailingKeyframesAfterRun(projectId, run.sceneIds, {
+        onPhase: (phase, total) => state.afterRun.set(projectId, { phase, completed: 0, total, failed: 0 }),
+        onPhaseProgress: (completed, failed) => {
+          const current = state.afterRun.get(projectId);
+          if (current) state.afterRun.set(projectId, { ...current, completed, failed });
+        },
+      });
+      return;
+    }
+    // Loaded here: the check service reaches this queue.
+    const { checkKeyframesAfterRun } = await import("@/lib/services/scene-check-service");
+    await checkKeyframesAfterRun(projectId, run.sceneIds);
+  } catch (err) {
+    logEvent("scene.keyframe_check_failed", {
+      projectId, sceneId: "run", error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    state.afterRun.delete(projectId);
+  }
+}
+
 /** Test seam: drop all queue state. */
 export function resetSceneQueue(): void {
   globalRef.__storyforgeSceneQueue = {
@@ -831,6 +879,7 @@ export function resetSceneQueue(): void {
     running: false,
     cancelRequested: new Set(),
     phases: new Map(),
+    afterRun: new Map(),
   };
 }
 

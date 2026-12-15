@@ -1034,12 +1034,13 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             render for selected scenes, one scene, or a preview are checked once that run finishes.
             Either way the vision model loads once per run, not between renders.
             <strong> Check and flag</strong> records what is wrong on each scene&apos;s Scene check
-            panel. <strong>Check and re-render once</strong> also, in a full generation batch, renders
-            every failing frame again on a new seed, checks those again, and keeps whichever version has
-            fewer problems; a replaced end frame is carried into the next scene. Elsewhere it flags
-            only, since the run is over (and a clip may already be made from the frame). It is on by
-            default for a project with approved concept requirements. Run it by hand any time with
-            <strong> Check keyframes</strong>.
+            panel. <strong>Check and re-render once</strong> also renders every failing frame again on
+            a new seed, checks those again, and keeps whichever version has fewer problems; a replaced
+            end frame is carried into the next scene. That happens in a full generation batch and in a
+            keyframe rerun of selected scenes. Where a run has already made clips from the frames, it
+            flags only. It is on by default for a project with approved concept requirements. Run it by
+            hand any time with <strong>Check keyframes</strong>; a finding about a rendered frame offers
+            <strong> Re-render on a new seed</strong>.
           </p>
         </div>
 

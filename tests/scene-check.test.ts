@@ -285,6 +285,21 @@ describe("proposing a fix", () => {
     expect(proposal).toMatchObject({ kind: "prompt", field: "endFramePrompt" });
     expect("after" in proposal && proposal.after.endsWith(sheet)).toBe(true);
   });
+
+  it("says a frame needs a new render, not a recheck, when its prompt already asks for the right thing", async () => {
+    const input = buildSceneCheckInput(sources(await project()), "quick");
+    const body = "Medium shot. Leroy kneels at the foot of the bed.";
+    const ask = (field: "endImage" | "endFramePrompt") => proposeFix({
+      input,
+      finding: { ...finding({ field }), id: "f", origin: field === "endImage" ? "vision" : "model" },
+      currentPrompts: { startFramePrompt: undefined, endFramePrompt: body, endFrameEditPrompt: undefined, videoPromptSegment: undefined },
+      currentCard: { sceneObjective: "", storyBeat: "", visualDescription: "", actionDescription: "", cameraMovement: "" },
+      sceneId: "s",
+      provider: provider(() => ({ revised: body, summary: "Nothing to change." })),
+    });
+    expect(await ask("endImage")).toEqual({ error: expect.stringContaining("Re-render this frame on a new seed") });
+    expect(await ask("endFramePrompt")).toEqual({ error: expect.stringContaining("Run the check again") });
+  });
 });
 
 describe("the service", () => {

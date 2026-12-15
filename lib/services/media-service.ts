@@ -1807,15 +1807,157 @@ async function rebankKeyframes(
 }
 
 /** Record the seed a kept re-render was drawn from, so a preview predicts it again. */
-async function pinSceneSeed(projectId: string, sceneId: string, seed: number): Promise<void> {
+async function pinSceneSeed(projectId: string, sceneId: string, seed: number | undefined): Promise<void> {
   const latest = await getProjectRecord(projectId);
+  const sceneSeeds = { ...(latest.project.sceneSeeds ?? {}) };
+  if (seed === undefined) delete sceneSeeds[sceneId];
+  else sceneSeeds[sceneId] = seed;
   await repository.update(projectId, {
     ...latest,
-    project: {
-      ...latest.project,
-      sceneSeeds: { ...(latest.project.sceneSeeds ?? {}), [sceneId]: seed },
-      updatedAt: new Date().toISOString(),
-    },
+    project: { ...latest.project, sceneSeeds, updatedAt: new Date().toISOString() },
+  });
+}
+
+/**
+ * "Check and re-render once" for keyframes rendered scene by scene — a rerun
+ * of selected scenes — once the run is over (SPEC-013 Phase 3).
+ *
+ * Only for a run that made no clip, so nothing animated from a frame can be
+ * left behind when it is replaced. Grouped like the batch: every check, then
+ * every re-render, then every second check, so the GPU swaps between WanGP and
+ * the vision model a fixed number of times.
+ *
+ * A failing scene is rendered again on a new seed. A scene in the run that opens
+ * on a re-rendered end frame is rendered again too, on its own seed, so it
+ * follows the frame that will precede it. Then, in scene order, a re-render is
+ * kept only when its check finds fewer problems (the original on a tie); a
+ * scene that opened on a frame that was not kept goes back too, and one that
+ * opened on a frame that was kept stays with it. Going back removes the
+ * re-render's attempt and restores the seed, the approval and the check, so
+ * the scene reads exactly as it did. A check or render that fails stops
+ * nothing: the scene keeps what it had.
+ */
+export async function rerenderFailingKeyframesAfterRun(
+  projectId: string,
+  sceneIds: readonly string[],
+  hooks: { onPhase?: (phase: PhaseName, total: number) => void; onPhaseProgress?: (completed: number, failed: number) => void } = {},
+): Promise<void> {
+  const { checkSceneNow, restoreSceneCheck } = await import("@/lib/services/scene-check-service");
+  const { startCarriedIn } = await import("@/lib/agents/scene-check");
+  const ordered = (await getProjectRecord(projectId)).storyboard?.scenes
+    .filter((scene) => sceneIds.includes(scene.id))
+    .sort((a, b) => a.sceneNumber - b.sceneNumber) ?? [];
+  if (!ordered.length) return;
+
+  const lookAll = async (scenes: readonly Scene[]) => {
+    const out = new Map<string, SceneCheck | undefined>();
+    hooks.onPhase?.("keyframe_check", scenes.length);
+    let done = 0;
+    let failed = 0;
+    for (const scene of scenes) {
+      try {
+        out.set(scene.id, await checkSceneNow(projectId, scene.id, "keyframes"));
+        done += 1;
+      } catch (err) {
+        failed += 1;
+        logEvent("scene.keyframe_check_failed", {
+          projectId, sceneId: scene.id, error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      hooks.onPhaseProgress?.(done, failed);
+    }
+    return out;
+  };
+
+  const first = await lookAll(ordered);
+  const atStart = await getProjectRecord(projectId);
+  const failing = new Set(ordered
+    .filter((scene) => {
+      const check = first.get(scene.id);
+      return check?.coverage === "complete" && keyframeProblems(check, startCarriedIn(atStart, scene.id)) > 0;
+    })
+    .map((scene) => scene.id));
+  if (!failing.size) return;
+
+  type Before = { attemptIds: Set<string>; approvedId?: string; seed?: number };
+  const before = new Map<string, Before>();
+  const rerendered = new Set<string>();
+  const dependent = new Set<string>();
+  hooks.onPhase?.("keyframes", failing.size);
+  let rendered = 0;
+  for (const [index, scene] of ordered.entries()) {
+    const previous = ordered[index - 1];
+    const follows = previous !== undefined && previous.sceneNumber === scene.sceneNumber - 1 &&
+      rerendered.has(previous.id) && startCarriedIn(atStart, scene.id);
+    const own = failing.has(scene.id);
+    if (!own && !follows) continue;
+    const latest = await getProjectRecord(projectId);
+    const attempts = latest.attempts?.[scene.id] ?? [];
+    before.set(scene.id, {
+      attemptIds: new Set(attempts.map((attempt) => attempt.id)),
+      approvedId: attempts.find((attempt) => attempt.approved)?.id,
+      seed: latest.project.sceneSeeds?.[scene.id],
+    });
+    if (own) await pinSceneSeed(projectId, scene.id, randomInt(0, 2 ** 31 - 1));
+    try {
+      await regenerateSceneKeyframes(projectId, scene.id);
+      rerendered.add(scene.id);
+      if (!own) dependent.add(scene.id);
+    } catch (err) {
+      logEvent("scene.keyframe_rerender_failed", {
+        projectId, sceneId: scene.id, error: err instanceof Error ? err.message : String(err),
+      });
+      if (own) await pinSceneSeed(projectId, scene.id, before.get(scene.id)!.seed);
+    }
+    if (own) hooks.onPhaseProgress?.((rendered += 1), 0);
+  }
+
+  const second = await lookAll(ordered.filter((scene) => rerendered.has(scene.id)));
+  const afterRender = await getProjectRecord(projectId);
+  const kept = new Set<string>();
+  for (const [index, scene] of ordered.entries()) {
+    if (!rerendered.has(scene.id)) continue;
+    const previous = ordered[index - 1];
+    const opensOnRerender = previous !== undefined && rerendered.has(previous.id) &&
+      previous.sceneNumber === scene.sceneNumber - 1 && startCarriedIn(afterRender, scene.id);
+    const inherited = startCarriedIn(afterRender, scene.id);
+    const better = second.get(scene.id)?.coverage === "complete" &&
+      keyframeProblems(second.get(scene.id), inherited) < keyframeProblems(first.get(scene.id), inherited);
+    // A scene that opens on a re-rendered frame stands or falls with it.
+    const keep = dependent.has(scene.id) || (opensOnRerender && kept.has(previous!.id))
+      ? opensOnRerender && kept.has(previous!.id)
+      : better && (!opensOnRerender || kept.has(previous!.id));
+    logEvent("scene.keyframes_rerendered", {
+      projectId, sceneId: scene.id, outcome: keep ? (dependent.has(scene.id) ? "follows_start" : "rerender") : "original",
+      before: keyframeProblems(first.get(scene.id), inherited),
+      after: second.get(scene.id) ? keyframeProblems(second.get(scene.id), inherited) : null,
+    });
+    if (keep) {
+      kept.add(scene.id);
+      continue;
+    }
+    const was = before.get(scene.id)!;
+    await restoreAttempts(projectId, scene.id, was);
+    await pinSceneSeed(projectId, scene.id, was.seed);
+    const original = first.get(scene.id);
+    if (original) await restoreSceneCheck(projectId, scene.id, original);
+  }
+}
+
+/** Put a scene's attempts back as they were: the re-render's gone, the approval restored. */
+async function restoreAttempts(
+  projectId: string,
+  sceneId: string,
+  was: { attemptIds: Set<string>; approvedId?: string },
+): Promise<void> {
+  const latest = await getProjectRecord(projectId);
+  const attempts = (latest.attempts?.[sceneId] ?? [])
+    .filter((attempt) => was.attemptIds.has(attempt.id))
+    .map((attempt) => ({ ...attempt, approved: attempt.id === was.approvedId }));
+  await repository.update(projectId, {
+    ...latest,
+    attempts: { ...(latest.attempts ?? {}), [sceneId]: attempts },
+    project: { ...latest.project, updatedAt: new Date().toISOString() },
   });
 }
 
