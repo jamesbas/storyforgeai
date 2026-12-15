@@ -6,6 +6,7 @@ export const PROMPT_BUDGET_LIMITS = {
   wordsPerExtraPerson: { min: 0, max: 80 },
   imageMaxWords: { min: 40, max: 600 },
   videoWords: { min: 30, max: 600 },
+  kreaMaxWords: { min: 40, max: 600 },
 } as const;
 
 const bounded = (key: keyof typeof PROMPT_BUDGET_LIMITS) =>
@@ -27,6 +28,13 @@ export const updatePromptBudgetSettingsSchema = z.object({
   imageMaxWords: bounded("imageMaxWords"),
   /** Fixed clip ceiling for any segment length. Null uses the model's own formula. */
   videoWords: bounded("videoWords").nullable(),
+  /**
+   * The Krea 2 image ceiling, which no other setting can raise past. Absent or
+   * null keeps `KREA_PROMPT_WORDS` — about what Krea's encoder reads before it
+   * drops the rest. Set it higher to try longer Krea prompts anyway; the other
+   * limits still apply beneath it.
+   */
+  kreaMaxWords: bounded("kreaMaxWords").nullable().optional(),
 }).strict();
 
 export const promptBudgetSettingsSchema = updatePromptBudgetSettingsSchema.extend({

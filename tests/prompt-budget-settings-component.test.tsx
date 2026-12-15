@@ -43,7 +43,7 @@ describe("PromptBudgetSettingsForm", () => {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        imageWords: 140, wordsPerExtraPerson: 30, imageMaxWords: 200, videoWords: null,
+        imageWords: 140, wordsPerExtraPerson: 30, imageMaxWords: 200, videoWords: null, kreaMaxWords: null,
       }),
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");

@@ -63,6 +63,16 @@ describe("word budgets", () => {
   it("does not let video settings move the image ceiling", () => {
     expect(wordBudget("krea", "image", 0, { settings: custom({ videoWords: 500 }) })).toBe(120);
   });
+
+  it("holds Krea under what it reads, unless the Krea limit is set", () => {
+    // Three people under these limits: 300 + 2 × 75 = 450 words.
+    const roomy = custom({ imageWords: 300, wordsPerExtraPerson: 75, imageMaxWords: 600 });
+    const krea = (settings: PromptBudgetSettings) => wordBudget("krea", "image", 0, { settings, people: 3 });
+    expect(krea(roomy)).toBe(350);
+    expect(krea({ ...roomy, kreaMaxWords: 500 })).toBe(450);
+    expect(krea({ ...roomy, kreaMaxWords: 200 })).toBe(200);
+    expect(wordBudget("flux", "image", 0, { settings: { ...roomy, kreaMaxWords: 200 }, people: 3 })).toBe(450);
+  });
 });
 
 describe("saved prompt length settings", () => {
@@ -103,7 +113,18 @@ describe("saved prompt length settings", () => {
     await expect(savePromptBudgetSettings({ ...valid, imageWords: 5 })).rejects.toThrow();
     await expect(savePromptBudgetSettings({ ...valid, videoWords: 9000 })).rejects.toThrow();
     await expect(savePromptBudgetSettings({ ...valid, wordsPerExtraPerson: 1.5 })).rejects.toThrow();
+    await expect(savePromptBudgetSettings({ ...valid, kreaMaxWords: 5000 })).rejects.toThrow();
     await expect(savePromptBudgetSettings({ ...valid, extra: 1 })).rejects.toThrow();
+  });
+
+  it("keeps a raised Krea limit across a restart", async () => {
+    const first = await import("@/lib/services/prompt-budget-settings-service");
+    await first.savePromptBudgetSettings({
+      imageWords: 300, wordsPerExtraPerson: 75, imageMaxWords: 600, videoWords: null, kreaMaxWords: 480,
+    });
+    vi.resetModules();
+    const second = await import("@/lib/services/prompt-budget-settings-service");
+    expect((await second.getPromptBudgetSettings()).kreaMaxWords).toBe(480);
   });
 
   it("falls back to the built-in limits rather than failing a run when the file is damaged", async () => {

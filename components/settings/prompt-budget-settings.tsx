@@ -8,12 +8,14 @@ import {
   PROMPT_BUDGET_LIMITS,
   type PromptBudgetSettings,
 } from "@/lib/schemas/prompt-budget-settings";
+import { KREA_PROMPT_WORDS } from "@/lib/agents/media-prompt-spec";
 
 type Fields = {
   imageWords: string;
   wordsPerExtraPerson: string;
   imageMaxWords: string;
   videoWords: string;
+  kreaMaxWords: string;
 };
 
 const toFields = (settings: PromptBudgetSettings): Fields => ({
@@ -21,6 +23,7 @@ const toFields = (settings: PromptBudgetSettings): Fields => ({
   wordsPerExtraPerson: String(settings.wordsPerExtraPerson),
   imageMaxWords: String(settings.imageMaxWords),
   videoWords: settings.videoWords?.toString() ?? "",
+  kreaMaxWords: settings.kreaMaxWords?.toString() ?? "",
 });
 
 /** An empty box means "use the model's default"; anything else is sent as a number. */
@@ -68,6 +71,7 @@ export function PromptBudgetSettingsForm() {
           wordsPerExtraPerson: Number(next.wordsPerExtraPerson),
           imageMaxWords: Number(next.imageMaxWords),
           videoWords: optionalNumber(next.videoWords),
+          kreaMaxWords: optionalNumber(next.kreaMaxWords),
         }),
       });
       const body = (await res.json()) as { settings: PromptBudgetSettings; error?: string };
@@ -167,6 +171,23 @@ export function PromptBudgetSettingsForm() {
                 onChange={set("videoWords")}
               />
             </div>
+            <div className="space-y-1">
+              <label htmlFor="budget-krea-max" className="block text-sm font-medium">
+                Krea 2 image words, never more than
+              </label>
+              <input
+                id="budget-krea-max"
+                type="number"
+                className={inputClass}
+                min={limits.kreaMaxWords.min}
+                max={limits.kreaMaxWords.max}
+                placeholder={`${KREA_PROMPT_WORDS} (what Krea reads)`}
+                value={fields.kreaMaxWords}
+                disabled={busy}
+                onChange={set("kreaMaxWords")}
+                data-testid="budget-krea-max"
+              />
+            </div>
           </div>
           <p className="text-xs text-slate-400">
             Words, not tokens (roughly 1.3 tokens each). The image ceiling counts the style, cast
@@ -174,8 +195,11 @@ export function PromptBudgetSettingsForm() {
             per-person amount for every person beyond the first in the frame, up to the maximum.
             Spoken dialogue is not counted against the video limit. Leave the one-person image
             and video boxes empty to keep each model&apos;s built-in default. Krea 2 image prompts
-            are held to 350 words whatever is set here: Krea reads about 507 tokens and silently
-            drops the rest, which is where the appended cast and wardrobe text sits.
+            also stop at the Krea limit, {KREA_PROMPT_WORDS} words unless you set it: Krea reads
+            about 507 tokens of a prompt sent without reference photos and silently drops the
+            rest, which is where the appended cast and wardrobe text sits. Raise it to try longer
+            Krea prompts anyway; the limits above still apply beneath it, and other image models
+            ignore it.
           </p>
           <button
             type="submit"

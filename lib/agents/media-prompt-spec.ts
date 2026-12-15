@@ -318,7 +318,8 @@ export function visualWordCount(text: string, dialogue?: readonly { line: string
  * wardrobe, the look — sits at the end, so it was what went: live keyframes of
  * 430–530 words lost their last 40–130. Measured on those prompts with the
  * Qwen3-VL tokenizer Krea uses: 1.26–1.37 tokens a word, so 350 words leaves
- * room for names the tokenizer splits finely.
+ * room for names the tokenizer splits finely. The default for
+ * `kreaMaxWords`, which can set it higher to try longer prompts anyway.
  */
 export const KREA_PROMPT_WORDS = 350;
 
@@ -328,7 +329,8 @@ export const KREA_PROMPT_WORDS = 350;
  * Wan's published image-to-video formula is motion plus camera and nothing
  * more, so it gets the tightest budget. Video budgets cover visual prose;
  * verbatim speech is additional and has its own duration check. A Krea image
- * prompt is held under what its encoder reads, whatever the settings allow.
+ * prompt is held under `kreaMaxWords` (by default what its encoder reads),
+ * whatever the other limits allow.
  */
 export function wordBudget(
   family: ModelFamily,
@@ -341,7 +343,7 @@ export function wordBudget(
     const base = settings.imageWords ?? (family === "qwen" ? 140 : 120);
     const extra = Math.max(0, Math.floor(budget.people ?? 1) - 1) * settings.wordsPerExtraPerson;
     const ceiling = Math.min(Math.max(settings.imageMaxWords, base), base + extra);
-    return family === "krea" ? Math.min(ceiling, KREA_PROMPT_WORDS) : ceiling;
+    return family === "krea" ? Math.min(ceiling, settings.kreaMaxWords ?? KREA_PROMPT_WORDS) : ceiling;
   }
   if (settings.videoWords !== null) return settings.videoWords;
   switch (family) {
