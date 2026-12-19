@@ -797,7 +797,8 @@ export default function HelpPage() {
             also the vision model while it is selected: it grades keyframes, runs Deep scene checks
             and reads reference images. <strong>Thinking (WanGP engine)</strong>, in the same
             section, lets it reason for up to a set number of tokens before each answer, like LM
-            Studio&apos;s Reasoning Budget; image questions never think. It cannot hold answers to a
+            Studio&apos;s Reasoning Budget, and each stage — story and storyboard, creative plans,
+            prompt writing — can have its own budget; image questions never think. It cannot hold answers to a
             schema the way LM Studio can, so a call
             that comes back in the wrong shape is repaired where it can be and asked for once more,
             and only then falls back to the built-in builder, which the storyboard names scene by

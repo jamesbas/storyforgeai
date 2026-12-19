@@ -767,9 +767,10 @@ switched off. Like the model, it is read **per call**: switching applies to the 
 call of a running batch without a restart. With `wangp` selected the view reports
 the engine's single model for every stage *and* as the vision model, so
 `visionIsSeparateModel()` is false and callers send images straight to the
-planning model. `getWangpThinkingBudget()` (Settings, else
-`WANGP_LLM_THINKING_BUDGET`) rides on every request to the engine as
-`thinking_budget`.
+planning model. `getWangpThinkingBudget(stage)` — the stage's own budget, else the
+saved default, else `WANGP_LLM_THINKING_BUDGET` — rides on every request to the
+engine as `thinking_budget`; the stage is the call's `systemPromptScope`, as it is
+for the per-stage model.
 
 ```mermaid
 sequenceDiagram

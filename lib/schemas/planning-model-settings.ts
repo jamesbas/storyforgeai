@@ -81,6 +81,19 @@ const engineSchema = z.enum(PLANNING_ENGINES);
 export const WANGP_THINKING_BUDGETS = [0, 1024, 2048, 4096, 8192] as const;
 export const wangpThinkingBudgetSchema = z.number().int().min(0).max(32768);
 
+/** A thinking budget per stage on WanGP's engine. A stage left null follows the default budget. */
+const stageThinkingShape = {
+  storyboard: wangpThinkingBudgetSchema.nullable(),
+  agentic_canvas: wangpThinkingBudgetSchema.nullable(),
+  render_prompts: wangpThinkingBudgetSchema.nullable(),
+};
+
+export const EMPTY_STAGE_THINKING: Record<PlanningStage, number | null> = {
+  storyboard: null,
+  agentic_canvas: null,
+  render_prompts: null,
+};
+
 export const updatePlanningModelSettingsSchema = z.object({
   /** The model for every stage without its own. Null follows OPENAI_MODEL. */
   model: modelIdSchema.nullable(),
@@ -92,6 +105,8 @@ export const updatePlanningModelSettingsSchema = z.object({
   engine: engineSchema.nullable().optional(),
   /** Left out keeps the saved budget; null follows WANGP_LLM_THINKING_BUDGET. */
   wangpThinkingBudget: wangpThinkingBudgetSchema.nullable().optional(),
+  /** Per-stage budgets. A stage left out keeps its saved value; null follows the budget above. */
+  wangpStageThinking: z.object(stageThinkingShape).partial().strict().optional(),
 }).strict();
 
 export const planningModelSettingsSchema = z.object({
@@ -103,6 +118,7 @@ export const planningModelSettingsSchema = z.object({
   // Optional for the same reason, before the engine choice existed.
   engine: engineSchema.nullable().optional(),
   wangpThinkingBudget: wangpThinkingBudgetSchema.nullable().optional(),
+  wangpStageThinking: z.object(stageThinkingShape).strict().optional(),
 }).strict();
 
 /** The first release: one model for everything, chosen from six presets. */
@@ -141,4 +157,6 @@ export type PlanningModelSettingsView = PlanningModelSettings & {
   defaultWangpThinkingBudget: number;
   /** Thinking tokens per call on WanGP's engine; 0 is no thinking. */
   effectiveWangpThinkingBudget: number;
+  /** What each stage will actually use on WanGP's engine. */
+  effectiveWangpStageThinking: Record<PlanningStage, number>;
 };

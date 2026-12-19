@@ -108,6 +108,8 @@ describe("app-wide planning model settings", () => {
       wangpThinkingBudget: null,
       defaultWangpThinkingBudget: 0,
       effectiveWangpThinkingBudget: 0,
+      wangpStageThinking: { storyboard: null, agentic_canvas: null, render_prompts: null },
+      effectiveWangpStageThinking: { storyboard: 0, agentic_canvas: 0, render_prompts: 0 },
     });
     vi.stubEnv("OPENAI_MODEL", "");
     vi.resetModules();
@@ -183,6 +185,8 @@ describe("app-wide planning model settings", () => {
         wangpThinkingBudget: null,
         defaultWangpThinkingBudget: 0,
         effectiveWangpThinkingBudget: 0,
+        wangpStageThinking: { storyboard: null, agentic_canvas: null, render_prompts: null },
+        effectiveWangpStageThinking: { storyboard: 0, agentic_canvas: 0, render_prompts: 0 },
       },
       available: [],
       availableVision: [],
@@ -389,6 +393,22 @@ describe("WanGP's engine as the planning engine", () => {
     ]);
     expect(wangp.map((request) => (request as { thinking_budget?: number }).thinking_budget)).toEqual([2048, 2048, 2048]);
     expect(lmStudio).toEqual([]);
+
+    // A stage with its own budget sends that; the others follow the default.
+    await service.savePlanningModelSettings({ model: MODEL_A, wangpStageThinking: { render_prompts: 0, storyboard: 4096 } });
+    await service.savePlanningModelSettings({ model: MODEL_A, wangpStageThinking: { agentic_canvas: 1024 } });
+    expect((await service.getPlanningModelSettings()).effectiveWangpStageThinking).toEqual({
+      storyboard: 4096, agentic_canvas: 1024, render_prompts: 0,
+    });
+    for (const scope of ["storyboard", "agentic_canvas", "render_prompts"] as const) {
+      await provider.generate!("Agent", "Write", schema, { systemPromptScope: scope });
+    }
+    await provider.generate!("Agent", "Write", schema);
+    expect(wangp.slice(3).map((request) => (request as { thinking_budget?: number }).thinking_budget))
+      .toEqual([4096, 1024, 0, 2048]);
+    await service.savePlanningModelSettings({
+      model: MODEL_A, wangpStageThinking: { storyboard: null, agentic_canvas: null, render_prompts: null },
+    });
 
     await service.savePlanningModelSettings({ model: MODEL_A, engine: null, wangpThinkingBudget: 0 });
     expect(await provider.generate!("Prompt agent", "Write", schema))

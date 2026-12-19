@@ -34,6 +34,8 @@ const orNull = (value: string) => (value.trim() === "" ? null : value.trim());
 
 const budgetField = (budget: number | null | undefined) => (budget === null || budget === undefined ? "" : String(budget));
 const budgetLabel = (budget: number) => (budget === 0 ? "Off" : `${budget.toLocaleString("en-US")} tokens`);
+const stageThinkingFields = (saved?: Partial<Record<PlanningStage, number | null>>): Record<PlanningStage, string> =>
+  Object.fromEntries(PLANNING_STAGES.map((stage) => [stage, budgetField(saved?.[stage])])) as Record<PlanningStage, string>;
 
 const controlClass =
   "w-full rounded-md border border-white/10 bg-panel/60 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent";
@@ -45,6 +47,8 @@ export function PlanningModelSettingsForm() {
   const [engine, setEngine] = useState("");
   // "" follows WANGP_LLM_THINKING_BUDGET.
   const [thinkingBudget, setThinkingBudget] = useState("");
+  // Per stage; "" follows the budget above.
+  const [stageThinking, setStageThinking] = useState<Record<PlanningStage, string>>(stageThinkingFields());
   // Boxes the user opened to type an id, whatever the id currently is.
   const [typing, setTyping] = useState<Partial<Record<Key, boolean>>>({});
   const [available, setAvailable] = useState<string[]>([]);
@@ -68,6 +72,7 @@ export function PlanningModelSettingsForm() {
       setFields(toFields(body.settings));
       setEngine(body.settings.engine ?? "");
       setThinkingBudget(budgetField(body.settings.wangpThinkingBudget));
+      setStageThinking(stageThinkingFields(body.settings.wangpStageThinking));
       setAvailable(body.available ?? []);
       setAvailableVision(body.availableVision ?? []);
       setStatus(null);
@@ -94,7 +99,13 @@ export function PlanningModelSettingsForm() {
           visionModel: orNull(next.vision),
           // Left out when the choice is not offered, so a save cannot change it.
           ...(settings?.wangpAvailable
-            ? { engine: engine || null, wangpThinkingBudget: thinkingBudget === "" ? null : Number(thinkingBudget) }
+            ? {
+                engine: engine || null,
+                wangpThinkingBudget: thinkingBudget === "" ? null : Number(thinkingBudget),
+                wangpStageThinking: Object.fromEntries(PLANNING_STAGES.map((stage) => [
+                  stage, stageThinking[stage] === "" ? null : Number(stageThinking[stage]),
+                ])),
+              }
             : {}),
         }),
       });
@@ -104,6 +115,7 @@ export function PlanningModelSettingsForm() {
       setFields(toFields(body.settings));
       setEngine(body.settings.engine ?? "");
       setThinkingBudget(budgetField(body.settings.wangpThinkingBudget));
+      setStageThinking(stageThinkingFields(body.settings.wangpStageThinking));
       setTyping({});
       setStatus(`Saved. Future AI planning calls will use ${body.settings.effectiveModel} by default.`);
     } catch (error) {
@@ -257,6 +269,40 @@ export function PlanningModelSettingsForm() {
                 it runs out, the engine tells the model to write its answer. Thinking tokens show in the
                 speed meter and add time to every call, but can improve story and prompt writing. It does
                 not apply to reading images, which never thinks. Applies from the next call.
+              </p>
+              <div className="grid gap-4 pt-1 sm:grid-cols-3">
+                {PLANNING_STAGES.map((stage) => {
+                  const id = `wangp-thinking-${stage}`;
+                  const following = thinkingBudget === ""
+                    ? settings.defaultWangpThinkingBudget
+                    : Number(thinkingBudget);
+                  return (
+                    <div key={stage} className="space-y-1">
+                      <label htmlFor={id} className="block text-sm font-medium">
+                        {PLANNING_STAGE_LABELS[stage].title} thinking
+                      </label>
+                      <select
+                        id={id}
+                        className={controlClass}
+                        value={stageThinking[stage]}
+                        disabled={busy}
+                        onChange={(event) =>
+                          setStageThinking((current) => ({ ...current, [stage]: event.target.value }))
+                        }
+                      >
+                        <option value="">Same as above ({budgetLabel(following)})</option>
+                        {WANGP_THINKING_BUDGETS.map((budget) => (
+                          <option key={budget} value={String(budget)}>{budgetLabel(budget)}</option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-slate-500">
+                A different budget per stage. Prompt writing makes two calls per scene, so thinking there
+                multiplies quickly: at 4,096 tokens each prompt takes about 30 seconds instead of 5 to 10.
+                Story and creative plans are fewer, longer calls, where thinking costs proportionally less.
               </p>
             </div>
           ) : null}

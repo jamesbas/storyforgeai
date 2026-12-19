@@ -250,6 +250,10 @@ describe("PlanningModelSettingsForm", () => {
 
       await userEvent.selectOptions(picker("Planning engine"), "wangp");
       await userEvent.selectOptions(picker("Thinking (WanGP engine)"), "4096");
+      // Each stage follows the budget above until it is given its own.
+      expect(within(picker("Prompt writing thinking")).getByRole("option", { name: "Same as above (4,096 tokens)" }))
+        .toBeInTheDocument();
+      await userEvent.selectOptions(picker("Prompt writing thinking"), "1024");
       expect(screen.getByTestId("planning-engine-wangp")).toHaveTextContent("reading images, uses wangp/qwen4_35b_a3b");
       // The LM Studio choices do not apply while WanGP's engine is selected, so they are not shown.
       for (const name of ["Planning model", "Story and storyboard", "Vision model"]) {
@@ -258,7 +262,10 @@ describe("PlanningModelSettingsForm", () => {
       await userEvent.click(screen.getByRole("button", { name: "Save models" }));
       const body = JSON.parse(vi.mocked(fetch).mock.calls[1]![1]!.body as string);
       // Hidden, not cleared: the LM Studio choices are saved as they were.
-      expect(body).toMatchObject({ engine: "wangp", wangpThinkingBudget: 4096, model: null, visionModel: null });
+      expect(body).toMatchObject({
+        engine: "wangp", wangpThinkingBudget: 4096, model: null, visionModel: null,
+        wangpStageThinking: { storyboard: null, agentic_canvas: null, render_prompts: 1024 },
+      });
       expect(picker("Planning engine")).toHaveValue("wangp");
       expect(picker("Thinking (WanGP engine)")).toHaveValue("4096");
 

@@ -2,6 +2,7 @@ import { config } from "@/lib/config";
 import { ValidationError } from "@/lib/errors";
 import { planningModelSettingsStore } from "@/lib/db/planning-model-settings-store";
 import {
+  EMPTY_STAGE_THINKING,
   PLANNING_STAGES,
   updatePlanningModelSettingsSchema,
   type PlanningEngine,
@@ -12,6 +13,7 @@ import {
 import { wangpLlmModelId } from "@/lib/services/wangp-llm-service";
 
 function view(settings: PlanningModelSettings): PlanningModelSettingsView {
+  const thinkingDefault = settings.wangpThinkingBudget ?? config.wangpLlm.thinkingBudget;
   const chosenEngine = settings.engine ?? config.planningEngine;
   const effectiveEngine: PlanningEngine =
     chosenEngine === "wangp" && config.wangpLlm.enabled ? "wangp" : "server";
@@ -41,7 +43,11 @@ function view(settings: PlanningModelSettings): PlanningModelSettingsView {
     wangpModel,
     wangpThinkingBudget: settings.wangpThinkingBudget ?? null,
     defaultWangpThinkingBudget: config.wangpLlm.thinkingBudget,
-    effectiveWangpThinkingBudget: settings.wangpThinkingBudget ?? config.wangpLlm.thinkingBudget,
+    effectiveWangpThinkingBudget: thinkingDefault,
+    wangpStageThinking: { ...EMPTY_STAGE_THINKING, ...settings.wangpStageThinking },
+    effectiveWangpStageThinking: Object.fromEntries(
+      PLANNING_STAGES.map((stage) => [stage, settings.wangpStageThinking?.[stage] ?? thinkingDefault]),
+    ) as Record<PlanningStage, number>,
   };
 }
 
@@ -49,9 +55,13 @@ export async function getPlanningModelSettings(): Promise<PlanningModelSettingsV
   return view(await planningModelSettingsStore.get());
 }
 
-/** Thinking tokens per call on WanGP's engine: the saved choice, else WANGP_LLM_THINKING_BUDGET. 0 is no thinking. */
-export async function getWangpThinkingBudget(): Promise<number> {
-  return (await getPlanningModelSettings()).effectiveWangpThinkingBudget;
+/**
+ * Thinking tokens for a call on WanGP's engine: the stage's own budget, else the saved default, else
+ * WANGP_LLM_THINKING_BUDGET. 0 is no thinking. A call that names no stage gets the default.
+ */
+export async function getWangpThinkingBudget(stage?: PlanningStage): Promise<number> {
+  const settings = await getPlanningModelSettings();
+  return stage ? settings.effectiveWangpStageThinking[stage] : settings.effectiveWangpThinkingBudget;
 }
 
 /** Where planning calls go: an OpenAI-compatible server, or WanGP's engine. */
@@ -89,6 +99,7 @@ export async function savePlanningModelSettings(raw: unknown): Promise<PlanningM
       wangpThinkingBudget: input.wangpThinkingBudget === undefined
         ? (current.wangpThinkingBudget ?? null)
         : input.wangpThinkingBudget,
+      wangpStageThinking: { ...EMPTY_STAGE_THINKING, ...current.wangpStageThinking, ...input.wangpStageThinking },
     })),
   );
 }

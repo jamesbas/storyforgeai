@@ -531,7 +531,9 @@ function createOpenAiProvider(): PlanningProvider {
         // Name the schema after the agent so server-side logs stay traceable.
         const schemaName = system.slice(0, 40);
         // Read per call, like the model, so a Settings change applies to the next call.
-        const thinking = target.wangp ? { thinking_budget: await getWangpThinkingBudget() } : {};
+        const thinking = target.wangp
+          ? { thinking_budget: await getWangpThinkingBudget(options.systemPromptScope) }
+          : {};
 
         const call = (format: ResponseFormat | null) =>
           client.chat.completions.create(
