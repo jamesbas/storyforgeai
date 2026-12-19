@@ -105,6 +105,9 @@ describe("app-wide planning model settings", () => {
       effectiveEngine: "server",
       wangpAvailable: false,
       wangpModel: "wangp/qwen4_35b_a3b",
+      wangpThinkingBudget: null,
+      defaultWangpThinkingBudget: 0,
+      effectiveWangpThinkingBudget: 0,
     });
     vi.stubEnv("OPENAI_MODEL", "");
     vi.resetModules();
@@ -177,6 +180,9 @@ describe("app-wide planning model settings", () => {
         effectiveEngine: "server",
         wangpAvailable: false,
         wangpModel: "wangp/qwen4_35b_a3b",
+        wangpThinkingBudget: null,
+        defaultWangpThinkingBudget: 0,
+        effectiveWangpThinkingBudget: 0,
       },
       available: [],
       availableVision: [],
@@ -345,12 +351,14 @@ describe("WanGP's engine as the planning engine", () => {
     return requests;
   }
 
-  it("sends every stage to WanGP's engine once chosen, reads no images, and switches back", async () => {
+  it("sends every stage and every image to WanGP's engine once chosen, with its thinking budget, and switches back", async () => {
     const lmStudio = await endpoint();
     const wangp = await wangpServer();
     const service = await import("@/lib/services/planning-model-settings-service");
-    await service.savePlanningModelSettings({ model: MODEL_A, stages: { render_prompts: MODEL_B }, engine: "wangp" });
-    // A save from a client that does not know about engines keeps the choice.
+    await service.savePlanningModelSettings({
+      model: MODEL_A, stages: { render_prompts: MODEL_B }, engine: "wangp", wangpThinkingBudget: 2048,
+    });
+    // A save from a client that does not know about engines keeps the choices.
     await service.savePlanningModelSettings({ model: MODEL_A, stages: { render_prompts: MODEL_B } });
     expect(await service.getPlanningModelSettings()).toMatchObject({
       engine: "wangp",
@@ -358,27 +366,36 @@ describe("WanGP's engine as the planning engine", () => {
       wangpAvailable: true,
       effectiveModel: WANGP_MODEL,
       effectiveStages: { storyboard: WANGP_MODEL, agentic_canvas: WANGP_MODEL, render_prompts: WANGP_MODEL },
-      effectiveVisionModel: "",
+      effectiveVisionModel: WANGP_MODEL,
+      effectiveWangpThinkingBudget: 2048,
     });
 
-    const { getPlanningProvider } = await import("@/lib/agents/llm/provider");
+    const { getPlanningProvider, visionIsSeparateModel } = await import("@/lib/agents/llm/provider");
     const provider = getPlanningProvider()!;
     const schema = z.object({ ok: z.boolean() });
     expect(await provider.generate!("Prompt agent", "Write", schema, { systemPromptScope: "render_prompts" }))
       .toMatchObject({ ok: true, provider: "wangp-engine", model: WANGP_MODEL, format: "json_object" });
     expect(await provider.generate!("Vision agent", "Inspect", schema, { images: ["data:image/png;base64,test"] }))
       .toMatchObject({ ok: true, model: WANGP_MODEL });
+    // The planning model reads the images itself rather than handing them to a second model.
+    expect(await visionIsSeparateModel()).toBe(false);
     // The engine keeps no prompt cache between requests, so priming would only cost time.
     await provider.prime!("Prompt agent", "Write", schema);
 
     expect(wangp.map((request) => request.response_format?.type)).toEqual(["json_schema", "json_object", "json_object"]);
-    expect(wangp[2]?.messages[1]?.content).toBe("Inspect");
+    expect(wangp[2]?.messages[1]?.content).toEqual([
+      { type: "text", text: "Inspect" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,test" } },
+    ]);
+    expect(wangp.map((request) => (request as { thinking_budget?: number }).thinking_budget)).toEqual([2048, 2048, 2048]);
     expect(lmStudio).toEqual([]);
 
-    await service.savePlanningModelSettings({ model: MODEL_A, engine: null });
+    await service.savePlanningModelSettings({ model: MODEL_A, engine: null, wangpThinkingBudget: 0 });
     expect(await provider.generate!("Prompt agent", "Write", schema))
       .toMatchObject({ ok: true, provider: "openai-compatible", model: MODEL_A });
     expect(lmStudio.map((request) => request.model)).toEqual([MODEL_A]);
+    // LM Studio has its own reasoning budget; the WanGP field is not sent to it.
+    expect(lmStudio[0]).not.toHaveProperty("thinking_budget");
   });
 
   it("will not save WanGP's engine as the choice when it is not enabled", async () => {

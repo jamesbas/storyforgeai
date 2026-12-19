@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.35** | 2026-12-19 | **WanGP's engine now reads images, and can think before it answers.** Until now, choosing WanGP's engine meant nothing in StoryForgeAI read images: QC graded prompt text only and reference images were not described. The model is a vision-language model, so it is now also the vision model while it is selected: it grades keyframes, runs Deep scene checks and reads reference images, about 11 to 13 seconds per image on a 16 GB card. **Settings, AI planning models** gains **Thinking (WanGP engine)**: Off, or 1,024 to 8,192 tokens of reasoning before each answer, like LM Studio's Reasoning Budget. When the budget runs out, the model is told to write its answer. It applies from the next call; image questions never think. |
 | **3.34** | 2026-12-18 | **See how fast WanGP's engine is writing while an agent runs.** With planning on WanGP's engine there was no tokens-per-second readout like the one LM Studio shows in its own window. A small meter now appears beside **Running…** on an Agentic Canvas agent and beside **Generating…** on the Storyboard while any planning work runs. It shows *Warming up the engine…* on the first call after loading, *Reading N-token prompt…* until the first word, then the live writing speed and tokens written, and between calls the totals of the one that just finished; hover it for the prompt-reading speed. It checks once a second only while something runs, and stays hidden when LM Studio is the engine. |
 | **3.33** | 2026-12-18 | **Fewer storyboard scenes fall back to the built-in builder, and the ones that do are named and can be rewritten.** On WanGP's engine a storyboard could keep only 10 of 16 model-written cards: a batch of scenes was discarded whole when the reply's JSON slipped or a card left out a field StoryForgeAI sets itself. The WanGP LLM server now turns off WanGP's repetition penalty for its own requests, which was making the model drop the quotes around keys partway through a card; malformed replies went from 1 in 12 to none in 24 on the same batches. StoryForgeAI no longer asks the model for ids, numbering, timing or status, repairs keys missing their quotes and stray trailing commas, and asks once more for a batch whose reply was malformed. Scenes the builder still writes are named in the storyboard banner and labelled on their cards, and **Rewrite cards**, under **Rewrite prompts for selected scenes**, has the Storyboard Agent write just those cards again for you to review and accept. A scene card's camera movement can now be up to 2,000 characters when saved, so a long model-written note no longer blocks saving the card. |
 | **3.32** | 2026-12-18 | **Planning can run on WanGP's own language-model engine, several times faster than LM Studio on one GPU.** WanGP runs the models behind Deepy on a harness built for a single consumer card; measured with Qwen4 35B-A3B on a 16 GB card, it wrote about 140 to 170 tokens a second against LM Studio's 35 to 70. With `WANGP_LLM_ENABLED=true`, **Settings, AI planning models** gains **Planning engine**. Choose **WanGP engine** and every planning call goes to it, through a small server StoryForgeAI starts with WanGP's own Python when planning needs it and ends before every render, so the card is fully free again. The Storyboard's planning-model panel shows the engine's state, and **Load for planning** and **Unload to free GPU** start and end it. It needs no separate LM Studio install and no second copy of a model WanGP has already downloaded. The engine is text only, so nothing reads images while it is selected. LM Studio stays the default. |
 | **3.31** | 2026-12-15 | **A frame that came out wrong from a correct prompt can be re-rendered in one click, keyframe reruns can re-render failing frames, and long Krea prompts can be shortened again.** **Preview fix** on a finding about a rendered frame asked the model to change a prompt that was already right, then said the text might already resolve it and to check again, which only looked at the same picture. Such a finding now offers **Re-render on a new seed**, which takes a new seed and queues that scene's keyframes to be checked again, and the fix says plainly that the picture needs re-rendering. **Check and re-render once** now also covers a keyframe rerun of selected scenes: failing scenes are rendered again together on new seeds, checked again together, and each keeps whichever version has fewer problems, with the next scene following a replaced end frame; a scene that goes back is restored exactly. The keyframe check's action question now looks only at the scene's key action, not at where a hand rests or a head turns. A trim now keeps just the first sentence carrying each requirement; it had kept every sentence naming the car, seat or lot, which in a story set in a car left almost nothing it could shorten. |
-| **3.30** | 2026-12-14 | **The Krea prompt length limit can be raised.** Since 3.26, Krea 2 image prompts stop at 350 words, about what Krea reads of a prompt sent without reference photos before it silently drops the rest, and no other setting could raise that. **Settings, Prompt length limits** now has **Krea 2 image words**: leave it empty to keep 350, or set a higher number to try longer Krea prompts, up to 600. The other limits still apply beneath it, and other image models ignore it. Rewrite prompts to use a new value. |
 
 ---
 
@@ -926,10 +926,15 @@ Enhancer*, or the first load downloads it.
   emptied before WanGP's engine loads and the other way round, and both are
   emptied before a render, whichever engine is selected. The server also exits on
   its own after 20 minutes unused (`WANGP_LLM_IDLE_EXIT_SECONDS`).
-- **One model, text only.** Every stage uses the engine's model, so the per-stage
-  choices apply only when LM Studio is selected. The server accepts no images, so
-  nothing reads images while it is selected: QC grades prompt text and reference
-  images are not described.
+- **One model, for text and images.** Every stage uses the engine's model, so the
+  per-stage choices apply only when LM Studio is selected. The model is a
+  vision-language model, so while it is selected it is also the vision model: it
+  grades keyframes for QC, runs Deep scene checks and reads reference images. An
+  image request goes through WanGP's vision path (the one Deepy's visual inspector
+  uses), which answers one question per call, decodes greedily and never thinks;
+  a request with images takes about 11–13 seconds (measured on a 16 GB card),
+  and the next text call about 3 seconds more while the engine rebuilds its
+  speculative decoding, which WanGP cannot use on an image prompt.
 - **No schema-constrained output.** The engine cannot hold decoding to a JSON
   schema, so it refuses `json_schema` and the format ladder settles on
   `json_object` after one refused call. Answers are still validated against the
@@ -943,9 +948,18 @@ Enhancer*, or the first load downloads it.
   setting alone; measured on the same storyboard batches, malformed replies went
   from 1 in 12 to none in 24. Start the server with `--repetition-penalty wangp`
   to apply WanGP's setting instead.
-- **Thinking is off** (`WANGP_LLM_THINKING=true` turns it on) and `max_tokens` is
-  capped at `WANGP_LLM_MAX_TOKENS` (16384), which sizes the engine's KV cache.
-  Prompt-cache priming is skipped: the engine keeps no prompt cache between calls.
+- **Thinking**, chosen under **Settings → AI planning models → Thinking (WanGP
+  engine)**: Off, or 1,024 to 8,192 tokens per call (environment default
+  `WANGP_LLM_THINKING_BUDGET`, off unless set). Like LM Studio's Reasoning Budget:
+  when the budget runs out, WanGP tells the model its planning is complete and to
+  write the answer, so a call cannot think until it runs out of room. The budget
+  travels with every request, so a change applies from the next call without
+  restarting the engine. Without a budget WanGP would size it itself, at least as
+  large as the whole answer. Thinking adds time to every call; the reasoning is
+  not part of the answer StoryForgeAI receives. `max_tokens` is capped at
+  `WANGP_LLM_MAX_TOKENS` (16384), which with the thinking budget sizes the
+  engine's KV cache. Prompt-cache priming is skipped: the engine keeps no prompt
+  cache between calls.
 - **Live speed.** WanGP's engine runs out of sight, so the tokens-per-second LM
   Studio shows in its own window appears in StoryForgeAI instead: beside
   **Running…** on an Agentic Canvas agent, and beside **Generating…** on the

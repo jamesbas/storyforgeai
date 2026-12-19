@@ -7,7 +7,7 @@ Run it with the Python of WanGP's virtual environment (StoryForgeAI starts it on
 Endpoints (loopback only):
     GET  /health                -> {"state": "loading" | "ready" | "failed", "model", "error", ...}
     GET  /v1/models             -> the one model this process serves
-    POST /v1/chat/completions   -> OpenAI chat completion (no streaming, no images, no json_schema)
+    POST /v1/chat/completions   -> OpenAI chat completion (no streaming, no json_schema; inline images go to WanGP's vision path)
     POST /shutdown              -> exits the process, which is the only way to hand back all of its VRAM and pinned RAM
 
 The model loads in the background as soon as the port is bound, so /health answers while it loads.
@@ -162,7 +162,8 @@ def make_handler(state: ServerState):
         def _chat(self, body) -> None:
             args = state.args
             request = protocol.parse_chat_request(body, default_max_tokens=args.default_max_tokens,
-                                                  max_tokens_cap=args.max_tokens, thinking_default=args.thinking == "on")
+                                                  max_tokens_cap=args.max_tokens, thinking_default=args.thinking == "on",
+                                                  thinking_budget_default=args.thinking_budget or None)
             health = state.health()
             if health["state"] == "loading":
                 self._error(503, "The WanGP engine is still loading. Retry when /health reports ready.", code="model_loading")
@@ -235,6 +236,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--quantization", default="", help="e.g. gguf_iq4_xs; empty uses WanGP's prompt_enhancer_quantization")
     parser.add_argument("--speculative", choices=("auto", "off", "wangp"), default="auto", help="speculative decoding: auto, off, or as WanGP is set")
     parser.add_argument("--thinking", choices=("on", "off"), default="off", help="thinking when a request does not set reasoning_effort")
+    parser.add_argument("--thinking-budget", type=int, default=4096,
+                        help="thinking tokens before the model is told to answer, when a request thinks without its own thinking_budget; 0 leaves WanGP's sizing")
     parser.add_argument("--repetition-penalty", choices=("off", "wangp"), default="off",
                         help="off for structured output; wangp applies WanGP's own (Deepy's) setting")
     parser.add_argument("--max-tokens", type=int, default=16384, help="ceiling on any request's max_tokens (sizes the KV cache)")

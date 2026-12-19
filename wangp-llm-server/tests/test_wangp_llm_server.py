@@ -1,4 +1,5 @@
 """The WanGP LLM server's request handling, without WanGP or a GPU: python -m unittest discover wangp-llm-server"""
+import base64
 import json
 import os
 import sys
@@ -45,15 +46,45 @@ class ParseChatRequest(unittest.TestCase):
         self.assertEqual(caught.exception.status, 400)
         self.assertIn("response_format", caught.exception.message)
 
-    def test_refuses_images_streaming_and_tools(self):
-        image = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,x"}}]}
-        for body in ({"messages": [image]},
+    def test_refuses_streaming_tools_and_remote_images(self):
+        remote = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://example.com/a.png"}}]}
+        for body in ({"messages": [remote]},
                      {"messages": [{"role": "user", "content": "Go"}], "stream": True},
                      {"messages": [{"role": "user", "content": "Go"}], "tools": [{"type": "function"}]},
                      {"messages": [{"role": "system", "content": "No user turn"}]},
                      {"messages": []}):
             with self.assertRaises(protocol.ProtocolError):
                 parse(body)
+
+    def test_reads_inline_images_with_the_text_around_each(self):
+        png = base64.b64encode(b"fake-png").decode()
+        url = {"url": f"data:image/png;base64,{png}"}
+        request = parse({"messages": [
+            {"role": "system", "content": "Grade the frames."},
+            {"role": "user", "content": [{"type": "text", "text": "Start frame:"}, {"type": "image_url", "image_url": url},
+                                         {"type": "image_url", "image_url": url}, {"type": "text", "text": "Is she seated?"}]},
+        ]})
+        self.assertEqual(request.vision, protocol.VisionInput(images=[b"fake-png", b"fake-png"], labels=["Start frame:", ""],
+                                                             trailing="Is she seated?"))
+        self.assertEqual(request.messages[1], {"role": "user", "content": "Start frame:\nIs she seated?"})
+        # One question: WanGP's vision path has no conversation.
+        with self.assertRaises(protocol.ProtocolError):
+            parse({"messages": [{"role": "user", "content": "Earlier"}, {"role": "assistant", "content": "Reply"},
+                                {"role": "user", "content": [{"type": "image_url", "image_url": url}]}]})
+        with self.assertRaises(protocol.ProtocolError):
+            parse({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:text/plain;base64,eA=="}}]}]})
+
+    def test_thinking_budget_turns_thinking_on_or_off_and_defaults_from_the_server(self):
+        messages = [{"role": "user", "content": "Go"}]
+        self.assertEqual((parse({"messages": messages, "thinking_budget": 2048}).thinking,
+                          parse({"messages": messages, "thinking_budget": 2048}).thinking_budget), (True, 2048))
+        self.assertFalse(parse({"messages": messages, "thinking_budget": 0}).thinking)
+        self.assertIsNone(parse({"messages": messages}).thinking_budget)
+        thinking = protocol.parse_chat_request({"messages": messages, "reasoning_effort": "high"}, default_max_tokens=10,
+                                               max_tokens_cap=100, thinking_default=False, thinking_budget_default=4096)
+        self.assertEqual(thinking.thinking_budget, 4096)
+        with self.assertRaises(protocol.ProtocolError):
+            parse({"messages": messages, "thinking_budget": -1})
 
     def test_caps_max_tokens_and_reads_reasoning_effort(self):
         messages = [{"role": "user", "content": "Go"}]

@@ -251,8 +251,17 @@ export const config = {
     engine: str(process.env.WANGP_LLM_ENGINE, "qwen4_35b_a3b"),
     /** Empty uses WanGP's prompt_enhancer_quantization, which belongs to its own engine choice. */
     quantization: str(process.env.WANGP_LLM_QUANTIZATION, "gguf_iq4_xs"),
-    /** Thinking costs time on every call; the agents were tuned with it off. */
+    /** Thinking is off unless WANGP_LLM_THINKING_BUDGET (or the Settings choice) gives it a budget. */
     thinking: bool(process.env.WANGP_LLM_THINKING, false),
+    /**
+     * Thinking tokens per call before the engine is told to write its answer,
+     * like LM Studio's Reasoning Budget. 0 is no thinking. Sent with every
+     * request, so the Settings choice applies without restarting the engine.
+     */
+    thinkingBudget: Math.max(
+      0,
+      int(process.env.WANGP_LLM_THINKING_BUDGET, bool(process.env.WANGP_LLM_THINKING, false) ? 4096 : 0),
+    ),
     /** Ceiling on any call's max_tokens. The engine sizes its KV cache from it. */
     maxTokens: int(process.env.WANGP_LLM_MAX_TOKENS, 16_384),
     /** The server exits after this long unused, so a forgotten model cannot hold the GPU. 0 never. */

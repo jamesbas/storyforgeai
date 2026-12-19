@@ -10,6 +10,7 @@ import {
   PLANNING_MODELS,
   PLANNING_STAGES,
   PLANNING_STAGE_LABELS,
+  WANGP_THINKING_BUDGETS,
   type PlanningModelSettingsView,
   type PlanningStage,
 } from "@/lib/schemas/planning-model-settings";
@@ -31,6 +32,9 @@ const toFields = (settings: PlanningModelSettingsView): Fields => ({
 /** An empty value means "follow the default"; anything else is a model id. */
 const orNull = (value: string) => (value.trim() === "" ? null : value.trim());
 
+const budgetField = (budget: number | null | undefined) => (budget === null || budget === undefined ? "" : String(budget));
+const budgetLabel = (budget: number) => (budget === 0 ? "Off" : `${budget.toLocaleString("en-US")} tokens`);
+
 const controlClass =
   "w-full rounded-md border border-white/10 bg-panel/60 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent";
 
@@ -39,6 +43,8 @@ export function PlanningModelSettingsForm() {
   const [fields, setFields] = useState<Fields | null>(null);
   // "" follows PLANNING_ENGINE.
   const [engine, setEngine] = useState("");
+  // "" follows WANGP_LLM_THINKING_BUDGET.
+  const [thinkingBudget, setThinkingBudget] = useState("");
   // Boxes the user opened to type an id, whatever the id currently is.
   const [typing, setTyping] = useState<Partial<Record<Key, boolean>>>({});
   const [available, setAvailable] = useState<string[]>([]);
@@ -61,6 +67,7 @@ export function PlanningModelSettingsForm() {
       setSettings(body.settings);
       setFields(toFields(body.settings));
       setEngine(body.settings.engine ?? "");
+      setThinkingBudget(budgetField(body.settings.wangpThinkingBudget));
       setAvailable(body.available ?? []);
       setAvailableVision(body.availableVision ?? []);
       setStatus(null);
@@ -86,7 +93,9 @@ export function PlanningModelSettingsForm() {
           stages: Object.fromEntries(PLANNING_STAGES.map((stage) => [stage, orNull(next[stage])])),
           visionModel: orNull(next.vision),
           // Left out when the choice is not offered, so a save cannot change it.
-          ...(settings?.wangpAvailable ? { engine: engine || null } : {}),
+          ...(settings?.wangpAvailable
+            ? { engine: engine || null, wangpThinkingBudget: thinkingBudget === "" ? null : Number(thinkingBudget) }
+            : {}),
         }),
       });
       const body = (await res.json()) as { settings: PlanningModelSettingsView; error?: string };
@@ -94,6 +103,7 @@ export function PlanningModelSettingsForm() {
       setSettings(body.settings);
       setFields(toFields(body.settings));
       setEngine(body.settings.engine ?? "");
+      setThinkingBudget(budgetField(body.settings.wangpThinkingBudget));
       setTyping({});
       setStatus(`Saved. Future AI planning calls will use ${body.settings.effectiveModel} by default.`);
     } catch (error) {
@@ -213,15 +223,38 @@ export function PlanningModelSettingsForm() {
               <p className="text-xs text-slate-500">
                 WanGP&apos;s engine runs <code>{settings.wangpModel}</code> on the harness WanGP uses for
                 Deepy, several times faster than LM Studio on one consumer GPU. StoryForgeAI starts it when
-                planning needs it and ends it before a render. It is text-only, so nothing reads images while
-                it is selected.
+                planning needs it and ends it before a render. It reads images too, so while it is selected
+                it is also the vision model.
               </p>
               {(engine || settings.defaultEngine) === "wangp" ? (
                 <p role="note" data-testid="planning-engine-wangp" className="text-xs text-amber-300">
-                  With WanGP&apos;s engine every stage uses {settings.wangpModel}. The model choices below
-                  apply when LM Studio is the engine.
+                  With WanGP&apos;s engine every stage, and image reading, uses {settings.wangpModel}. The model
+                  choices below apply when LM Studio is the engine.
                 </p>
               ) : null}
+              <label htmlFor="wangp-thinking" className="block pt-2 text-sm font-medium">
+                Thinking (WanGP engine)
+              </label>
+              <select
+                id="wangp-thinking"
+                className={controlClass}
+                value={thinkingBudget}
+                disabled={busy}
+                onChange={(event) => setThinkingBudget(event.target.value)}
+              >
+                <option value="">
+                  Use environment default ({budgetLabel(settings.defaultWangpThinkingBudget)})
+                </option>
+                {WANGP_THINKING_BUDGETS.map((budget) => (
+                  <option key={budget} value={String(budget)}>{budgetLabel(budget)}</option>
+                ))}
+              </select>
+              <p className="text-xs text-slate-500">
+                How long the model may reason before each answer, like LM Studio&apos;s Reasoning Budget: when
+                it runs out, the engine tells the model to write its answer. Thinking tokens show in the
+                speed meter and add time to every call, but can improve story and prompt writing. It does
+                not apply to reading images, which never thinks. Applies from the next call.
+              </p>
             </div>
           ) : null}
           {picker(

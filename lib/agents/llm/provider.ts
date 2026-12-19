@@ -4,7 +4,7 @@ import { logEvent } from "@/lib/telemetry";
 import { withSchemaHint } from "@/lib/agents/llm/schema-hint";
 import { resolveSystemPrompt, type SystemPromptScope } from "@/lib/agents/llm/system-prompt";
 import type { FailureReason } from "@/lib/schemas/provenance";
-import { getPlanningEngine, getPlanningModel, getVisionModel } from "@/lib/services/planning-model-settings-service";
+import { getPlanningEngine, getPlanningModel, getVisionModel, getWangpThinkingBudget } from "@/lib/services/planning-model-settings-service";
 import { startWangpLlm, wangpLlmBaseUrl } from "@/lib/services/wangp-llm-service";
 
 /**
@@ -142,6 +142,8 @@ interface OpenAiClient {
           response_format?: ResponseFormat;
           temperature?: number;
           max_tokens?: number;
+          /** WanGP's engine only: thinking tokens before it is told to answer; 0 is no thinking. */
+          thinking_budget?: number;
         },
         options?: { timeout?: number; signal?: AbortSignal },
       ): Promise<ChatResponse>;
@@ -528,6 +530,8 @@ function createOpenAiProvider(): PlanningProvider {
         ];
         // Name the schema after the agent so server-side logs stay traceable.
         const schemaName = system.slice(0, 40);
+        // Read per call, like the model, so a Settings change applies to the next call.
+        const thinking = target.wangp ? { thinking_budget: await getWangpThinkingBudget() } : {};
 
         const call = (format: ResponseFormat | null) =>
           client.chat.completions.create(
@@ -538,6 +542,7 @@ function createOpenAiProvider(): PlanningProvider {
               temperature: config.openai.temperature,
               // Reasoning models spend this budget thinking before any content.
               max_tokens: config.openai.maxTokens,
+              ...thinking,
             },
             { timeout: config.openai.timeoutMs },
           );

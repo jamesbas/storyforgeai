@@ -746,7 +746,8 @@ runtimes, chosen per call:
 | Install | A separate app and its own copy of every model | Nothing beyond WanGP; reuses the weights WanGP already downloaded |
 | Speed (RTX 5070 Ti, Qwen4 35B-A3B IQ4_XS) | ~35 tok/s as configured, ~70 tuned | ~130–170 tok/s; prompt reading 5–6× faster |
 | Models | Any; one per stage | One, for every stage |
-| Images | Through the vision model | None — text only |
+| Images | Through the vision model | The same model, through WanGP's vision path: one question per call, greedy, no thinking |
+| Thinking | LM Studio's Reasoning Budget, set in LM Studio | `thinking_budget` per request, from Settings |
 | Structured output | `json_schema` (grammar-constrained) | `json_object`; answers still schema-validated |
 | Unload | `lms unload --all` | End the process |
 | Contract | A published API | WanGP's internal Python modules |
@@ -764,9 +765,11 @@ saved `engine` (Settings → AI planning models → Planning engine), else
 so a saved choice cannot strand planning on a machine where the engine was
 switched off. Like the model, it is read **per call**: switching applies to the next
 call of a running batch without a restart. With `wangp` selected the view reports
-the engine's single model for every stage and an empty vision model, so the
-existing "no vision model" paths (QC on prompt text, images dropped with
-`agent.llm.images_dropped`) apply unchanged.
+the engine's single model for every stage *and* as the vision model, so
+`visionIsSeparateModel()` is false and callers send images straight to the
+planning model. `getWangpThinkingBudget()` (Settings, else
+`WANGP_LLM_THINKING_BUDGET`) rides on every request to the engine as
+`thinking_budget`.
 
 ```mermaid
 sequenceDiagram
@@ -791,7 +794,7 @@ sequenceDiagram
     P->>W: POST /v1/chat/completions (json_schema)
     W-->>P: 400 response_format json_schema is not supported
     P->>W: POST /v1/chat/completions (json_object)
-    W->>E: generate_messages([messages], thinking off)
+    W->>E: generate_messages([messages], thinking per thinking_budget)
     W-->>P: choices[0].message.content, finish_reason, usage
     P->>P: extractJsonObject → schema.safeParse
 ```
@@ -801,10 +804,13 @@ sequenceDiagram
 - `protocol.py` — the OpenAI contract, importable without WanGP or torch, which is
   what the unit tests exercise. Merges system/developer messages into the single
   leading system message Qwen's chat template accepts; maps `json_object` to an
-  instruction; refuses `json_schema`, images, streaming and tools with a 400 whose
+  instruction; refuses `json_schema`, streaming and tools with a 400 whose
   wording the provider's format ladder recognises; caps `max_tokens`; maps the
   decoder's `max_tokens` / `thought_budget_exhausted` / `context_limit` stop
   reasons to `finish_reason: "length"` so truncation is reported as truncation.
+  Accepts inline (`data:`) images only — it never fetches a URL — at most eight,
+  in a single user message, and hands them on with the text that came before
+  each one. Reads a non-OpenAI `thinking_budget` (0 = no thinking).
 - `engine.py` — the one file that touches WanGP internals. It reproduces
   `wgp.ensure_prompt_enhancer_loaded`: `apply_startup_settings` before CUDA
   initialises (WanGP's VRAM allocator — without it the same model measured 28
@@ -817,6 +823,21 @@ sequenceDiagram
   keys mid-card (1 malformed batch in 12; none in 24 with it off). The attribute
   is read per request, so WanGP's own setting is untouched;
   `--repetition-penalty wangp` restores it.
+  Two further adaptations. **Thinking budget:** WanGP sizes the budget itself in
+  `qwen35_text._prompt_thinking_budget` — at least the whole answer's `max_tokens`.
+  `engine.py` wraps that module function (it is looked up by name at each call) so
+  a request's `thinking_budget` applies, keeping WanGP's margin and its "planning is
+  complete, write the answer" injection when the budget runs out. **Images:** a
+  request with images goes to `runtime.image_caption_model.generate_image_captions`
+  with a `vision` dict (system message as `instructions`, text after the last image
+  through `{{request}}`) and one `ImageContext` whose labels are the text before
+  each image — the path Deepy's visual inspector uses. WanGP's DFlash2 draft model
+  cannot take an embedded image prompt (its context cache is bfloat16, the prompt
+  float32: `index_copy_` fails on the first pass), so speculation is switched off
+  for the image call via `_prompt_enhancer_speculative_decoding`; that leaves the
+  engine without a draft cache, so the next text request drops the engine
+  (`_unload_prompt_enhancer_text_runtime`) and WanGP rebuilds it, about 3 s.
+  Measured: 11–13 s per keyframe question.
 - `wangp_llm_server.py` — `ThreadingHTTPServer` with one engine thread that loads
   and generates, so requests run one at a time on the thread that owns the CUDA
   context. Binds the port before loading, so a second copy fails in milliseconds

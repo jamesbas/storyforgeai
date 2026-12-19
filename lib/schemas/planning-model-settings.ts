@@ -77,6 +77,10 @@ export const PLANNING_ENGINE_LABELS: Record<PlanningEngine, string> = {
 
 const engineSchema = z.enum(PLANNING_ENGINES);
 
+/** Thinking tokens per call on WanGP's engine before it is told to answer. 0 is no thinking. */
+export const WANGP_THINKING_BUDGETS = [0, 1024, 2048, 4096, 8192] as const;
+export const wangpThinkingBudgetSchema = z.number().int().min(0).max(32768);
+
 export const updatePlanningModelSettingsSchema = z.object({
   /** The model for every stage without its own. Null follows OPENAI_MODEL. */
   model: modelIdSchema.nullable(),
@@ -86,6 +90,8 @@ export const updatePlanningModelSettingsSchema = z.object({
   visionModel: modelIdSchema.nullable().optional(),
   /** Left out keeps the saved engine; null follows PLANNING_ENGINE. */
   engine: engineSchema.nullable().optional(),
+  /** Left out keeps the saved budget; null follows WANGP_LLM_THINKING_BUDGET. */
+  wangpThinkingBudget: wangpThinkingBudgetSchema.nullable().optional(),
 }).strict();
 
 export const planningModelSettingsSchema = z.object({
@@ -96,6 +102,7 @@ export const planningModelSettingsSchema = z.object({
   visionModel: modelIdSchema.nullable().optional(),
   // Optional for the same reason, before the engine choice existed.
   engine: engineSchema.nullable().optional(),
+  wangpThinkingBudget: wangpThinkingBudgetSchema.nullable().optional(),
 }).strict();
 
 /** The first release: one model for everything, chosen from six presets. */
@@ -130,4 +137,8 @@ export type PlanningModelSettingsView = PlanningModelSettings & {
   wangpAvailable: boolean;
   /** The model id the WanGP engine serves, e.g. wangp/qwen4_35b_a3b. */
   wangpModel: string;
+  /** WANGP_LLM_THINKING_BUDGET (0 when thinking is off). */
+  defaultWangpThinkingBudget: number;
+  /** Thinking tokens per call on WanGP's engine; 0 is no thinking. */
+  effectiveWangpThinkingBudget: number;
 };

@@ -32,18 +32,26 @@ function view(settings: PlanningModelSettings): PlanningModelSettingsView {
       ]),
     ) as Record<PlanningStage, string>,
     defaultVisionModel,
-    // The WanGP server is text-only: with it chosen, images are not read at all
-    // rather than sent to a second model competing for the same GPU.
-    effectiveVisionModel: effectiveEngine === "wangp" ? "" : (settings.visionModel ?? defaultVisionModel),
+    // WanGP's engine is a vision-language model: with it chosen it reads the
+    // images too, rather than a second model competing for the same GPU.
+    effectiveVisionModel: effectiveEngine === "wangp" ? wangpModel : (settings.visionModel ?? defaultVisionModel),
     defaultEngine: config.planningEngine,
     effectiveEngine,
     wangpAvailable: config.wangpLlm.enabled,
     wangpModel,
+    wangpThinkingBudget: settings.wangpThinkingBudget ?? null,
+    defaultWangpThinkingBudget: config.wangpLlm.thinkingBudget,
+    effectiveWangpThinkingBudget: settings.wangpThinkingBudget ?? config.wangpLlm.thinkingBudget,
   };
 }
 
 export async function getPlanningModelSettings(): Promise<PlanningModelSettingsView> {
   return view(await planningModelSettingsStore.get());
+}
+
+/** Thinking tokens per call on WanGP's engine: the saved choice, else WANGP_LLM_THINKING_BUDGET. 0 is no thinking. */
+export async function getWangpThinkingBudget(): Promise<number> {
+  return (await getPlanningModelSettings()).effectiveWangpThinkingBudget;
 }
 
 /** Where planning calls go: an OpenAI-compatible server, or WanGP's engine. */
@@ -78,6 +86,9 @@ export async function savePlanningModelSettings(raw: unknown): Promise<PlanningM
       stages: { ...current.stages, ...input.stages },
       visionModel: input.visionModel === undefined ? (current.visionModel ?? null) : input.visionModel,
       engine: input.engine === undefined ? (current.engine ?? null) : input.engine,
+      wangpThinkingBudget: input.wangpThinkingBudget === undefined
+        ? (current.wangpThinkingBudget ?? null)
+        : input.wangpThinkingBudget,
     })),
   );
 }
