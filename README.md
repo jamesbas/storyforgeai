@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.39** | 2026-12-19 | **Cancelling a keyframe run no longer leaves the GPU busy.** With **Check keyframes after they render** on, which it is by default for a project with approved concept requirements, cancelling a keyframe run still checked every scene it had already rendered: the vision model loaded and kept the GPU working for minutes after the cancel. On WanGP's engine it then held about 15 GB of graphics memory for another 20 minutes. Now a cancelled run checks nothing, cancelling during the checks or the re-renders of **Check and re-render once** stops them and puts back any frame not yet checked, and WanGP's engine is ended once a render's checks are done unless planning work still needs it. **Check keyframes** still runs them by hand. |
 | **3.38** | 2026-12-19 | **Each planning stage can have its own thinking budget on WanGP's engine.** One thinking setting applied to every call, and prompt writing, which makes two calls per scene, is where it costs most: at 4,096 tokens each prompt took about 30 seconds instead of 5 to 10. Under **Thinking (WanGP engine)** in **Settings, AI planning models**, **Story and storyboard thinking**, **Creative plans thinking** and **Prompt writing thinking** now set a budget per stage, Off or 1,024 to 8,192 tokens, or follow the setting above, so the story can think while prompts stay quick. Applies from the next call. |
 | **3.37** | 2026-12-19 | **A render no longer leaves WanGP's engine stuck and a storyboard waiting for an hour.** When a render started while a storyboard was being written on WanGP's engine, the engine was stopped in the middle of an answer. It could not finish exiting: it kept the GPU busy and its memory full, and every planning call after it waited ten minutes before giving up, so the storyboard sat on *Waiting for the model…*. Now a render waits for the planning call in progress to finish, the engine ends any answer cleanly before it exits, an engine that still will not exit is stopped by force, and a stuck one is replaced at once instead of waited on. The README explains how to restart the engine by hand. |
 | **3.36** | 2026-12-19 | **Settings no longer shows model choices that WanGP's engine ignores.** With **WanGP engine** selected under **Settings, AI planning models**, the Planning model, stage and Vision model pickers still appeared, listing LM Studio models, though every AI call, image reading included, goes to WanGP's engine. They are now hidden while it is selected, and a note says the engine's model is used for everything. Your LM Studio choices are kept and come back when you switch the engine to LM Studio. |
 | **3.35** | 2026-12-19 | **WanGP's engine now reads images, and can think before it answers.** Until now, choosing WanGP's engine meant nothing in StoryForgeAI read images: QC graded prompt text only and reference images were not described. The model is a vision-language model, so it is now also the vision model while it is selected: it grades keyframes, runs Deep scene checks and reads reference images, about 11 to 13 seconds per image on a 16 GB card. **Settings, AI planning models** gains **Thinking (WanGP engine)**: Off, or 1,024 to 8,192 tokens of reasoning before each answer, like LM Studio's Reasoning Budget. When the budget runs out, the model is told to write its answer. It applies from the next call; image questions never think. |
-| **3.34** | 2026-12-18 | **See how fast WanGP's engine is writing while an agent runs.** With planning on WanGP's engine there was no tokens-per-second readout like the one LM Studio shows in its own window. A small meter now appears beside **Running…** on an Agentic Canvas agent and beside **Generating…** on the Storyboard while any planning work runs. It shows *Warming up the engine…* on the first call after loading, *Reading N-token prompt…* until the first word, then the live writing speed and tokens written, and between calls the totals of the one that just finished; hover it for the prompt-reading speed. It checks once a second only while something runs, and stays hidden when LM Studio is the engine. |
 
 ---
 
@@ -924,8 +924,10 @@ Enhancer*, or the first load downloads it.
   and every render, end the process, because only process exit returns everything
   it held (measured: 14.6 GB of VRAM back to the 1.5 GB idle baseline). LM Studio is
   emptied before WanGP's engine loads and the other way round, and both are
-  emptied before a render, whichever engine is selected. The server also exits on
-  its own after 20 minutes unused (`WANGP_LLM_IDLE_EXIT_SECONDS`).
+  emptied before a render, whichever engine is selected. Once the keyframe checks that
+  follow a render are done, the engine is ended too, unless planning work still needs
+  it. The server also exits on its own after 20 minutes unused
+  (`WANGP_LLM_IDLE_EXIT_SECONDS`).
 - **Restarting it.** Stopping StoryForgeAI does *not* stop the engine — it runs in
   its own process so a restart of StoryForgeAI keeps a loaded model. To restart
   it, press **Unload to free GPU** on the Storyboard's planning-model panel, then
@@ -1367,6 +1369,14 @@ them is a model load, so the vision model loads once per run rather than once pe
   already made a clip from the frames — one scene's generation in a video project, or a
   preview — the check only flags, because replacing the frame would leave the clip showing
   the old one.
+- **Cancelling a run cancels its checks.** The scenes a cancelled run had already rendered
+  are not checked afterwards, and cancelling while those checks or the re-renders are under
+  way stops them, putting back any frame that was rendered again but not yet checked. Run
+  **Check keyframes** by hand when you want them looked at.
+- **The vision model is let go afterwards.** With WanGP's engine as the planning engine,
+  it is ended once the checks are done, unless an agent, a canvas run or another check
+  still needs it, so it does not keep the GPU and about 15 GB of its memory until its
+  20-minute idle timeout.
 
 **A wrong frame from a right prompt.** A finding about a rendered frame offers **Re-render
 on a new seed**, which takes a new seed for the scene and queues its keyframes; they are

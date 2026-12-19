@@ -884,6 +884,17 @@ resource:
   switching engines can leave the other holding memory.
 - `loadPlanningModel()` empties the other runtime first: two planning models do not
   fit beside each other on one card.
+- `releasePlanningEngineWhenIdle()` ends WanGP's engine after the work that loaded it
+  last. Since 3.35 the engine is also the vision model, so the keyframe checks that
+  follow a render load it straight back, and it then held the card (about 15 GB) for
+  its whole idle timeout. The scene-check queue calls it when a drain that included
+  post-render checks (`afterRender` entries) finishes, and the scene queue's worker
+  when it exits. It is queued on `enqueuePlanning` and stands down if another call is
+  waiting (`planningCallsPending() > 1`) or `isGenerationBusy()` reports an agent,
+  canvas run or check still going, so it never costs a running agent a reload.
+  Cancelling a render run also skips the checks of the scenes it already rendered,
+  and stops a "check and re-render once" pass part-way (`shouldCancel`), putting back
+  any frame that was rendered again but not yet checked.
 - `getLlmRuntimeStatus()` describes the selected runtime (`engine`, and for WanGP
   `state` and `detail`), which drives the Storyboard panel and the Scheduler's
   `loading_planning_model` preparation step.

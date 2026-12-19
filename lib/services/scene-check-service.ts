@@ -68,6 +68,8 @@ export type SceneCheckEntry = {
   error?: string;
   startedAt?: string;
   finishedAt?: string;
+  /** Queued by a render run: the engine is released once the queue drains. */
+  afterRender?: boolean;
 };
 
 type CheckStore = { entries: SceneCheckEntry[]; running: boolean; followUps: Map<string, RenderFollowUp> };
@@ -216,6 +218,7 @@ export async function enqueueSceneChecks(
   projectId: string,
   sceneIds: readonly string[],
   depth: SceneCheckDepth,
+  options: { afterRender?: boolean } = {},
 ): Promise<SceneCheckEntry[]> {
   const record = await getProjectRecord(projectId);
   const scenes = record.storyboard?.scenes ?? [];
@@ -238,6 +241,7 @@ export async function enqueueSceneChecks(
     if (!sceneIds.includes(scene.id) || waiting.has(scene.id)) continue;
     const entry: SceneCheckEntry = {
       projectId, sceneId: scene.id, sceneNumber: scene.sceneNumber, depth, state: "pending",
+      ...(options.afterRender ? { afterRender: true } : {}),
     };
     state.entries.push(entry);
     queued.push(entry);
@@ -269,10 +273,12 @@ async function drain(): Promise<void> {
   const state = store();
   if (state.running) return;
   state.running = true;
+  let afterRender = false;
   try {
     for (;;) {
       const entry = state.entries.find((candidate) => candidate.state === "pending");
       if (!entry) break;
+      afterRender ||= Boolean(entry.afterRender);
       entry.state = "running";
       entry.startedAt = new Date().toISOString();
       try {
@@ -288,6 +294,18 @@ async function drain(): Promise<void> {
     }
   } finally {
     state.running = false;
+  }
+  // The render that queued these has already unloaded the engine once; the checks loaded it again.
+  if (afterRender) await releaseEngineAfterChecks();
+}
+
+async function releaseEngineAfterChecks(): Promise<void> {
+  try {
+    // Loaded here: the runtime service reaches the render queue, which reaches this module.
+    const { releasePlanningEngineWhenIdle } = await import("@/lib/services/llm-runtime-service");
+    await releasePlanningEngineWhenIdle("keyframe checks finished");
+  } catch (err) {
+    logEvent("llm.runtime", { action: "release_failed", error: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -426,7 +444,7 @@ export async function checkKeyframesAfterRun(projectId: string, sceneIds: readon
   if (keyframeCheckMode(record.project, record.conceptContract) === "off") return;
   const withFrames = sceneIds.filter((sceneId) => sceneFrames(record, sceneId).end);
   if (!withFrames.length) return;
-  await enqueueSceneChecks(projectId, withFrames, "keyframes");
+  await enqueueSceneChecks(projectId, withFrames, "keyframes", { afterRender: true });
 }
 
 /** Merge into the record as it is now; the check took long enough for it to move. */

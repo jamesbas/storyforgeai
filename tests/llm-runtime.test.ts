@@ -304,4 +304,25 @@ describe("WanGP engine runtime", () => {
     expect(second.seen).toContain(`${WANGP}/shutdown`);
     expect(runLms).toHaveBeenLastCalledWith(expect.any(String), ["load", MODEL, "-y"], expect.any(Object));
   });
+
+  it("releases the engine once nothing wants it, and stands down while another call waits", async () => {
+    const fake = fakeRuntimes([]);
+    const service = await loadService();
+    const { enqueuePlanning, planningCallsPending } = await import("@/lib/agents/llm/provider");
+
+    let finishFirst: (() => void) | undefined;
+    const first = enqueuePlanning(() => new Promise<void>((resolve) => { finishFirst = resolve; }));
+    const release = service.releasePlanningEngineWhenIdle("test");
+    await vi.waitFor(() => expect(planningCallsPending()).toBe(2), { timeout: 10_000 });
+    const next = enqueuePlanning(async () => "next call");
+    await vi.waitFor(() => expect(finishFirst).toBeDefined());
+    finishFirst!();
+    await first;
+    expect(await release).toBe(false);
+    expect(await next).toBe("next call");
+    expect(fake.seen).not.toContain(`${WANGP}/shutdown`);
+
+    expect(await service.releasePlanningEngineWhenIdle("test")).toBe(true);
+    expect(fake.wangpUp).toBe(false);
+  });
 });

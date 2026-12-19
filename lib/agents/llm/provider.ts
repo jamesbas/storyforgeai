@@ -705,16 +705,27 @@ export function resetResponseFormat(): void {
  * engages solely when a local base URL is configured. Held on `globalThis` so a
  * module reload cannot hand out a second chain and defeat the point.
  */
-const planningQueue = globalThis as unknown as { __storyforgePlanningQueue?: Promise<unknown> };
+const planningQueue = globalThis as unknown as {
+  __storyforgePlanningQueue?: Promise<unknown>;
+  __storyforgePlanningPending?: number;
+};
 
 /** Exported for tests: the serialization is invisible when it regresses. */
 export function enqueuePlanning<T>(task: () => Promise<T>): Promise<T> {
   if (!config.openai.baseUrl && !config.wangpLlm.enabled) return task();
   const previous = planningQueue.__storyforgePlanningQueue ?? Promise.resolve();
+  planningQueue.__storyforgePlanningPending = (planningQueue.__storyforgePlanningPending ?? 0) + 1;
   // Swallow a predecessor's failure so one bad call cannot poison the chain.
-  const run = previous.catch(() => undefined).then(task);
+  const run = previous.catch(() => undefined).then(task).finally(() => {
+    planningQueue.__storyforgePlanningPending = Math.max(0, (planningQueue.__storyforgePlanningPending ?? 1) - 1);
+  });
   planningQueue.__storyforgePlanningQueue = run.catch(() => undefined);
   return run;
+}
+
+/** Calls on the planning chain that have not finished, the one running included. */
+export function planningCallsPending(): number {
+  return planningQueue.__storyforgePlanningPending ?? 0;
 }
 
 /**

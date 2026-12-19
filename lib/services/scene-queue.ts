@@ -9,7 +9,7 @@ import {
 } from "@/lib/services/media-service";
 import type { PhaseName } from "@/lib/services/media-service";
 import { getProjectRecord } from "@/lib/services/project-service";
-import { unloadPlanningModelForGeneration } from "@/lib/services/llm-runtime-service";
+import { releasePlanningEngineWhenIdle, unloadPlanningModelForGeneration } from "@/lib/services/llm-runtime-service";
 import { generationStages, DEFAULT_SCENE_CONTINUITY } from "@/lib/types";
 import { keyframeCheckMode } from "@/lib/schemas/scene-check";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
@@ -818,7 +818,14 @@ async function drain(): Promise<void> {
         }
         next.finishedAt = new Date().toISOString();
       }
-      for (const [projectId, run] of renderedOneByOne) await checkRunKeyframes(projectId, run);
+      for (const [projectId, run] of renderedOneByOne) {
+        // A cancel means stop using the GPU, not "stop rendering, then look at everything".
+        if (state.cancelRequested.has(projectId)) {
+          logEvent("scene.keyframe_check_skipped", { projectId, scenes: run.sceneIds.length, reason: "cancelled" });
+          continue;
+        }
+        await checkRunKeyframes(projectId, run);
+      }
       if (!state.entries.some((entry) => entry.state === "pending")) break;
     }
   } finally {
@@ -831,6 +838,12 @@ async function drain(): Promise<void> {
       );
       if (!stillQueued) state.cancelRequested.delete(projectId);
     }
+  }
+  // A phased batch or a re-render pass may end on a keyframe check, which loads the engine back.
+  try {
+    await releasePlanningEngineWhenIdle("render run finished");
+  } catch (err) {
+    logEvent("llm.runtime", { action: "release_failed", error: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -852,6 +865,7 @@ async function checkRunKeyframes(projectId: string, run: { sceneIds: string[]; c
     if (mode === "rerender" && !clipsMade) {
       state.afterRun.set(projectId, { phase: "keyframe_check", completed: 0, total: run.sceneIds.length, failed: 0 });
       await rerenderFailingKeyframesAfterRun(projectId, run.sceneIds, {
+        shouldCancel: () => state.cancelRequested.has(projectId),
         onPhase: (phase, total) => state.afterRun.set(projectId, { phase, completed: 0, total, failed: 0 }),
         onPhaseProgress: (completed, failed) => {
           const current = state.afterRun.get(projectId);

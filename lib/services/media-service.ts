@@ -1840,7 +1840,11 @@ async function pinSceneSeed(projectId: string, sceneId: string, seed: number | u
 export async function rerenderFailingKeyframesAfterRun(
   projectId: string,
   sceneIds: readonly string[],
-  hooks: { onPhase?: (phase: PhaseName, total: number) => void; onPhaseProgress?: (completed: number, failed: number) => void } = {},
+  hooks: {
+    onPhase?: (phase: PhaseName, total: number) => void;
+    onPhaseProgress?: (completed: number, failed: number) => void;
+    shouldCancel?: () => boolean;
+  } = {},
 ): Promise<void> {
   const { checkSceneNow, restoreSceneCheck } = await import("@/lib/services/scene-check-service");
   const { startCarriedIn } = await import("@/lib/agents/scene-check");
@@ -1855,6 +1859,7 @@ export async function rerenderFailingKeyframesAfterRun(
     let done = 0;
     let failed = 0;
     for (const scene of scenes) {
+      if (hooks.shouldCancel?.()) break;
       try {
         out.set(scene.id, await checkSceneNow(projectId, scene.id, "keyframes"));
         done += 1;
@@ -1870,6 +1875,7 @@ export async function rerenderFailingKeyframesAfterRun(
   };
 
   const first = await lookAll(ordered);
+  if (hooks.shouldCancel?.()) return;
   const atStart = await getProjectRecord(projectId);
   const failing = new Set(ordered
     .filter((scene) => {
@@ -1886,6 +1892,8 @@ export async function rerenderFailingKeyframesAfterRun(
   hooks.onPhase?.("keyframes", failing.size);
   let rendered = 0;
   for (const [index, scene] of ordered.entries()) {
+    // Cancelled part-way: what was re-rendered is never looked at again, so the originals go back below.
+    if (hooks.shouldCancel?.()) break;
     const previous = ordered[index - 1];
     const follows = previous !== undefined && previous.sceneNumber === scene.sceneNumber - 1 &&
       rerendered.has(previous.id) && startCarriedIn(atStart, scene.id);

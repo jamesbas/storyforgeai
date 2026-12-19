@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { config } from "@/lib/config";
-import { enqueuePlanning } from "@/lib/agents/llm/provider";
+import { enqueuePlanning, planningCallsPending } from "@/lib/agents/llm/provider";
 import { ValidationError } from "@/lib/errors";
 import type { PlanningEngine } from "@/lib/schemas/planning-model-settings";
 import { logEvent } from "@/lib/telemetry";
@@ -266,6 +266,26 @@ export async function unloadPlanningModelForGeneration(): Promise<string[]> {
     );
   }
   return [...unloaded, ...before.loadedModels];
+}
+
+/**
+ * Stop the WanGP engine once the work that started it is over and nothing else wants it.
+ *
+ * Renders unload it before they start, but a keyframe check run after a render is
+ * the last thing to use it: without this it held the card for its whole idle
+ * timeout. Queued on the planning chain so it never cuts a call short, and it
+ * stands down if another call is waiting or an agent, canvas or check still runs.
+ */
+export async function releasePlanningEngineWhenIdle(reason: string): Promise<boolean> {
+  if (!config.wangpLlm.enabled || (await getPlanningEngine()) !== "wangp") return false;
+  return enqueuePlanning(async () => {
+    // Loaded here: the busy check reaches the render queue, which reaches this module.
+    const { isGenerationBusy } = await import("@/lib/services/generation-busy");
+    if (planningCallsPending() > 1 || isGenerationBusy()) return false;
+    const stopped = await stopWangpLlm();
+    if (stopped) logEvent("llm.runtime", { action: "release", engine: "wangp", reason });
+    return stopped;
+  });
 }
 
 /**

@@ -12,6 +12,7 @@ const vision = vi.hoisted(() => ({
   calls: [] as { user: string; images: string[] }[],
   order: [] as ("render" | "check")[],
   available: true,
+  onCheck: undefined as (() => void) | undefined,
 }));
 /**
  * The character library is one file under the data dir, shared by every test
@@ -35,6 +36,7 @@ vi.mock("@/lib/agents/llm/provider", async (original) => ({
       if (!system.startsWith("You are the Keyframe Check")) return null;
       vision.calls.push({ user, images: [...(options?.images ?? [])] });
       vision.order.push("check");
+      vision.onCheck?.();
       const answer = vision.answers.shift() ?? { findings: [] };
       return schema.parse(answer);
     },
@@ -47,7 +49,7 @@ vi.mock("@/lib/agents/qc-agent", async (original) => ({
 
 import { createProject, generateStoryboard, getProjectRecord } from "@/lib/services/project-service";
 import { generateProjectMediaPhased, generateSceneMedia } from "@/lib/services/media-service";
-import { enqueueKeyframeRerun, enqueueProjectScenes, resetSceneQueue, waitForQueue } from "@/lib/services/scene-queue";
+import { cancelQueue, enqueueKeyframeRerun, enqueueProjectScenes, resetSceneQueue, waitForQueue } from "@/lib/services/scene-queue";
 import {
   checkKeyframesAfterRun,
   checkSceneNow,
@@ -87,6 +89,7 @@ beforeEach(() => {
   vision.calls = [];
   vision.order = [];
   vision.available = true;
+  vision.onCheck = undefined;
 });
 
 async function oneScene(options: { contract?: boolean; keyframeCheck?: "off" | "flag" | "rerender" } = {}): Promise<ProjectRecord> {
@@ -379,6 +382,43 @@ describe("a keyframe rerun of selected scenes", () => {
     expect(startOf(stored, second!.id)).toBe(endOf(stored, first!.id));
     expect(stored.sceneChecks?.[first!.id]?.keyframes?.findings).toHaveLength(1);
     expect((await summariseSceneChecks(stored))[first!.id]!.keyframes).toBe("issues");
+  });
+
+  it("checks nothing once the run is cancelled, not even the scenes it already rendered", async () => {
+    const record = await twoScenes("flag");
+    const [first, second] = record.storyboard!.scenes;
+    class CancellingWangp extends MockWangpClient {
+      async generate(settings: Record<string, unknown>) {
+        cancelQueue(record.project.id);
+        return super.generate(settings);
+      }
+    }
+    setWangpClient(new CancellingWangp());
+
+    await enqueueKeyframeRerun(record.project.id, [first!.id, second!.id]);
+    await waitForQueue();
+    await settled(record.project.id);
+
+    const stored = await getProjectRecord(record.project.id);
+    expect(stored.attempts![first!.id]).toHaveLength(1);
+    expect(stored.attempts?.[second!.id] ?? []).toHaveLength(0);
+    expect(vision.calls).toHaveLength(0);
+    expect(getSceneCheckProgress(record.project.id).entries).toEqual([]);
+  });
+
+  it("stops re-rendering when cancelled while the run's frames are checked", async () => {
+    vision.answers = [{ findings: [seatWrong()] }, { findings: [] }];
+    const record = await twoScenes("rerender");
+    const [first, second] = record.storyboard!.scenes;
+    vision.onCheck = () => cancelQueue(record.project.id);
+
+    await enqueueKeyframeRerun(record.project.id, [first!.id, second!.id]);
+    await waitForQueue();
+
+    const stored = await getProjectRecord(record.project.id);
+    expect(vision.calls).toHaveLength(1);
+    expect(stored.attempts![first!.id]).toHaveLength(1);
+    expect(stored.project.sceneSeeds?.[first!.id]).toBe(2000);
   });
 
   it("only flags when the run made a clip", async () => {
