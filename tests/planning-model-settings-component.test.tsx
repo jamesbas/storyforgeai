@@ -250,13 +250,21 @@ describe("PlanningModelSettingsForm", () => {
 
       await userEvent.selectOptions(picker("Planning engine"), "wangp");
       await userEvent.selectOptions(picker("Thinking (WanGP engine)"), "4096");
-      expect(screen.getByTestId("planning-engine-wangp")).toHaveTextContent("image reading, uses wangp/qwen4_35b_a3b");
+      expect(screen.getByTestId("planning-engine-wangp")).toHaveTextContent("reading images, uses wangp/qwen4_35b_a3b");
+      // The LM Studio choices do not apply while WanGP's engine is selected, so they are not shown.
+      for (const name of ["Planning model", "Story and storyboard", "Vision model"]) {
+        expect(screen.queryByRole("combobox", { name })).not.toBeInTheDocument();
+      }
       await userEvent.click(screen.getByRole("button", { name: "Save models" }));
-      expect(JSON.parse(vi.mocked(fetch).mock.calls[1]![1]!.body as string)).toMatchObject({
-        engine: "wangp", wangpThinkingBudget: 4096,
-      });
+      const body = JSON.parse(vi.mocked(fetch).mock.calls[1]![1]!.body as string);
+      // Hidden, not cleared: the LM Studio choices are saved as they were.
+      expect(body).toMatchObject({ engine: "wangp", wangpThinkingBudget: 4096, model: null, visionModel: null });
       expect(picker("Planning engine")).toHaveValue("wangp");
       expect(picker("Thinking (WanGP engine)")).toHaveValue("4096");
+
+      await userEvent.selectOptions(picker("Planning engine"), "server");
+      expect(picker("Vision model")).toBeInTheDocument();
+      expect(screen.queryByTestId("planning-engine-wangp")).not.toBeInTheDocument();
     });
   });
 });
