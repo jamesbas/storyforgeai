@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -201,6 +202,33 @@ class HttpServer(unittest.TestCase):
         self.assertEqual({k: health["last"][k] for k in ("promptTokens", "completionTokens", "tokensPerSecond", "readTokensPerSecond")},
                          {"promptTokens": 11, "completionTokens": 4, "tokensPerSecond": 100.0, "readTokensPerSecond": 4400})
 
+    def test_shutdown_waits_for_the_generation_in_progress_and_refuses_new_ones(self):
+        hold = threading.Event()
+        fake = FakeEngine(hold)
+        with self.state.lock:
+            self.state.engine, self.state.state = fake, "ready"
+        exits = []
+        original = server.shutdown
+        server.shutdown = lambda reason: exits.append(reason)
+        try:
+            reply = {}
+            worker = threading.Thread(target=lambda: reply.update(result=self.chat()))
+            worker.start()
+            self.assertTrue(fake.reported.wait(5))
+            stopper = threading.Thread(target=server.stop_and_exit, args=(self.state, "requested", 5))
+            stopper.start()
+            time.sleep(0.3)
+            # Mid-generation: the process must not exit yet, and nothing new may start.
+            self.assertEqual(exits, [])
+            self.assertTrue(self.state.stopping.is_set())
+            self.assertEqual(self.chat()[1]["error"]["code"], "model_stopping")
+            hold.set()
+            stopper.join(5)
+            worker.join(5)
+            self.assertEqual(exits, ["requested"])
+            self.assertEqual(reply["result"][0], 200)
+        finally:
+            server.shutdown = original
     def test_reports_a_failed_load(self):
         with self.state.lock:
             self.state.state, self.state.error = "failed", "ImportError: renamed"

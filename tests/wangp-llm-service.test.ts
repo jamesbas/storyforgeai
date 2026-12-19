@@ -11,8 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * answers the way wangp_llm_server.py does; spawn is stubbed so no Python runs.
  */
 
-const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
-vi.mock("node:child_process", () => ({ spawn: spawnMock, default: { spawn: spawnMock } }));
+const { spawnMock, execFileMock } = vi.hoisted(() => ({ spawnMock: vi.fn(), execFileMock: vi.fn() }));
+vi.mock("node:child_process", () => ({
+  spawn: spawnMock,
+  execFile: execFileMock,
+  default: { spawn: spawnMock, execFile: execFileMock },
+}));
 
 type Health = { state: string; model?: string; error?: string; pid?: number } | null;
 
@@ -21,8 +25,8 @@ let server: Server;
 let health: () => Health;
 let shutdowns: { contentType: string | undefined }[];
 
-function fakeChild() {
-  return Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, unref: vi.fn(), kill: vi.fn() });
+function fakeChild(pid = 9100) {
+  return Object.assign(new EventEmitter(), { pid, exitCode: null, signalCode: null, unref: vi.fn(), kill: vi.fn() });
 }
 
 async function loadService() {
@@ -30,6 +34,7 @@ async function loadService() {
   const service = await import("@/lib/services/wangp-llm-service");
   service.wangpLlmTiming.pollMs = 5;
   service.wangpLlmTiming.stopTimeoutMs = 200;
+  service.wangpLlmTiming.killTimeoutMs = 100;
   return service;
 }
 
@@ -133,11 +138,65 @@ describe("WanGP LLM server process", () => {
     expect(kill).toHaveBeenCalledTimes(3);
   });
 
-  it("refuses to report the GPU free while the process lives on", async () => {
+  it("kills an engine that does not exit when asked, and confirms the GPU is free", async () => {
     health = () => ({ state: "ready", model: "wangp/qwen4_35b_a3b", pid: 4242 });
+    let killed = false;
+    execFileMock.mockImplementation((_cmd: string, _args: string[], _opts: unknown, done: () => void) => {
+      killed = true;
+      done();
+    });
+    vi.spyOn(process, "kill").mockImplementation(((pid: number, signal?: string | number) => {
+      if (signal === "SIGKILL") killed = true;
+      if (!killed) return true;
+      throw Object.assign(new Error("gone"), { code: "ESRCH" });
+    }) as typeof process.kill);
+    const { stopWangpLlm } = await loadService();
+    expect(await stopWangpLlm()).toBe(true);
+    expect(killed).toBe(true);
+    if (process.platform === "win32") {
+      expect(execFileMock).toHaveBeenCalledWith("taskkill", ["/PID", "4242", "/T", "/F"], expect.any(Object), expect.any(Function));
+    }
+  });
+
+  it("refuses to report the GPU free when even a kill leaves the process alive", async () => {
+    health = () => ({ state: "ready", model: "wangp/qwen4_35b_a3b", pid: 4242 });
+    execFileMock.mockImplementation((_cmd: string, _args: string[], _opts: unknown, done: () => void) => done());
     vi.spyOn(process, "kill").mockImplementation((() => true) as typeof process.kill);
     const { stopWangpLlm } = await loadService();
-    await expect(stopWangpLlm()).rejects.toThrow("did not exit");
+    await expect(stopWangpLlm()).rejects.toThrow("did not exit, even when killed");
+  });
+
+  /** Live: an engine stopped mid-answer hung half-exited, and every planning call then waited ten minutes on it. */
+  it("replaces a process of its own that has stopped answering instead of waiting for it", async () => {
+    let up = false;
+    health = () => (up ? { state: "ready", model: "wangp/qwen4_35b_a3b", pid: 4243 } : null);
+    const children: ReturnType<typeof fakeChild>[] = [];
+    spawnMock.mockImplementation(() => {
+      const child = fakeChild(9100 + children.length);
+      children.push(child);
+      return child;
+    });
+    const killedPids: string[] = [];
+    execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, done: () => void) => {
+      killedPids.push(args[1]!);
+      done();
+    });
+    vi.spyOn(process, "kill").mockImplementation(((pid: number) => {
+      if (killedPids.includes(String(pid))) throw Object.assign(new Error("gone"), { code: "ESRCH" });
+      return true;
+    }) as typeof process.kill);
+    // The first start spawns a process that never answers, and gives up.
+    vi.stubEnv("WANGP_LLM_START_TIMEOUT_MS", "50");
+    const again = await loadService();
+    await expect(again.startWangpLlm()).rejects.toThrow("not ready");
+    // The next start finds it alive but silent: it is killed and a fresh one started.
+    setTimeout(() => {
+      up = true;
+    }, 20);
+    vi.stubEnv("WANGP_LLM_START_TIMEOUT_MS", "5000");
+    await expect(again.startWangpLlm()).resolves.toMatchObject({ state: "ready" });
+    expect(children).toHaveLength(2);
+    if (process.platform === "win32") expect(killedPids).toEqual(["9100"]);
   });
 
   it("has nothing to stop when no server is running", async () => {

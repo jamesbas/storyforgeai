@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { config } from "@/lib/config";
+import { enqueuePlanning } from "@/lib/agents/llm/provider";
 import { ValidationError } from "@/lib/errors";
 import type { PlanningEngine } from "@/lib/schemas/planning-model-settings";
 import { logEvent } from "@/lib/telemetry";
@@ -239,9 +240,13 @@ export async function unloadPlanningModelForGeneration(): Promise<string[]> {
   const unloaded: string[] = [];
 
   if (config.wangpLlm.enabled) {
-    const health = await getWangpLlmHealth();
-    // stopWangpLlm confirms the process is gone, or throws.
-    if (await stopWangpLlm()) unloaded.push(health.model);
+    // Queued behind the planning call in progress, if any, so a render never stops the engine mid-answer: that cut
+    // a storyboard call short, and the process, stopped mid-generation, hung holding the GPU.
+    await enqueuePlanning(async () => {
+      const health = await getWangpLlmHealth();
+      // stopWangpLlm confirms the process is gone, or throws.
+      if (await stopWangpLlm()) unloaded.push(health.model);
+    });
   }
 
   if (!config.llmRuntime.enabled) return unloaded;

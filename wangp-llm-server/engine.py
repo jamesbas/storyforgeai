@@ -63,6 +63,8 @@ class Engine:
         self._offload = None
         self._thinking_budget: int | None = None
         self._rebuild_after_vision = False
+        # Set by the server: polled between generation steps, so a shutdown ends a generation cleanly.
+        self.stop_requested: Callable[[], bool] | None = None
 
     def load(self) -> float:
         started = time.perf_counter()
@@ -188,6 +190,7 @@ class Engine:
                 top_p=request.top_p,
                 seed=request.seed,
                 thinking_enabled=request.thinking,
+                stop_requested=self.stop_requested,
                 stream_callback=on_stream,
             )
         finally:
@@ -240,7 +243,8 @@ class Engine:
             self._rebuild_after_vision = True
         try:
             outputs = self.runtime.image_caption_model.generate_image_captions(
-                images, image_contexts=[ImageContext(images, list(vision_input.labels))], offload_manager=self._offload, vision=vision)
+                images, image_contexts=[ImageContext(images, list(vision_input.labels))], offload_manager=self._offload,
+                stop_requested=self.stop_requested, vision=vision)
         finally:
             if speculative:
                 self.llm._prompt_enhancer_speculative_decoding = speculative

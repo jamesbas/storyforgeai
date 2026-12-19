@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -85,7 +85,7 @@ function totalsOf(raw: unknown): LlmCallTotals | null {
 }
 
 /** Exported for tests, which cannot wait out real load times. */
-export const wangpLlmTiming = { pollMs: 1000, stopTimeoutMs: 30_000 };
+export const wangpLlmTiming = { pollMs: 1000, stopTimeoutMs: 30_000, killTimeoutMs: 15_000 };
 
 const ENGINE_NAME = /^[A-Za-z0-9_]+$/;
 const QUANTIZATION = /^[A-Za-z0-9_]*$/;
@@ -260,7 +260,13 @@ async function start(): Promise<WangpLlmHealth> {
     // A load can fail for want of memory that is free now; one fresh process is worth a try.
     await stopWangpLlm();
   }
-  if (health.state === "stopped" || health.state === "failed") spawnServer();
+  if (health.state === "starting") {
+    // A process of ours that is not answering when a new start begins is not loading: a start that spawns waits for
+    // it inside the same shared promise. It is stuck — live, an engine half-exited after a shutdown cost ten minutes
+    // per planning call here — so it is cleared and replaced.
+    await stopWangpLlm();
+  }
+  if (!(await getWangpLlmHealth()).reachable) spawnServer();
   const ready = await waitUntilReady();
   logEvent("llm.wangp", { action: "ready", model: ready.model });
   return ready;
@@ -278,13 +284,57 @@ export function startWangpLlm(): Promise<WangpLlmHealth> {
 }
 
 /**
+ * Kill a process and its children. Used only on an engine that was asked to stop and did not: the hang seen
+ * live left a half-exited engine holding the port, 15 GB of VRAM and the GPU at 100% until its launcher (the
+ * venv `python.exe`, which starts the real interpreter as a child) was killed.
+ */
+async function forceKill(pids: readonly number[]): Promise<void> {
+  for (const pid of new Set(pids)) {
+    if (!processAlive(pid)) continue;
+    await new Promise<void>((resolve) => {
+      if (process.platform === "win32") {
+        // execFile with an argument array, no shell; the pid is a number we read ourselves.
+        execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => resolve());
+      } else {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+        resolve();
+      }
+    });
+    logEvent("llm.wangp", { action: "force_killed", pid });
+  }
+}
+
+async function waitForExit(pids: readonly number[], timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (pids.every((pid) => !processAlive(pid))) return true;
+    if (Date.now() >= deadline) return false;
+    await sleep(wangpLlmTiming.pollMs);
+  }
+}
+
+/**
  * End the server, and with it every byte of VRAM and pinned RAM it held.
  * Resolves true when a running server was stopped, false when none was running.
+ *
+ * The server finishes the generation in progress cleanly before it exits. One that
+ * has still not exited when the time is up is killed, with its launcher, rather
+ * than left holding the GPU.
  */
 export async function stopWangpLlm(): Promise<boolean> {
   const health = await getWangpLlmHealth();
+  const launcher = childRunning() ? child?.pid : undefined;
   if (!health.reachable) {
-    if (childRunning()) child?.kill();
+    // A child of ours that is not answering is either still binding its port or stuck; neither should outlive a stop.
+    if (launcher !== undefined) {
+      await forceKill([launcher]);
+      child = null;
+      childExit = null;
+    }
     return false;
   }
   await fetch(`${origin()}/shutdown`, {
@@ -293,21 +343,31 @@ export async function stopWangpLlm(): Promise<boolean> {
     body: "{}",
     signal: AbortSignal.timeout(5000),
   }).catch(() => undefined);
-
-  const deadline = Date.now() + wangpLlmTiming.stopTimeoutMs;
-  for (;;) {
-    // The process, not the port: a server that stops answering may still hold the card.
-    const gone = health.pid !== undefined ? !processAlive(health.pid) : !(await getWangpLlmHealth()).reachable;
-    if (gone) break;
-    if (Date.now() >= deadline) {
-      throw new ValidationError(
-        "The WanGP LLM server did not exit after being asked to. End it before generating, or the render may run out of memory.",
-      );
-    }
-    await sleep(wangpLlmTiming.pollMs);
-  }
+  // Ours no longer, whatever happens next: a later start must never wait on a process that was told to stop.
   child = null;
   childExit = null;
+
+  // The process, not the port: a server that stops answering may still hold the card.
+  const pids = [health.pid, launcher].filter((pid): pid is number => pid !== undefined);
+  const gone = pids.length
+    ? await waitForExit(pids, wangpLlmTiming.stopTimeoutMs)
+    : await (async () => {
+        const deadline = Date.now() + wangpLlmTiming.stopTimeoutMs;
+        while ((await getWangpLlmHealth()).reachable) {
+          if (Date.now() >= deadline) return false;
+          await sleep(wangpLlmTiming.pollMs);
+        }
+        return true;
+      })();
+  if (!gone) {
+    logEvent("llm.wangp", { action: "stop_timeout", pids });
+    await forceKill(pids);
+    if (!(await waitForExit(pids, wangpLlmTiming.killTimeoutMs))) {
+      throw new ValidationError(
+        "The WanGP LLM server did not exit, even when killed. End its python.exe in Task Manager before generating, or the render may run out of memory.",
+      );
+    }
+  }
   logEvent("llm.wangp", { action: "stopped", model: health.model });
   return true;
 }

@@ -54,6 +54,8 @@ class ServerState:
         # One worker thread owns the engine: it loads and generates on the same thread, one request at a time.
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wangp-llm-engine")
         self.engine = None
+        # Set by /shutdown: the generation in progress ends at its next step, and no new one starts.
+        self.stopping = threading.Event()
 
     def health(self) -> dict:
         with self.lock:
@@ -78,6 +80,7 @@ def load_engine(state: ServerState) -> None:
 
         prepare(args.app)
         engine = Engine(args.app, args.engine, args.quantization, args.speculative, args.repetition_penalty)
+        engine.stop_requested = state.stopping.is_set
         log(f"loading engine {args.engine} (quantization {args.quantization or 'from WanGP settings'})")
         seconds = engine.load()
         with state.lock:
@@ -151,7 +154,7 @@ def make_handler(state: ServerState):
                 if self.path == "/shutdown":
                     self._json_body()
                     self._send(200, {"state": "stopping"})
-                    threading.Thread(target=shutdown, args=("requested",), daemon=True).start()
+                    threading.Thread(target=stop_and_exit, args=(state, "requested"), daemon=True).start()
                 elif self.path in ("/v1/chat/completions", "/chat/completions"):
                     self._chat(self._json_body())
                 else:
@@ -165,6 +168,9 @@ def make_handler(state: ServerState):
                                                   max_tokens_cap=args.max_tokens, thinking_default=args.thinking == "on",
                                                   thinking_budget_default=args.thinking_budget or None)
             health = state.health()
+            if state.stopping.is_set():
+                self._error(503, "The WanGP engine is shutting down.", code="model_stopping")
+                return
             if health["state"] == "loading":
                 self._error(503, "The WanGP engine is still loading. Retry when /health reports ready.", code="model_loading")
                 return
@@ -211,6 +217,24 @@ def run_completion(state: ServerState, request: protocol.ChatRequest) -> dict:
     return result
 
 
+def stop_and_exit(state: ServerState, reason: str, wait_seconds: float = 60.0) -> None:
+    """Stop the generation in progress, wait until the engine thread is idle, then exit.
+
+    Exiting while the GPU is mid-generation (CUDA graphs and speculative-decoding kernels in flight) left the process
+    unable to finish exiting: it went on holding the port, 15 GB of VRAM and the GPU at 100%, and only killing its
+    launcher released them. The engine polls `state.stopping` between steps and ends the generation at the next one,
+    usually within a second.
+    """
+    state.stopping.set()
+    log(f"stopping ({reason})")
+    try:
+        # The engine has one worker thread, so a no-op queued behind the current job runs once that job has ended.
+        state.worker.submit(lambda: None).result(timeout=wait_seconds)
+    except Exception:  # noqa: BLE001 - exit regardless; the client confirms the process ended
+        log(f"the engine did not stop within {wait_seconds:.0f}s; exiting anyway")
+    shutdown(reason)
+
+
 def shutdown(reason: str) -> None:
     log(f"exiting ({reason})")
     time.sleep(0.2)  # let the reply that asked for it reach the client
@@ -224,7 +248,7 @@ def watch_idle(state: ServerState) -> None:
         time.sleep(15)
         health = state.health()
         if health["state"] == "ready" and not health["busy"] and health["idleSeconds"] >= limit:
-            shutdown(f"idle for {limit}s")
+            stop_and_exit(state, f"idle for {limit}s")
 
 
 def parse_args(argv=None) -> argparse.Namespace:

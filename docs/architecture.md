@@ -862,6 +862,18 @@ the process returns all of it (measured: 14.6 GB in use back to the 1.5 GB idle
 baseline in about a second). `stopWangpLlm()` posts `/shutdown` and then waits on
 the **pid**, not the port, because a server that has stopped answering may still
 hold the card; it throws rather than report a GPU it cannot confirm is free.
+**Shutting down mid-answer.** Live, a render stopped the engine while a storyboard
+call was generating; the process, exiting with CUDA graphs and speculative-decoding
+kernels in flight, never finished exiting and held the port, 15 GB of VRAM and the
+GPU at 100% until its launcher was killed — and every planning call meanwhile waited
+the full start timeout on a process StoryForgeAI still thought was "starting". Three
+guards now: the server's `/shutdown` sets a `stopping` flag the engine polls between
+steps (`stop_requested`), refuses new requests with 503, and exits only once the
+engine thread is idle; `unloadPlanningModelForGeneration` runs its stop inside
+`enqueuePlanning`, behind any call in flight; and `stopWangpLlm` kills the engine
+and its launcher (`taskkill /T /F`) when it has not exited 30 s after being asked,
+while `start()` treats a child of its own that is alive but silent as stuck and
+replaces it rather than waiting on it.
 
 **GPU hand-off** (`llm-runtime-service.ts`). The two runtimes are treated as one
 resource:
