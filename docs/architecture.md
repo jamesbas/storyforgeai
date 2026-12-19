@@ -822,6 +822,14 @@ sequenceDiagram
   context. Binds the port before loading, so a second copy fails in milliseconds
   rather than after reading 20 GB; `/health` reports `loading` / `ready` / `failed`
   with the Python error. Exits after `WANGP_LLM_IDLE_EXIT_SECONDS` unused.
+  `/health` also carries `activity` — the completion in progress, updated from the
+  engine's stream callback (about three times a second): phase (`reading` until the
+  first token, then `writing`), prompt and completion tokens, tokens per second,
+  and `warmingUp` on the first call after loading — and `last`, the totals of the
+  previous completion. `GET /api/llm/throughput` relays them, and
+  `components/shared/llm-throughput-meter.tsx` polls it once a second, only while an
+  agent or prompt tool is running, to stand in for the speed readout LM Studio
+  shows in its own window.
 
 **Lifecycle** (`lib/services/wangp-llm-service.ts`). The process is spawned
 **detached** with WanGP's virtual-environment Python, logging to
@@ -2176,7 +2184,7 @@ flowchart LR
     subgraph lib2["Library & app settings"]
         ch["GET · POST /api/characters<br/>GET · PATCH · DELETE /api/characters/:id<br/>POST · DELETE /api/characters/:id/image"]
         st["GET · PUT /api/settings/system-prompts<br/>GET · PUT /api/settings/generation-defaults"]
-        ll["GET /api/llm/status · POST /api/llm/:action"]
+        ll["GET /api/llm/status · GET /api/llm/throughput · POST /api/llm/:action"]
     end
     ce["POST /api/concept/enhance"]
     h["GET /api/health"]

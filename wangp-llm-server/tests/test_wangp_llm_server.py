@@ -87,13 +87,20 @@ class Responses(unittest.TestCase):
 class FakeEngine:
     engine_name = "qwen4_35b_a3b"
 
-    def __init__(self):
+    def __init__(self, hold: threading.Event | None = None):
         self.requests = []
+        self.hold = hold
+        self.reported = threading.Event()
 
-    def generate(self, request):
+    def generate(self, request, on_progress=None):
         self.requests.append(request)
+        if on_progress:
+            on_progress({"phase": "writing", "promptTokens": 11, "completionTokens": 3, "tokensPerSecond": 212.5})
+        self.reported.set()
+        if self.hold:
+            self.hold.wait(5)
         return {"text": '{"ok": true}', "stop_reason": "stop_token", "prompt_tokens": 11, "completion_tokens": 4,
-                "tokens_per_second": 100.0, "seconds": 0.04}
+                "tokens_per_second": 100.0, "read_tokens_per_second": 4400.0, "seconds": 0.04}
 
 
 class HttpServer(unittest.TestCase):
@@ -139,6 +146,29 @@ class HttpServer(unittest.TestCase):
         self.assertEqual(body["choices"][0], {"index": 0, "message": {"role": "assistant", "content": '{"ok": true}'}, "finish_reason": "stop"})
         self.assertEqual(body["model"], "wangp/qwen4_35b_a3b")
         self.assertEqual(len(fake.requests), 1)
+
+    def test_publishes_live_progress_while_writing_and_the_totals_after(self):
+        hold = threading.Event()
+        fake = FakeEngine(hold)
+        with self.state.lock:
+            self.state.engine, self.state.state = fake, "ready"
+        self.assertIsNone(self.call("/health")[1]["activity"])
+        reply = {}
+        worker = threading.Thread(target=lambda: reply.update(result=self.chat()))
+        worker.start()
+        self.assertTrue(fake.reported.wait(5))
+        activity = self.call("/health")[1]["activity"]
+        self.assertEqual((activity["phase"], activity["completionTokens"], activity["tokensPerSecond"]), ("writing", 3, 212.5))
+        self.assertEqual(activity["maxTokens"], 4096)
+        # The first call after loading is flagged: it spends its first seconds warming the engine up.
+        self.assertTrue(activity["warmingUp"])
+        hold.set()
+        worker.join(5)
+        self.assertEqual(reply["result"][0], 200)
+        health = self.call("/health")[1]
+        self.assertIsNone(health["activity"])
+        self.assertEqual({k: health["last"][k] for k in ("promptTokens", "completionTokens", "tokensPerSecond", "readTokensPerSecond")},
+                         {"promptTokens": 11, "completionTokens": 4, "tokensPerSecond": 100.0, "readTokensPerSecond": 4400})
 
     def test_reports_a_failed_load(self):
         with self.state.lock:

@@ -9,7 +9,7 @@ import json
 import os
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 from protocol import ChatRequest
 
@@ -117,15 +117,28 @@ class Engine:
         except Exception:
             return 0
 
-    def generate(self, request: ChatRequest) -> dict[str, Any]:
+    def generate(self, request: ChatRequest, on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+        """One completion. `on_progress` hears where it is, about three times a second, for a live tokens-per-second display."""
         if self.llm is None:
             raise RuntimeError("The WanGP engine is not loaded.")
+        prompt_tokens = self._prompt_tokens(request.messages)
         final: dict[str, Any] = {}
+
+        def report(event: dict[str, Any]) -> None:
+            if on_progress is None:
+                return
+            tokens = int(event.get("token_count") or 0)
+            # The engine reads the whole prompt in one step, so until the first token arrives it is still reading.
+            on_progress({"phase": "writing" if tokens else "reading", "promptTokens": prompt_tokens, "completionTokens": tokens,
+                         "maxTokens": request.max_tokens, "tokensPerSecond": float(event.get("tokens_per_second") or 0.0),
+                         "readSeconds": float(event.get("prefill_seconds") or 0.0)})
 
         def on_stream(**event):
             if event.get("is_final"):
                 final.update(event)
+            report(event)
 
+        report({})
         started = time.perf_counter()
         outputs = self.llm.generate_messages(
             [request.messages],
@@ -137,11 +150,13 @@ class Engine:
             thinking_enabled=request.thinking,
             stream_callback=on_stream,
         )
+        read_seconds = float(final.get("prefill_seconds") or 0.0)
         return {
             "text": outputs[0] if outputs else "",
             "stop_reason": final.get("stop_reason"),
-            "prompt_tokens": self._prompt_tokens(request.messages),
+            "prompt_tokens": prompt_tokens,
             "completion_tokens": int(final.get("token_count") or 0),
             "tokens_per_second": float(final.get("tokens_per_second") or 0.0),
+            "read_tokens_per_second": prompt_tokens / read_seconds if read_seconds else 0.0,
             "seconds": time.perf_counter() - started,
         }

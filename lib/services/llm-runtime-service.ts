@@ -9,6 +9,8 @@ import {
   getWangpLlmHealth,
   startWangpLlm,
   stopWangpLlm,
+  type LlmActivity,
+  type LlmCallTotals,
   type WangpLlmState,
 } from "@/lib/services/wangp-llm-service";
 
@@ -66,6 +68,27 @@ function restBase(): string | null {
 export async function getLlmRuntimeStatus(): Promise<LlmRuntimeStatus> {
   if ((await getPlanningEngine()) === "wangp") return wangpRuntimeStatus();
   return lmStudioStatus();
+}
+
+export type LlmThroughput = {
+  engine: PlanningEngine;
+  /** The completion in progress. Null between calls, or when the engine cannot report it. */
+  activity: LlmActivity | null;
+  /** The completion before it. */
+  last: LlmCallTotals | null;
+};
+
+/**
+ * How fast the planning model is writing, for the live meter beside a running agent.
+ *
+ * Only WanGP's engine reports this while it works. LM Studio shows it in its own
+ * window, and an OpenAI-style answer arrives whole, so there is nothing to poll.
+ * Polled every second while an agent runs, so a slow answer must not pile requests up.
+ */
+export async function getLlmThroughput(): Promise<LlmThroughput> {
+  if ((await getPlanningEngine()) !== "wangp") return { engine: "server", activity: null, last: null };
+  const health = await getWangpLlmHealth(1500);
+  return { engine: "wangp", activity: health.activity ?? null, last: health.last ?? null };
 }
 
 async function wangpRuntimeStatus(): Promise<LlmRuntimeStatus> {

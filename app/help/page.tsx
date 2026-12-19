@@ -788,6 +788,9 @@ export default function HelpPage() {
             a minute, the first answer a little longer while it warms up), and ends it before every
             render, which is what returns all of its memory. The panel above then reads{" "}
             <strong>Planning model (WanGP engine)</strong> and its buttons start and end that server.
+            While it works, a small meter beside <strong>Running…</strong> on the Agentic Canvas and
+            beside <strong>Generating…</strong> on the Storyboard shows its live tokens per second —
+            the figure LM Studio shows in its own window.
           </p>
           <p className={p}>
             Every stage uses the one model the engine serves, and it does not read images, so the

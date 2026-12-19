@@ -16,6 +16,7 @@ import {
 import { useSceneChecks } from "@/components/storyboard/use-scene-checks";
 import { BulkPromptTools } from "@/components/storyboard/bulk-prompt-tools";
 import { SelectedScenePromptTools } from "@/components/storyboard/selected-scene-prompt-tools";
+import { LlmThroughputMeter } from "@/components/shared/llm-throughput-meter";
 import { SelectedSceneDialogueTools } from "@/components/storyboard/selected-scene-dialogue-tools";
 import { CreativePlansPanel, planStates } from "@/components/storyboard/creative-plans-panel";
 import { NegativePromptRepair } from "@/components/storyboard/negative-prompt-repair";
@@ -1278,6 +1279,8 @@ export function StoryboardView({ projectId }: { projectId: string }) {
           >
             {generating ? "Generating…" : storyboard ? "Regenerate storyboard" : "Generate storyboard"}
           </button>
+          {/* Storyboard runs, prompt rewrites, feedback and checks all call the planning model. */}
+          <LlmThroughputMeter active={generating || rewritingAll || promptToolsBusy || Boolean(remoteAgent)} />
           {storyboard && (
             <>
               <a

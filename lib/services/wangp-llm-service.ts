@@ -28,7 +28,61 @@ export type WangpLlmHealth = {
   model: string;
   error: string;
   pid?: number;
+  /** The completion in progress, for a live tokens-per-second display. */
+  activity?: LlmActivity | null;
+  /** The completion before it. */
+  last?: LlmCallTotals | null;
 };
+
+export type LlmActivity = {
+  /** Reading the prompt, which the engine does in one step before the first token, or writing the answer. */
+  phase: "reading" | "writing";
+  promptTokens: number;
+  completionTokens: number;
+  maxTokens: number;
+  /** Average writing speed so far in this completion. */
+  tokensPerSecond: number;
+  /** Since the request reached the engine. */
+  seconds: number;
+  /** The first call after loading, which first spends a few seconds preparing the engine. */
+  warmingUp: boolean;
+};
+
+export type LlmCallTotals = {
+  promptTokens: number;
+  completionTokens: number;
+  tokensPerSecond: number;
+  readTokensPerSecond: number;
+  seconds: number;
+};
+
+const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+
+function activityOf(raw: unknown): LlmActivity | null {
+  if (!raw || typeof raw !== "object") return null;
+  const a = raw as Record<string, unknown>;
+  return {
+    phase: a.phase === "writing" ? "writing" : "reading",
+    promptTokens: count(a.promptTokens),
+    completionTokens: count(a.completionTokens),
+    maxTokens: count(a.maxTokens),
+    tokensPerSecond: count(a.tokensPerSecond),
+    seconds: count(a.seconds),
+    warmingUp: a.warmingUp === true,
+  };
+}
+
+function totalsOf(raw: unknown): LlmCallTotals | null {
+  if (!raw || typeof raw !== "object") return null;
+  const t = raw as Record<string, unknown>;
+  return {
+    promptTokens: count(t.promptTokens),
+    completionTokens: count(t.completionTokens),
+    tokensPerSecond: count(t.tokensPerSecond),
+    readTokensPerSecond: count(t.readTokensPerSecond),
+    seconds: count(t.seconds),
+  };
+}
 
 /** Exported for tests, which cannot wait out real load times. */
 export const wangpLlmTiming = { pollMs: 1000, stopTimeoutMs: 30_000 };
@@ -77,12 +131,14 @@ function processAlive(pid: number): boolean {
   }
 }
 
-export async function getWangpLlmHealth(): Promise<WangpLlmHealth> {
+export async function getWangpLlmHealth(timeoutMs = 3000): Promise<WangpLlmHealth> {
   const model = wangpLlmModelId();
   try {
-    const res = await fetch(`${origin()}/health`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`${origin()}/health`, { cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
     if (res.ok) {
-      const body = (await res.json()) as { state?: unknown; model?: unknown; error?: unknown; pid?: unknown };
+      const body = (await res.json()) as {
+        state?: unknown; model?: unknown; error?: unknown; pid?: unknown; activity?: unknown; last?: unknown;
+      };
       const state = body.state === "ready" || body.state === "failed" ? body.state : "loading";
       return {
         state,
@@ -90,6 +146,8 @@ export async function getWangpLlmHealth(): Promise<WangpLlmHealth> {
         model: typeof body.model === "string" ? body.model : model,
         error: typeof body.error === "string" ? body.error : "",
         ...(typeof body.pid === "number" ? { pid: body.pid } : {}),
+        activity: activityOf(body.activity),
+        last: totalsOf(body.last),
       };
     }
   } catch {

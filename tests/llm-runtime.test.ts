@@ -253,6 +253,32 @@ describe("WanGP engine runtime", () => {
     });
   });
 
+  it("reads the engine's live writing speed for the meter, and reports none for LM Studio", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      state: "ready",
+      model: "wangp/qwen4_35b_a3b",
+      activity: { phase: "writing", promptTokens: 11903, completionTokens: 1830, maxTokens: 16384, tokensPerSecond: 212.4, seconds: 9.1 },
+      last: { promptTokens: 9000, completionTokens: 3446, tokensPerSecond: 187.6, readTokensPerSecond: "fast", seconds: 21 },
+    }))));
+    const { getLlmThroughput } = await loadService();
+    expect(await getLlmThroughput()).toEqual({
+      engine: "wangp",
+      activity: {
+        phase: "writing", promptTokens: 11903, completionTokens: 1830, maxTokens: 16384, tokensPerSecond: 212.4, seconds: 9.1,
+        warmingUp: false,
+      },
+      // A malformed number reads as zero rather than reaching the page.
+      last: { promptTokens: 9000, completionTokens: 3446, tokensPerSecond: 187.6, readTokensPerSecond: 0, seconds: 21 },
+    });
+
+    vi.stubEnv("PLANNING_ENGINE", "server");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const lmStudio = await loadService();
+    expect(await lmStudio.getLlmThroughput()).toEqual({ engine: "server", activity: null, last: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("ends WanGP's engine and empties LM Studio before generation", async () => {
     const fake = fakeRuntimes(["vision-model"]);
     const { unloadPlanningModelForGeneration } = await loadService();

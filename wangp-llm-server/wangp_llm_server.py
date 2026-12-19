@@ -44,6 +44,12 @@ class ServerState:
         self.load_seconds = 0.0
         self.last_used = time.monotonic()
         self.busy = 0
+        # The completion in progress (for a live tokens-per-second display) and the one before it.
+        self.activity: dict | None = None
+        self.activity_started = 0.0
+        self.last: dict | None = None
+        # The first completion after loading also captures CUDA graphs and moves experts into VRAM.
+        self.completed = 0
         self.lock = threading.Lock()
         # One worker thread owns the engine: it loads and generates on the same thread, one request at a time.
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wangp-llm-engine")
@@ -51,9 +57,18 @@ class ServerState:
 
     def health(self) -> dict:
         with self.lock:
+            activity = None
+            if self.activity is not None:
+                activity = {**self.activity, "seconds": round(time.monotonic() - self.activity_started, 1)}
             return {"state": self.state, "model": self.model, "error": self.error, "pid": os.getpid(),
                     "loadSeconds": round(self.load_seconds, 1), "busy": self.busy > 0,
-                    "idleSeconds": round(time.monotonic() - self.last_used, 1)}
+                    "idleSeconds": round(time.monotonic() - self.last_used, 1),
+                    "activity": activity, "last": self.last}
+
+    def progress(self, update: dict) -> None:
+        with self.lock:
+            if self.activity is not None:
+                self.activity.update(update)
 
 
 def load_engine(state: ServerState) -> None:
@@ -158,7 +173,7 @@ def make_handler(state: ServerState):
             with state.lock:
                 state.busy += 1
             try:
-                result = state.worker.submit(state.engine.generate, request).result()
+                result = state.worker.submit(run_completion, state, request).result()
             except Exception as error:  # noqa: BLE001
                 traceback.print_exc()
                 self._error(500, f"Generation failed: {type(error).__name__}: {error}", code="server_error")
@@ -173,6 +188,26 @@ def make_handler(state: ServerState):
                                                          prompt_tokens=result["prompt_tokens"], completion_tokens=result["completion_tokens"]))
 
     return Handler
+
+
+def run_completion(state: ServerState, request: protocol.ChatRequest) -> dict:
+    """On the engine thread: one completion, with its progress published for /health while it runs."""
+    with state.lock:
+        state.activity = {"phase": "reading", "promptTokens": 0, "completionTokens": 0, "maxTokens": request.max_tokens,
+                          "tokensPerSecond": 0.0, "readSeconds": 0.0, "warmingUp": state.completed == 0}
+        state.activity_started = time.monotonic()
+    try:
+        result = state.engine.generate(request, on_progress=state.progress)
+    finally:
+        with state.lock:
+            state.activity = None
+    with state.lock:
+        state.completed += 1
+        state.last = {"promptTokens": result["prompt_tokens"], "completionTokens": result["completion_tokens"],
+                      "tokensPerSecond": round(result["tokens_per_second"], 1),
+                      "readTokensPerSecond": round(result.get("read_tokens_per_second", 0.0)),
+                      "seconds": round(result["seconds"], 1), "finishedAt": time.time()}
+    return result
 
 
 def shutdown(reason: str) -> None:

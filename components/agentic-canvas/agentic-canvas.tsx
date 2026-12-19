@@ -8,6 +8,7 @@ import { AsyncStatus } from "@/components/shared/async-status";
 import { RunError } from "@/components/shared/run-error";
 import { useLoadEffect } from "@/components/shared/use-load-effect";
 import { ExecutionBadge } from "@/components/shared/execution-badge";
+import { LlmThroughputMeter } from "@/components/shared/llm-throughput-meter";
 import { latestExecution } from "@/lib/schemas/provenance";
 import { planOn, planSpecFor } from "@/lib/agents/plan-fields";
 import { isContinuousTake } from "@/lib/agents/continuity";
@@ -663,13 +664,16 @@ export function AgenticCanvas({
                   <ExecutionBadge execution={latestExecution(record.executions, agent.artifactKey)} />
                 </p>
               ) : null}
-              <button
-                onClick={() => run(agent)}
-                disabled={busy}
-                className="mt-3 rounded-md border border-white/10 px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
-              >
-                {activeKey === agent.key ? "Running…" : status === "ready" ? "Regenerate" : "Generate"}
-              </button>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  onClick={() => run(agent)}
+                  disabled={busy}
+                  className="rounded-md border border-white/10 px-3 py-1.5 text-sm hover:border-accent disabled:opacity-50"
+                >
+                  {activeKey === agent.key ? "Running…" : status === "ready" ? "Regenerate" : "Generate"}
+                </button>
+                <LlmThroughputMeter active={activeKey === agent.key} />
+              </div>
               {/* Nothing to read until the agent has produced something. */}
               {spec && plan ? (
                 <PlanPanel
