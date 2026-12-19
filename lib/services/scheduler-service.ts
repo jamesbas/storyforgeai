@@ -742,11 +742,15 @@ async function prepareStoryboard(itemId: string): Promise<string | null> {
     });
   }
 
-  if (config.llmRuntime.enabled) {
+  if (config.llmRuntime.enabled || config.wangpLlm.enabled) {
     setPhase("loading_planning_model");
     try {
       const status = await getLlmRuntimeStatus();
-      if (!status.configuredModelLoaded) {
+      // WanGP's engine can be enabled while planning still goes to an
+      // uncontrolled server; there is nothing to load then.
+      if (status.enabled === false) {
+        preparation.planningModelLoaded = null;
+      } else if (!status.configuredModelLoaded) {
         await loadPlanningModel();
         preparation.planningModelLoaded = true;
       } else {

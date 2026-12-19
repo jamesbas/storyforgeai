@@ -226,6 +226,44 @@ export const config = {
      */
     unloadBeforeBatch: bool(process.env.LLM_UNLOAD_BEFORE_BATCH, true),
   },
+  /**
+   * WanGP's own language-model engine as the planning model.
+   *
+   * WanGP runs its Deepy / prompt-enhancer models on a harness tuned for one
+   * consumer GPU — experts by usage in VRAM, the rest streamed — which writes
+   * several times faster than LM Studio for the same weights. It has no API of
+   * its own, so `wangp-llm-server/` wraps it in an OpenAI-compatible one, and
+   * StoryForgeAI starts that process when planning needs it and ends it to hand
+   * the GPU back before a render.
+   *
+   * Enabled here, it becomes a choice in Settings → AI planning models.
+   */
+  wangpLlm: {
+    enabled: bool(process.env.WANGP_LLM_ENABLED, false),
+    url: str(process.env.WANGP_LLM_URL, "http://127.0.0.1:7868"),
+    /** WanGP's app folder (holds wgp.py); the same default as the MCP launcher. */
+    appDir: str(process.env.WANGP_LLM_APP_DIR, str(process.env.WAN2GP_PATH, "C:\\pinokio\\api\\wan.git\\app")),
+    /** Empty finds the virtual-environment Python inside the app folder. */
+    python: str(process.env.WANGP_LLM_PYTHON, ""),
+    /** Empty means `<repo>/wangp-llm-server/wangp_llm_server.py`, resolved at call time. */
+    serverScript: str(process.env.WANGP_LLM_SERVER_SCRIPT, ""),
+    /** A local WanGP engine name, or `wangp` to follow WanGP's own setting. */
+    engine: str(process.env.WANGP_LLM_ENGINE, "qwen4_35b_a3b"),
+    /** Empty uses WanGP's prompt_enhancer_quantization, which belongs to its own engine choice. */
+    quantization: str(process.env.WANGP_LLM_QUANTIZATION, "gguf_iq4_xs"),
+    /** Thinking costs time on every call; the agents were tuned with it off. */
+    thinking: bool(process.env.WANGP_LLM_THINKING, false),
+    /** Ceiling on any call's max_tokens. The engine sizes its KV cache from it. */
+    maxTokens: int(process.env.WANGP_LLM_MAX_TOKENS, 16_384),
+    /** The server exits after this long unused, so a forgotten model cannot hold the GPU. 0 never. */
+    idleExitSeconds: int(process.env.WANGP_LLM_IDLE_EXIT_SECONDS, 1200),
+    /** Loading reads ~20 GB from disk; a cold first load can take minutes. */
+    startTimeoutMs: int(process.env.WANGP_LLM_START_TIMEOUT_MS, 600_000),
+    /** Empty means `storyforge-wangp-llm.log` in the system temp folder. */
+    logPath: str(process.env.WANGP_LLM_LOG, ""),
+  },
+  /** `server` (OPENAI_BASE_URL / OpenAI) or `wangp`; Settings can override it. */
+  planningEngine: str(process.env.PLANNING_ENGINE, "server") === "wangp" ? ("wangp" as const) : ("server" as const),
   media: {
     /**
      * Render the end frame with the start frame as a reference image.

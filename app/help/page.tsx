@@ -776,6 +776,26 @@ export default function HelpPage() {
             <code>OPENAI_BASE_URL</code>, and it drives LM Studio through its <code>lms</code> CLI,
             which the LM Studio installer puts on your PATH.
           </p>
+
+          <h3 className={h3}>WanGP&apos;s engine as the planning model</h3>
+          <p className={p}>
+            WanGP runs its own language models (the ones behind Deepy and its prompt enhancer) on a
+            harness tuned for one consumer GPU, and on a 16 GB card it writes several times faster than
+            LM Studio running the same weights. With <code>WANGP_LLM_ENABLED=true</code>,{" "}
+            <strong>Settings → AI planning models → Planning engine</strong> can send planning calls
+            there instead. StoryForgeAI starts the small server in <code>wangp-llm-server</code> with
+            WanGP&apos;s own Python the first time planning needs it (the first load takes about half
+            a minute, the first answer a little longer while it warms up), and ends it before every
+            render, which is what returns all of its memory. The panel above then reads{" "}
+            <strong>Planning model (WanGP engine)</strong> and its buttons start and end that server.
+          </p>
+          <p className={p}>
+            Every stage uses the one model the engine serves, and it does not read images, so the
+            vision model is not used while it is selected: QC grades prompt text and reference images
+            are not described. It cannot hold answers to a schema the way LM Studio can, so a call
+            that comes back in the wrong shape falls back to the built-in builder and says so, as with
+            any model.
+          </p>
         </section>
 
         {/* 4. Character library */}

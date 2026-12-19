@@ -6,7 +6,8 @@ consumes and produces, how artifacts flow between them, and where the hand-offs 
 media generation, audio, and assembly happen.
 
 - **Style:** modular monolith — a single Next.js App Router deployable, plus
-  optional sidecars (WanGP MCP server, Deepy, ffmpeg, PostgreSQL).
+  optional sidecars (WanGP MCP server, the WanGP LLM server, Deepy, ffmpeg,
+  PostgreSQL).
 - **Guiding principle:** every external integration sits behind a feature flag and
   a swappable interface. The app boots and runs a complete pipeline with an empty
   environment; real systems are attached by configuration, not by rewriting logic.
@@ -39,6 +40,7 @@ flowchart TB
 
     subgraph sidecars["External systems — all optional, flag-gated"]
         llm["OpenAI-compatible LLM<br/>OpenAI · LM Studio · Ollama"]
+        wllm["WanGP LLM server<br/>wangp-llm-server/ · WanGP's own LLM engine"]
         wangp["WanGP MCP server<br/>image / video / audio models"]
         deepy["Deepy media assistant"]
         ffmpeg["ffmpeg / ffprobe"]
@@ -49,6 +51,8 @@ flowchart TB
     svc --> agents
     svc --> data
     agents -.->|AI_PLANNING_ENABLED| llm
+    agents -.->|"WANGP_LLM_ENABLED<br/>+ Planning engine"| wllm
+    wllm -. "imports WanGP's modules,<br/>shares its weights" .-> wangp
     svc -.->|WANGP_MCP_ENABLED| wangp
     svc -.->|DEEPY_ASSIST_ENABLED| deepy
     svc -.->|FFMPEG_ENABLED| ffmpeg
@@ -56,13 +60,15 @@ flowchart TB
     data -. "scaffolded, not wired" .-> pg
 
     classDef opt stroke-dasharray: 5 5;
-    class llm,wangp,deepy,ffmpeg,pg opt;
+    class llm,wllm,wangp,deepy,ffmpeg,pg opt;
 ```
 
 Dashed edges are **off by default**. Each is replaced by an in-process
 deterministic mock so the whole product is exercisable with zero dependencies.
 Project state is written to the local filesystem as JSON, alongside the rendered
-media — see [§7.1](#71-where-data-actually-lives).
+media — see [§7.1](#71-where-data-actually-lives). Planning goes to one of two
+runtimes: an OpenAI-compatible server, or WanGP's own language-model engine run
+in a process of its own — see [§3.5a](#35a-where-planning-runs-an-openai-compatible-server-or-wangps-engine).
 
 ---
 
@@ -87,6 +93,7 @@ flowchart TD
         asvcAudio["audio-service<br/>music / SFX cues"]
         asvc["assembly-service<br/>rough cut, final cut, exports"]
         wsvc["wangp-service<br/>manifests + job queue"]
+        lsvc["llm-runtime-service · wangp-llm-service<br/>planning runtime load / unload"]
     end
 
     subgraph CORE["Domain & adapters — lib/"]
@@ -116,6 +123,8 @@ flowchart TD
     asvc --> repo
     asvc --> exp
     wsvc --> wangp
+    msvc --> lsvc
+    provider --> lsvc
     orch --> aglayer
     aglayer --> provider
     SVC --> schemas
@@ -142,6 +151,7 @@ flowchart LR
     root --> lib["lib/"]
     root --> prisma["prisma/"]
     root --> scripts["scripts/ (smoke, probes)"]
+    root --> wls["wangp-llm-server/ (Python sidecar)"]
     root --> tests["tests/ (Vitest)"]
     root --> e2e["e2e/ (Playwright)"]
 
@@ -522,7 +532,8 @@ flowchart TB
     the audience and tone, and the pinned model all do so as well, without being
     agents at all.
 14. **Planning calls are serialized against a local provider.** `getPlanningProvider()`
-    wraps every call in a process-wide promise chain when `OPENAI_BASE_URL` is set.
+    wraps every call in a process-wide promise chain when `OPENAI_BASE_URL` is set
+    or WanGP's engine is enabled.
     A local model serves one request at a time, so overlapping calls are slower at
     best and exhaust VRAM at worst — and the canvas previously disabled only the
     button that was clicked, so four agents could be started at once. Wrapping at
@@ -708,6 +719,131 @@ Notable design points:
   so a silent fallback is diagnosable rather than looking like success.
 - **The SDK is a guarded dynamic import**, so a missing `openai` package degrades
   to deterministic output instead of crashing the build.
+
+### 3.5a Where planning runs: an OpenAI-compatible server, or WanGP's engine
+
+The provider above speaks one protocol — OpenAI chat completions — to one of two
+runtimes, chosen per call:
+
+| | **Server** (default) | **WanGP engine** |
+|---|---|---|
+| What it is | `OPENAI_BASE_URL`: LM Studio, Ollama, llama.cpp, or OpenAI | WanGP's own LLM harness (the one behind Deepy and its prompt enhancer), wrapped by `wangp-llm-server/` |
+| Install | A separate app and its own copy of every model | Nothing beyond WanGP; reuses the weights WanGP already downloaded |
+| Speed (RTX 5070 Ti, Qwen4 35B-A3B IQ4_XS) | ~35 tok/s as configured, ~70 tuned | ~130–170 tok/s; prompt reading 5–6× faster |
+| Models | Any; one per stage | One, for every stage |
+| Images | Through the vision model | None — text only |
+| Structured output | `json_schema` (grammar-constrained) | `json_object`; answers still schema-validated |
+| Unload | `lms unload --all` | End the process |
+| Contract | A published API | WanGP's internal Python modules |
+
+**Why the speed differs.** LM Studio's llama.cpp places mixture-of-experts weights
+by whole layer, and every expert left on the CPU is computed there for every token.
+WanGP keeps the experts a model actually uses on the GPU *from every layer*, streams
+the rest from pinned RAM, and runs model-specific kernels with CUDA graphs and
+speculative decoding. On a 16 GB card that is the difference between a model that
+mostly runs from system RAM and one that mostly runs from VRAM.
+
+**Selection.** `planning-model-settings-service.getPlanningEngine()` resolves the
+saved `engine` (Settings → AI planning models → Planning engine), else
+`PLANNING_ENGINE`, and answers `wangp` only while `WANGP_LLM_ENABLED` is set —
+so a saved choice cannot strand planning on a machine where the engine was
+switched off. Like the model, it is read **per call**: switching applies to the next
+call of a running batch without a restart. With `wangp` selected the view reports
+the engine's single model for every stage and an empty vision model, so the
+existing "no vision model" paths (QC on prompt text, images dropped with
+`agent.llm.images_dropped`) apply unchanged.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant P as provider.generate
+    participant S as wangp-llm-service
+    participant W as wangp_llm_server.py<br/>(WanGP's Python)
+    participant E as WanGP engine<br/>(shared.prompt_enhancer)
+
+    A->>P: system, user, schema
+    P->>P: getPlanningEngine() = wangp
+    P->>S: startWangpLlm()
+    alt not running
+        S->>W: spawn detached --app --engine --quantization
+        W->>W: bind 127.0.0.1:7868 first
+        W->>E: prepare(): WanGP's CUDA/VRAM allocator startup
+        W->>E: load_prompt_enhancer_runtime + offload.profile(profile 0)
+        loop until ready / failed / timeout
+            S->>W: GET /health
+        end
+    end
+    P->>W: POST /v1/chat/completions (json_schema)
+    W-->>P: 400 response_format json_schema is not supported
+    P->>W: POST /v1/chat/completions (json_object)
+    W->>E: generate_messages([messages], thinking off)
+    W-->>P: choices[0].message.content, finish_reason, usage
+    P->>P: extractJsonObject → schema.safeParse
+```
+
+**The server** (`wangp-llm-server/`, Python standard library only on top of WanGP):
+
+- `protocol.py` — the OpenAI contract, importable without WanGP or torch, which is
+  what the unit tests exercise. Merges system/developer messages into the single
+  leading system message Qwen's chat template accepts; maps `json_object` to an
+  instruction; refuses `json_schema`, images, streaming and tools with a 400 whose
+  wording the provider's format ladder recognises; caps `max_tokens`; maps the
+  decoder's `max_tokens` / `thought_budget_exhausted` / `context_limit` stop
+  reasons to `finish_reason: "length"` so truncation is reported as truncation.
+- `engine.py` — the one file that touches WanGP internals. It reproduces
+  `wgp.ensure_prompt_enhancer_loaded`: `apply_startup_settings` before CUDA
+  initialises (WanGP's VRAM allocator — without it the same model measured 28
+  tok/s instead of 138), checkpoint paths and KV-cache quantization from
+  `wgp_config.json`, `load_prompt_enhancer_runtime`, then `offload.profile` with the
+  kwargs `wgp.init_pipe` gives an LLM on MMGP's engine.
+- `wangp_llm_server.py` — `ThreadingHTTPServer` with one engine thread that loads
+  and generates, so requests run one at a time on the thread that owns the CUDA
+  context. Binds the port before loading, so a second copy fails in milliseconds
+  rather than after reading 20 GB; `/health` reports `loading` / `ready` / `failed`
+  with the Python error. Exits after `WANGP_LLM_IDLE_EXIT_SECONDS` unused.
+
+**Lifecycle** (`lib/services/wangp-llm-service.ts`). The process is spawned
+**detached** with WanGP's virtual-environment Python, logging to
+`%TEMP%\storyforge-wangp-llm.log`, so restarting StoryForgeAI neither kills nor
+orphans a loaded model — the next status call simply finds it on its port.
+Concurrent callers share one start. **Unloading is process exit**: MMGP holds
+experts in VRAM and more in pinned RAM through its own allocators, and only ending
+the process returns all of it (measured: 14.6 GB in use back to the 1.5 GB idle
+baseline in about a second). `stopWangpLlm()` posts `/shutdown` and then waits on
+the **pid**, not the port, because a server that has stopped answering may still
+hold the card; it throws rather than report a GPU it cannot confirm is free.
+
+**GPU hand-off** (`llm-runtime-service.ts`). The two runtimes are treated as one
+resource:
+
+- `unloadPlanningModelForGeneration()` — called before every live render and batch —
+  ends WanGP's engine *and* empties LM Studio, whichever is selected, since
+  switching engines can leave the other holding memory.
+- `loadPlanningModel()` empties the other runtime first: two planning models do not
+  fit beside each other on one card.
+- `getLlmRuntimeStatus()` describes the selected runtime (`engine`, and for WanGP
+  `state` and `detail`), which drives the Storyboard panel and the Scheduler's
+  `loading_planning_model` preparation step.
+
+**Security.** Loopback by default; every request must carry a loopback `Host` (or
+the configured bind host), which defeats DNS rebinding; POSTs must be
+`application/json`, which forces a CORS preflight the server never grants, so a web
+page cannot reach `/shutdown` or spend the GPU. The engine name and quantization
+reach the command line as an argument array with no shell, and are validated so
+that neither can be read as a flag.
+
+**The dependency risk, and where to look.** WanGP publishes no API for its LLM, so
+`engine.py` follows its code. A WanGP update that renames something it uses makes
+the load fail; the failure is contained — `/health` reports `failed` with the Python
+error, the Storyboard panel shows it, planning calls fall back to the deterministic
+builders with `request_failed`, and switching the engine back to LM Studio restores
+planning with no other change. After updating WanGP, compare `engine.py` with
+`wgp.ensure_prompt_enhancer_loaded`, `wgp.init_pipe` and
+`shared.prompt_enhancer.loader.load_prompt_enhancer_runtime`, then load once by
+hand with `wangp-llm-server\Start-WanGP-LLM-Server.cmd`. The engine ids
+(`qwen4_35b_a3b`, `qwen38_27b`, `inkling2_mini`, …) come from
+`shared.remote_llm.config.LOCAL_ENGINE_TO_ENHANCER_ID`; `WANGP_LLM_ENGINE=wangp`
+follows whichever engine WanGP's own settings name.
 
 ### 3.6 The story plan is written once and reused — which makes its failure structural
 
@@ -1507,6 +1643,11 @@ flowchart LR
 - **Restart.** `instrumentation.ts` calls `loadScheduleAtStartup()`: `running`
   becomes `paused`, the running item `interrupted`, and nothing is dispatched.
   An unparseable schedule file is quarantined and replaced by an empty one.
+- **Planning model.** Before a storyboard item the worker loads the selected
+  planning runtime (`loading_planning_model`) — LM Studio's model, or WanGP's
+  engine, which `loadPlanningModel()` starts after emptying LM Studio. Render items
+  unload both through the same `unloadPlanningModelForGeneration()` as a manual
+  render. See [§3.5a](#35a-where-planning-runs-an-openai-compatible-server-or-wangps-engine).
 
 ### 4.3 The prompt acceptance gate
 
@@ -2042,6 +2183,8 @@ flowchart LR
     cfg --> flags{"feature flags"}
 
     flags -->|AI_PLANNING_ENABLED| llm["getPlanningProvider()<br/>null ⇒ deterministic builders"]
+    flags -->|"WANGP_LLM_ENABLED · PLANNING_ENGINE"| wllm["planning engine<br/>server ↔ WanGP engine (wangp-llm-service)"]
+    llm --> wllm
     flags -->|WANGP_MCP_ENABLED| wangp["getWangpClient()<br/>MockWangpClient ↔ LiveWangpClient"]
     flags -->|FFMPEG_ENABLED| ff["getFfmpegRunner()<br/>Mock ↔ Native subprocess"]
     flags -->|DEEPY_ASSIST_ENABLED| dp["runDeepy()<br/>labelled simulation when off"]
@@ -2052,7 +2195,7 @@ flowchart LR
 
 | Interface | Default (mock) | Live path |
 |---|---|---|
-| `PlanningProvider` | deterministic builders | OpenAI-compatible chat completions |
+| `PlanningProvider` | deterministic builders | OpenAI-compatible chat completions — to `OPENAI_BASE_URL`/OpenAI, or to the WanGP LLM server it starts on demand |
 | `WangpClient` | `MockWangpClient` — completes in two polls | `LiveWangpClient` over MCP at `WANGP_MCP_URL` |
 | `FfmpegRunner` | `MockFfmpegRunner` | native `ffmpeg` / `ffprobe` subprocess |
 | `ProjectRepository` | `FileProjectRepository` — JSON under `config.dataDir` | `InMemoryProjectRepository` for `STORYFORGE_PERSISTENCE=memory`; Prisma/Postgres is scaffolded only, see [§7.1](#71-where-data-actually-lives) |
@@ -2093,6 +2236,7 @@ clone and of CI.
   `prompt.gate`), `wangp.*` (discovery, model selection, job lifecycle, steps and
   resolution resolution), `scene.*`, `scene_queue.*`, `canvas_queue.*`, `task.*`,
   `face_swap.*`, `lora.dropped`, `character.*`, `audio_cue.generated`,
+  `llm.runtime` and `llm.wangp` (planning-runtime load, unload, spawn, ready),
   `assembly.*` and `health.check`. The union type is the list; adding an event
   means adding it there, which is what keeps the taxonomy closed.
   Fire-and-forget; never throws into a request path.
@@ -2127,6 +2271,12 @@ Because every agent takes its provider as an argument and the orchestrator accep
 `PlanningProvider` — or `null` to assert deterministic parity. No test needs cloud
 credentials or a running WanGP server.
 
+The WanGP LLM server is covered on both sides without a GPU: its Python unit tests
+(`npm run test:wangp-llm`) drive the real HTTP handler with a fake engine, and the
+Vitest suites (`wangp-llm-service`, `llm-runtime`, `planning-model-settings`) stand
+up a fake server that answers as it does, including its `json_schema` refusal, with
+`spawn` and `process.kill` stubbed.
+
 ---
 
 ## 12. Deployment
@@ -2143,6 +2293,10 @@ flowchart TB
     appc -.->|"WANGP_MCP_URL"| wangp["WanGP MCP server<br/>host GPU"]
     appc -.->|"OPENAI_BASE_URL"| lm["Local LLM server"]
 ```
+
+WanGP's engine is not available to the container: StoryForgeAI starts it as a
+child process with WanGP's Python on the same host, so `WANGP_LLM_ENABLED` is for
+the native `npm start` / `run-storyforge-ai.bat` deployment.
 
 Multi-stage `Dockerfile` (`deps` → `builder` → `runner`) produces a self-contained
 Next.js standalone image running as a non-root user. Project state is JSON on

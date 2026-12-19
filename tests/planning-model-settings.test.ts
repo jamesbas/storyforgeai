@@ -100,6 +100,11 @@ describe("app-wide planning model settings", () => {
       visionModel: null,
       defaultVisionModel: "vision-planner",
       effectiveVisionModel: "vision-planner",
+      engine: null,
+      defaultEngine: "server",
+      effectiveEngine: "server",
+      wangpAvailable: false,
+      wangpModel: "wangp/qwen4_35b_a3b",
     });
     vi.stubEnv("OPENAI_MODEL", "");
     vi.resetModules();
@@ -167,6 +172,11 @@ describe("app-wide planning model settings", () => {
         visionModel: null,
         defaultVisionModel: "vision-planner",
         effectiveVisionModel: "vision-planner",
+        engine: null,
+        defaultEngine: "server",
+        effectiveEngine: "server",
+        wangpAvailable: false,
+        wangpModel: "wangp/qwen4_35b_a3b",
       },
       available: [],
       availableVision: [],
@@ -300,5 +310,80 @@ describe("planning model consumers", () => {
     expect(runLms).toHaveBeenLastCalledWith(
       "test-lms", ["load", DEFAULT_MODEL, "-y"], expect.any(Object),
     );
+  });
+});
+
+describe("WanGP's engine as the planning engine", () => {
+  const WANGP_MODEL = "wangp/qwen4_35b_a3b";
+
+  /** Answers as wangp_llm_server.py does: ready, and no json_schema. */
+  async function wangpServer() {
+    const requests: LlmRequest[] = [];
+    const server = createServer(async (req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/health") {
+        res.end(JSON.stringify({ state: "ready", model: WANGP_MODEL, pid: process.pid }));
+        return;
+      }
+      let raw = "";
+      for await (const chunk of req) raw += chunk.toString();
+      const body = JSON.parse(raw) as LlmRequest;
+      requests.push(body);
+      if (body.response_format?.type === "json_schema") {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: { message: "response_format json_schema is not supported" } }));
+        return;
+      }
+      res.end(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }] }));
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test server address");
+    vi.stubEnv("WANGP_LLM_URL", `http://127.0.0.1:${address.port}`);
+    vi.stubEnv("WANGP_LLM_ENABLED", "true");
+    return requests;
+  }
+
+  it("sends every stage to WanGP's engine once chosen, reads no images, and switches back", async () => {
+    const lmStudio = await endpoint();
+    const wangp = await wangpServer();
+    const service = await import("@/lib/services/planning-model-settings-service");
+    await service.savePlanningModelSettings({ model: MODEL_A, stages: { render_prompts: MODEL_B }, engine: "wangp" });
+    // A save from a client that does not know about engines keeps the choice.
+    await service.savePlanningModelSettings({ model: MODEL_A, stages: { render_prompts: MODEL_B } });
+    expect(await service.getPlanningModelSettings()).toMatchObject({
+      engine: "wangp",
+      effectiveEngine: "wangp",
+      wangpAvailable: true,
+      effectiveModel: WANGP_MODEL,
+      effectiveStages: { storyboard: WANGP_MODEL, agentic_canvas: WANGP_MODEL, render_prompts: WANGP_MODEL },
+      effectiveVisionModel: "",
+    });
+
+    const { getPlanningProvider } = await import("@/lib/agents/llm/provider");
+    const provider = getPlanningProvider()!;
+    const schema = z.object({ ok: z.boolean() });
+    expect(await provider.generate!("Prompt agent", "Write", schema, { systemPromptScope: "render_prompts" }))
+      .toMatchObject({ ok: true, provider: "wangp-engine", model: WANGP_MODEL, format: "json_object" });
+    expect(await provider.generate!("Vision agent", "Inspect", schema, { images: ["data:image/png;base64,test"] }))
+      .toMatchObject({ ok: true, model: WANGP_MODEL });
+    // The engine keeps no prompt cache between requests, so priming would only cost time.
+    await provider.prime!("Prompt agent", "Write", schema);
+
+    expect(wangp.map((request) => request.response_format?.type)).toEqual(["json_schema", "json_object", "json_object"]);
+    expect(wangp[2]?.messages[1]?.content).toBe("Inspect");
+    expect(lmStudio).toEqual([]);
+
+    await service.savePlanningModelSettings({ model: MODEL_A, engine: null });
+    expect(await provider.generate!("Prompt agent", "Write", schema))
+      .toMatchObject({ ok: true, provider: "openai-compatible", model: MODEL_A });
+    expect(lmStudio.map((request) => request.model)).toEqual([MODEL_A]);
+  });
+
+  it("will not save WanGP's engine as the choice when it is not enabled", async () => {
+    const service = await import("@/lib/services/planning-model-settings-service");
+    await expect(service.savePlanningModelSettings({ model: null, engine: "wangp" })).rejects.toThrow("not enabled");
+    expect(await service.getPlanningEngine()).toBe("server");
   });
 });

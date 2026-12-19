@@ -191,3 +191,91 @@ describe("LM Studio runtime status", () => {
     expect(status.reachable).toBe(false);
   });
 });
+
+describe("WanGP engine runtime", () => {
+  const WANGP = "http://127.0.0.1:7868";
+  let dataDir: string;
+
+  beforeEach(async () => {
+    const fs = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "storyforge-llm-runtime-"));
+    vi.stubEnv("STORYFORGE_DATA_DIR", dataDir);
+    vi.stubEnv("WANGP_LLM_ENABLED", "true");
+    vi.stubEnv("WANGP_LLM_URL", WANGP);
+    vi.stubEnv("PLANNING_ENGINE", "wangp");
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    const fs = await import("node:fs/promises");
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+
+  /** WanGP's server ready as pid 4242 until /shutdown, LM Studio holding `fake.lmStudio`. */
+  function fakeRuntimes(lmStudio: string[]) {
+    const fake = { seen: [] as string[], lmStudio, wangpUp: true };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      fake.seen.push(url);
+      if (url.startsWith(WANGP)) {
+        if (!fake.wangpUp) throw new Error("ECONNREFUSED");
+        if (url.endsWith("/shutdown")) {
+          fake.wangpUp = false;
+          return new Response(JSON.stringify({ state: "stopping" }));
+        }
+        return new Response(JSON.stringify({ state: "ready", model: "wangp/qwen4_35b_a3b", pid: 4242 }));
+      }
+      return new Response(JSON.stringify({ data: fake.lmStudio.map((id) => ({ id, state: "loaded" })) }));
+    }));
+    vi.spyOn(process, "kill").mockImplementation((() => {
+      if (fake.wangpUp) return true;
+      throw Object.assign(new Error("gone"), { code: "ESRCH" });
+    }) as typeof process.kill);
+    runLms.mockImplementation(async (_cli: string, args: string[]) => {
+      if (args[0] === "unload") fake.lmStudio = [];
+      return { stdout: "done", stderr: "" };
+    });
+    return fake;
+  }
+
+  it("reports WanGP's engine when it is the selected runtime", async () => {
+    fakeRuntimes([]);
+    const { getLlmRuntimeStatus } = await loadService();
+    expect(await getLlmRuntimeStatus()).toEqual({
+      engine: "wangp",
+      enabled: true,
+      reachable: true,
+      configuredModel: "wangp/qwen4_35b_a3b",
+      loadedModels: ["wangp/qwen4_35b_a3b"],
+      configuredModelLoaded: true,
+      state: "ready",
+    });
+  });
+
+  it("ends WanGP's engine and empties LM Studio before generation", async () => {
+    const fake = fakeRuntimes(["vision-model"]);
+    const { unloadPlanningModelForGeneration } = await loadService();
+
+    expect(await unloadPlanningModelForGeneration()).toEqual(["wangp/qwen4_35b_a3b", "vision-model"]);
+    expect(fake.seen).toContain(`${WANGP}/shutdown`);
+    expect(fake.wangpUp).toBe(false);
+    expect(fake.lmStudio).toEqual([]);
+  });
+
+  it("empties LM Studio before loading WanGP's engine, and ends WanGP's before loading LM Studio's", async () => {
+    const first = fakeRuntimes(["leftover-model"]);
+    const service = await loadService();
+    await service.loadPlanningModel();
+    expect(first.lmStudio).toEqual([]);
+    expect(first.wangpUp).toBe(true);
+
+    vi.stubEnv("PLANNING_ENGINE", "server");
+    const second = fakeRuntimes([]);
+    vi.resetModules();
+    const lmStudio = await import("@/lib/services/llm-runtime-service");
+    await lmStudio.loadPlanningModel();
+    expect(second.seen).toContain(`${WANGP}/shutdown`);
+    expect(runLms).toHaveBeenLastCalledWith(expect.any(String), ["load", MODEL, "-y"], expect.any(Object));
+  });
+});

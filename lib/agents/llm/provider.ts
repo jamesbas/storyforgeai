@@ -4,7 +4,8 @@ import { logEvent } from "@/lib/telemetry";
 import { withSchemaHint } from "@/lib/agents/llm/schema-hint";
 import { resolveSystemPrompt, type SystemPromptScope } from "@/lib/agents/llm/system-prompt";
 import type { FailureReason } from "@/lib/schemas/provenance";
-import { getPlanningModel, getVisionModel } from "@/lib/services/planning-model-settings-service";
+import { getPlanningEngine, getPlanningModel, getVisionModel } from "@/lib/services/planning-model-settings-service";
+import { startWangpLlm, wangpLlmBaseUrl } from "@/lib/services/wangp-llm-service";
 
 /**
  * The outcome of one generation, with the metadata provenance needs.
@@ -309,9 +310,19 @@ async function jsonSchemaFormat<T>(schema: ZodType<T>, name: string): Promise<Re
 }
 
 function createOpenAiProvider(): PlanningProvider {
-  const label = config.openai.baseUrl ? "openai-compatible" : "openai";
+  const serverLabel = config.openai.baseUrl ? "openai-compatible" : "openai";
+  const label = serverLabel;
 
-  const loadClient = async (): Promise<OpenAiClient | null> => {
+  /**
+   * Where this call goes. Read per call, like the model, so switching engines
+   * in Settings applies to the next call without a restart.
+   */
+  const endpoint = async (): Promise<{ wangp: boolean; label: string; baseURL?: string }> =>
+    (await getPlanningEngine()) === "wangp"
+      ? { wangp: true, label: "wangp-engine", baseURL: wangpLlmBaseUrl() }
+      : { wangp: false, label: serverLabel, ...(config.openai.baseUrl ? { baseURL: config.openai.baseUrl } : {}) };
+
+  const loadClient = async (baseURL?: string): Promise<OpenAiClient | null> => {
     const specifier = "openai";
     const imported = await import(/* webpackIgnore: true */ specifier).catch(() => null);
     const mod = imported as { default?: OpenAiCtor; OpenAI?: OpenAiCtor } | null;
@@ -320,7 +331,7 @@ function createOpenAiProvider(): PlanningProvider {
     return new Ctor({
       // Local servers ignore the key but the SDK requires a non-empty value.
       apiKey: config.openai.apiKey || "local",
-      ...(config.openai.baseUrl ? { baseURL: config.openai.baseUrl } : {}),
+      ...(baseURL ? { baseURL } : {}),
       timeout: config.openai.timeoutMs,
       maxRetries: 1,
     });
@@ -346,7 +357,11 @@ function createOpenAiProvider(): PlanningProvider {
     if (!config.openai.baseUrl || !config.openai.primePromptCache) return;
     const startedAt = Date.now();
     try {
-      const client = await loadClient();
+      const target = await endpoint();
+      // WanGP's engine resets its context on every request, so a primed prefix
+      // would only cost an extra prompt read.
+      if (target.wangp) return;
+      const client = await loadClient(target.baseURL);
       if (!client) return;
       const model = await getPlanningModel(options.systemPromptScope);
       const unsupported = unsupportedFormats(model);
@@ -389,6 +404,7 @@ function createOpenAiProvider(): PlanningProvider {
   ): Promise<ProviderResult<T>> => {
     let model: string | undefined;
     let usedFormat: string | undefined;
+    let label = serverLabel;
     const fail = (
       reason: FailureReason,
       detail?: string,
@@ -399,7 +415,15 @@ function createOpenAiProvider(): PlanningProvider {
     };
 
     try {
-      const client = await loadClient();
+      const target = await endpoint();
+      label = target.label;
+      if (!target.wangp && !config.openai.apiKey && !config.openai.baseUrl) {
+        return fail("request_failed", "No planning server is configured: set OPENAI_BASE_URL, or choose WanGP's engine in Settings.");
+      }
+      // A local server loads a model on its first request; WanGP's engine has to
+      // be started, so this does the same for it.
+      if (target.wangp) await startWangpLlm();
+      const client = await loadClient(target.baseURL);
       if (!client) return fail("sdk_missing");
 
         // A vision model is a separate deployment, so images decide the model.
@@ -606,7 +630,7 @@ const planningQueue = globalThis as unknown as { __storyforgePlanningQueue?: Pro
 
 /** Exported for tests: the serialization is invisible when it regresses. */
 export function enqueuePlanning<T>(task: () => Promise<T>): Promise<T> {
-  if (!config.openai.baseUrl) return task();
+  if (!config.openai.baseUrl && !config.wangpLlm.enabled) return task();
   const previous = planningQueue.__storyforgePlanningQueue ?? Promise.resolve();
   // Swallow a predecessor's failure so one bad call cannot poison the chain.
   const run = previous.catch(() => undefined).then(task);
@@ -624,7 +648,8 @@ export function enqueuePlanning<T>(task: () => Promise<T>): Promise<T> {
  */
 export function getPlanningProvider(): PlanningProvider | null {
   if (!config.flags.aiPlanning) return null;
-  if (!config.openai.apiKey && !config.openai.baseUrl) return null;
+  // WanGP's engine is local and needs neither a key nor OPENAI_BASE_URL.
+  if (!config.openai.apiKey && !config.openai.baseUrl && !config.wangpLlm.enabled) return null;
 
   const provider = createOpenAiProvider();
   return {

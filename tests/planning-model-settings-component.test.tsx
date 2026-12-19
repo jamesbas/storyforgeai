@@ -223,4 +223,30 @@ describe("PlanningModelSettingsForm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Settings unavailable");
     expect(screen.queryByLabelText("Planning model")).not.toBeInTheDocument();
   });
+
+  describe("planning engine", () => {
+    const withWangp = {
+      ...settings, engine: null, defaultEngine: "server", effectiveEngine: "server",
+      wangpAvailable: true, wangpModel: "wangp/qwen4_35b_a3b",
+    };
+
+    it("is offered only when WanGP's engine is enabled", async () => {
+      await openForm();
+      expect(screen.queryByRole("combobox", { name: "Planning engine" })).not.toBeInTheDocument();
+    });
+
+    it("saves the engine picked and says the model choices then wait for LM Studio", async () => {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(response({ settings: withWangp, available: [] }))
+        .mockResolvedValueOnce(response({ settings: { ...withWangp, engine: "wangp", effectiveEngine: "wangp" } }));
+      await openForm();
+      expect(screen.queryByTestId("planning-engine-wangp")).not.toBeInTheDocument();
+
+      await userEvent.selectOptions(picker("Planning engine"), "wangp");
+      expect(screen.getByTestId("planning-engine-wangp")).toHaveTextContent("every stage uses wangp/qwen4_35b_a3b");
+      await userEvent.click(screen.getByRole("button", { name: "Save models" }));
+      expect(JSON.parse(vi.mocked(fetch).mock.calls[1]![1]!.body as string).engine).toBe("wangp");
+      expect(picker("Planning engine")).toHaveValue("wangp");
+    });
+  });
 });

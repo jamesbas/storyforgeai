@@ -1,31 +1,54 @@
 import { config } from "@/lib/config";
+import { ValidationError } from "@/lib/errors";
 import { planningModelSettingsStore } from "@/lib/db/planning-model-settings-store";
 import {
   PLANNING_STAGES,
   updatePlanningModelSettingsSchema,
+  type PlanningEngine,
   type PlanningModelSettings,
   type PlanningModelSettingsView,
   type PlanningStage,
 } from "@/lib/schemas/planning-model-settings";
+import { wangpLlmModelId } from "@/lib/services/wangp-llm-service";
 
 function view(settings: PlanningModelSettings): PlanningModelSettingsView {
-  const effectiveModel = settings.model ?? config.openai.model;
+  const chosenEngine = settings.engine ?? config.planningEngine;
+  const effectiveEngine: PlanningEngine =
+    chosenEngine === "wangp" && config.wangpLlm.enabled ? "wangp" : "server";
+  const wangpModel = wangpLlmModelId();
+  // WanGP's engine serves one model, so it answers every stage.
+  const effectiveModel = effectiveEngine === "wangp" ? wangpModel : (settings.model ?? config.openai.model);
   const defaultVisionModel = config.openai.visionModel ?? "";
   return {
     ...settings,
     visionModel: settings.visionModel ?? null,
+    engine: settings.engine ?? null,
     defaultModel: config.openai.model,
     effectiveModel,
     effectiveStages: Object.fromEntries(
-      PLANNING_STAGES.map((stage) => [stage, settings.stages[stage] ?? effectiveModel]),
+      PLANNING_STAGES.map((stage) => [
+        stage,
+        effectiveEngine === "wangp" ? wangpModel : (settings.stages[stage] ?? effectiveModel),
+      ]),
     ) as Record<PlanningStage, string>,
     defaultVisionModel,
-    effectiveVisionModel: settings.visionModel ?? defaultVisionModel,
+    // The WanGP server is text-only: with it chosen, images are not read at all
+    // rather than sent to a second model competing for the same GPU.
+    effectiveVisionModel: effectiveEngine === "wangp" ? "" : (settings.visionModel ?? defaultVisionModel),
+    defaultEngine: config.planningEngine,
+    effectiveEngine,
+    wangpAvailable: config.wangpLlm.enabled,
+    wangpModel,
   };
 }
 
 export async function getPlanningModelSettings(): Promise<PlanningModelSettingsView> {
   return view(await planningModelSettingsStore.get());
+}
+
+/** Where planning calls go: an OpenAI-compatible server, or WanGP's engine. */
+export async function getPlanningEngine(): Promise<PlanningEngine> {
+  return (await getPlanningModelSettings()).effectiveEngine;
 }
 
 /**
@@ -45,12 +68,16 @@ export async function getVisionModel(): Promise<string> {
 
 export async function savePlanningModelSettings(raw: unknown): Promise<PlanningModelSettingsView> {
   const input = updatePlanningModelSettingsSchema.parse(raw);
+  if (input.engine === "wangp" && !config.wangpLlm.enabled) {
+    throw new ValidationError("WanGP's engine is not enabled. Set WANGP_LLM_ENABLED=true and restart.");
+  }
   return view(
     await planningModelSettingsStore.update((current) => ({
       version: 2,
       model: input.model,
       stages: { ...current.stages, ...input.stages },
       visionModel: input.visionModel === undefined ? (current.visionModel ?? null) : input.visionModel,
+      engine: input.engine === undefined ? (current.engine ?? null) : input.engine,
     })),
   );
 }

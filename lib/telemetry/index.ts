@@ -53,6 +53,7 @@ export type TelemetryEvent =
   | "task.drain_skipped"
   | "scene_queue.skipped_existing"
   | "llm.runtime"
+  | "llm.wangp"
   | "wangp.discovery"
   | "agent.segment_gap_filled"
   | "agent.arc_climax_early"

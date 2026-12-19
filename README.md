@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.32** | 2026-12-18 | **Planning can run on WanGP's own language-model engine, several times faster than LM Studio on one GPU.** WanGP runs the models behind Deepy on a harness built for a single consumer card; measured with Qwen4 35B-A3B on a 16 GB card, it wrote about 140 to 170 tokens a second against LM Studio's 35 to 70. With `WANGP_LLM_ENABLED=true`, **Settings, AI planning models** gains **Planning engine**. Choose **WanGP engine** and every planning call goes to it, through a small server StoryForgeAI starts with WanGP's own Python when planning needs it and ends before every render, so the card is fully free again. The Storyboard's planning-model panel shows the engine's state, and **Load for planning** and **Unload to free GPU** start and end it. It needs no separate LM Studio install and no second copy of a model WanGP has already downloaded. The engine is text only, so nothing reads images while it is selected. LM Studio stays the default. |
 | **3.31** | 2026-12-15 | **A frame that came out wrong from a correct prompt can be re-rendered in one click, keyframe reruns can re-render failing frames, and long Krea prompts can be shortened again.** **Preview fix** on a finding about a rendered frame asked the model to change a prompt that was already right, then said the text might already resolve it and to check again, which only looked at the same picture. Such a finding now offers **Re-render on a new seed**, which takes a new seed and queues that scene's keyframes to be checked again, and the fix says plainly that the picture needs re-rendering. **Check and re-render once** now also covers a keyframe rerun of selected scenes: failing scenes are rendered again together on new seeds, checked again together, and each keeps whichever version has fewer problems, with the next scene following a replaced end frame; a scene that goes back is restored exactly. The keyframe check's action question now looks only at the scene's key action, not at where a hand rests or a head turns. A trim now keeps just the first sentence carrying each requirement; it had kept every sentence naming the car, seat or lot, which in a story set in a car left almost nothing it could shorten. |
 | **3.30** | 2026-12-14 | **The Krea prompt length limit can be raised.** Since 3.26, Krea 2 image prompts stop at 350 words, about what Krea reads of a prompt sent without reference photos before it silently drops the rest, and no other setting could raise that. **Settings, Prompt length limits** now has **Krea 2 image words**: leave it empty to keep 350, or set a higher number to try longer Krea prompts, up to 600. The other limits still apply beneath it, and other image models ignore it. Rewrite prompts to use a new value. |
 | **3.29** | 2026-12-14 | **Keyframes are checked after a run renders them, not between renders.** In 3.28 a batch checked each scene's keyframes straight after rendering them. Where WanGP and the vision model share one GPU, every switch between them reloads a model, so that cost two model loads for every scene. A full generation batch now renders every keyframe first, checks them all back to back, and only then applies the face swap and renders the clips, so a wrong frame is still never animated. With **Check and re-render once**, the failing frames are rendered again together and checked again together; a kept end frame is carried into the next scene, and an end frame edited from it follows. Keyframes you render for selected scenes, one scene, or a single preview are checked once that run finishes, through the Scene check queue, and are only flagged. The progress bar shows **Checking keyframes** while it runs, and the setting is now called **Check keyframes after they render**. |
 | **3.28** | 2026-12-14 | **Keyframes can be checked as they render, and rendered once more when they come out wrong.** A correct prompt can still render someone in the wrong seat, one person twice, or the wrong place, and nothing looked at the picture until you did. The new **Check keyframes** looks at a scene's rendered keyframes with the vision model and asks five things: is everyone in their seat or position (judged from the vehicle, not the side of the picture), are exactly the expected people in frame, is it the right place, are the clothes right, and is the scene's action shown. Run it from a scene's **Scene check** panel or for selected scenes. With **Check keyframes as they render** (Project, Settings, Scene check), a batch, a scene's generation and a keyframe rerun run it on each scene before its clip and before its end frame is carried into the next scene. **Check and flag** records what is wrong and carries on; **Check and re-render once** also renders a failing frame again on a new seed and keeps whichever has fewer problems. It is on, as Check and flag, by default only for a project with approved concept requirements; other projects render exactly as before. A check that cannot run never stops a batch. Each check is one vision call per scene, and where WanGP and the vision model share a GPU the model is reloaded for every scene. |
-| **3.27** | 2026-12-14 | **Scene check, QC and Refine with feedback now read your approved requirements.** A Scene check compared a scene's prompts only with its card, and a card can already have lost something your concept asked for, so a scene that moved a couple out of their car passed. Once requirements are approved, Scene check is given the ones that apply to the scene and told they outrank the card, and it reports a prompt or card that leaves one out or contradicts it under a new **concept** category; a finding that quotes a requirement is kept rather than discarded. Its quick rules now include the written-prompt check from 3.26, and **Fix** on a missing car, place or seat adds the sentence that states it, ahead of the cast and wardrobe text, without a model call. QC's verdict after a batch and **Refine with feedback** are given the same requirements, and a feedback preview made before the requirements changed can no longer be applied after. A project without approved requirements is reviewed exactly as before and its existing Scene check results stay current; a project with them shows its checks as out of date until they are run again. |
 
 ---
 
@@ -181,7 +181,11 @@ recent updates are kept below — every release ever made is in
 - npm 10+
 
 LM Studio is optional and is needed only for live AI planning; demo mode uses the
-deterministic agents. For live planning, install LM Studio (or another compatible
+deterministic agents. If you already run WanGP, you may not need LM Studio at all:
+planning can run on WanGP's own language-model engine, using models WanGP has
+already downloaded and several times faster on a single consumer GPU — see
+[WanGP's engine as the planning model](#wangps-engine-as-the-planning-model).
+Otherwise, for live planning, install LM Studio (or another compatible
 OpenAI-style local server) and load an instruction-tuned model that can reliably
 produce structured JSON. There is no fixed GPU or VRAM minimum: the machine needs
 enough combined VRAM/RAM for the chosen model, quantization, and context window.
@@ -262,6 +266,7 @@ The About page always shows which flags are currently enabled.
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint flat config (`eslint .`) |
 | `npm test` | Vitest unit + integration + component |
+| `npm run test:wangp-llm` | Unit tests of the WanGP LLM server (Python, no GPU needed) |
 | `npm run test:e2e` | Playwright E2E (boots its own dev server on 3100) |
 | `npm run smoke` | `tsx` full-pipeline smoke (create → storyboard → media → assemble) |
 | `npm run storyboard:health` | Report where a project's prompts came from — model, hybrid or fallback — and which scenes carry gate codes |
@@ -307,6 +312,7 @@ nothing and every clip would otherwise be a black rectangle.
 |---|---|
 | App (dev &amp; production) | **3200** |
 | E2E test server | 3100 |
+| WanGP LLM server (`WANGP_LLM_URL`, loopback) | 7868 |
 | PostgreSQL (docker-compose) | 5432 |
 
 To use a different port for a one-off run, invoke Next directly:
@@ -374,6 +380,7 @@ lib/
   telemetry/            # Structured JSON logging
 prisma/                 # schema.prisma + seed
 scripts/                # smoke script
+wangp-llm-server/       # Python sidecar: WanGP's LLM engine behind an OpenAI-compatible API
 tests/                  # Vitest suites
 e2e/                    # Playwright specs
 public/screenshots/     # Screenshots used by this README, docs/, and the Help page
@@ -382,7 +389,8 @@ Dockerfile, docker-compose.yml
 ```
 
 See [architecture.md](docs/architecture.md) — the single architecture reference,
-covering the agent roster and interconnections, prompt precedence, LoRA and
+covering the agent roster and interconnections, where planning runs (LM Studio or
+WanGP's engine), prompt precedence, LoRA and
 character-identity conditioning, the face-swap pipeline, the continuity seam, the
 data model, the API surface, and the flag/mock strategy.
 
@@ -861,9 +869,74 @@ scene continuity.
 **Planning calls are serialized against a local server.** LM Studio and its peers
 serve one request at a time, so overlapping structured-output calls are slower at
 best and exhaust VRAM at worst — and a storyboard issues `4 + 2N` of them. Every
-call goes through one chain whenever `OPENAI_BASE_URL` is set, which also covers
-the Agentic Canvas firing several agents and a second browser tab. Hosted APIs
-have no such limit and are left to run in parallel.
+call goes through one chain whenever `OPENAI_BASE_URL` is set or WanGP's engine is
+enabled, which also covers the Agentic Canvas firing several agents and a second
+browser tab. Hosted APIs have no such limit and are left to run in parallel.
+
+### WanGP's engine as the planning model
+
+WanGP runs its own language models — the ones behind Deepy and its prompt
+enhancer — on a harness built for one consumer GPU: the experts a mixture-of-experts
+model actually uses stay in VRAM, the rest stream from pinned RAM, on kernels
+written for the model. Measured on an RTX 5070 Ti (16 GB) with Qwen4 35B-A3B
+IQ4_XS, it wrote about 140–170 tokens a second against LM Studio's 35 (about 70
+after tuning LM Studio's offload settings), and read long prompts five to six times
+faster. WanGP has no API for it, so `wangp-llm-server/` puts an OpenAI-compatible
+one in front of it.
+
+It also simplifies the setup. WanGP is already required for rendering, so this
+path needs **no separate LM Studio install**, and it runs the weights WanGP has
+already downloaded for Deepy and its prompt enhancer instead of a **second copy of
+a 20–30 GB model** in LM Studio's own library. The trade-off is that it follows
+WanGP's internal code rather than a published API, so a WanGP update can break it
+until `wangp-llm-server/engine.py` is adjusted; switching **Planning engine** back
+to LM Studio is the fallback. How it is built is described in
+[architecture.md §3.5a](docs/architecture.md#35a-where-planning-runs-an-openai-compatible-server-or-wangps-engine).
+
+```
+AI_PLANNING_ENABLED=true
+WANGP_LLM_ENABLED=true
+# Optional; these are the defaults:
+WANGP_LLM_APP_DIR=C:\pinokio\api\wan.git\app   # WanGP's folder with wgp.py
+WANGP_LLM_ENGINE=qwen4_35b_a3b                   # or qwen38_27b, inkling2_mini, ...; "wangp" follows WanGP
+WANGP_LLM_QUANTIZATION=gguf_iq4_xs               # empty uses WanGP's prompt_enhancer_quantization
+WANGP_LLM_URL=http://127.0.0.1:7868
+```
+
+Then pick **WanGP engine** under **Settings → AI planning models → Planning engine**
+(or set `PLANNING_ENGINE=wangp` to make it the default). The model must already be
+downloaded — select it once in WanGP under *Configuration → Deepy / Prompt
+Enhancer*, or the first load downloads it.
+
+- **Starting and stopping.** StoryForgeAI starts the server with WanGP's own Python
+  the first time planning needs it, or when you press **Load for planning**, and
+  waits until the model is loaded — about 30 seconds from a warm disk; the first
+  answer takes another 20 while CUDA graphs are captured. **Unload to free GPU**,
+  and every render, end the process, because only process exit returns everything
+  it held (measured: 14.6 GB of VRAM back to the 1.5 GB idle baseline). LM Studio is
+  emptied before WanGP's engine loads and the other way round, and both are
+  emptied before a render, whichever engine is selected. The server also exits on
+  its own after 20 minutes unused (`WANGP_LLM_IDLE_EXIT_SECONDS`).
+- **One model, text only.** Every stage uses the engine's model, so the per-stage
+  choices apply only when LM Studio is selected. The server accepts no images, so
+  nothing reads images while it is selected: QC grades prompt text and reference
+  images are not described.
+- **No schema-constrained output.** The engine cannot hold decoding to a JSON
+  schema, so it refuses `json_schema` and the format ladder settles on
+  `json_object` after one refused call. Answers are still validated against the
+  schema; one in the wrong shape falls back like any other `schema_mismatch`.
+- **Thinking is off** (`WANGP_LLM_THINKING=true` turns it on) and `max_tokens` is
+  capped at `WANGP_LLM_MAX_TOKENS` (16384), which sizes the engine's KV cache.
+  Prompt-cache priming is skipped: the engine keeps no prompt cache between calls.
+- **It follows WanGP's code, not a published API.** The server loads the engine the
+  way `wgp.py` loads its prompt enhancer. If a WanGP update renames something it
+  uses, loading fails, the Storyboard panel shows the Python error, and the log at
+  `%TEMP%\storyforge-wangp-llm.log` (`WANGP_LLM_LOG`) has the traceback. Run
+  `wangp-llm-server\Start-WanGP-LLM-Server.cmd` to watch it load by hand.
+
+The server listens on loopback only, refuses requests whose `Host` is not this
+machine, and accepts only `application/json` posts, so a web page cannot drive it.
+`npm run test:wangp-llm` runs its unit tests without WanGP or a GPU.
 
 ### App-wide system prompts
 

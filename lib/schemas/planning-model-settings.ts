@@ -60,6 +60,23 @@ const stageModelsShape = {
   render_prompts: modelIdSchema.nullable(),
 };
 
+/**
+ * Where planning calls run.
+ *
+ * `server` is the OpenAI-compatible endpoint in OPENAI_BASE_URL (LM Studio,
+ * Ollama, llama.cpp) or OpenAI itself. `wangp` is WanGP's own engine, run by
+ * `wangp-llm-server/` — text only, so image reading is off while it is chosen.
+ */
+export const PLANNING_ENGINES = ["server", "wangp"] as const;
+export type PlanningEngine = (typeof PLANNING_ENGINES)[number];
+
+export const PLANNING_ENGINE_LABELS: Record<PlanningEngine, string> = {
+  server: "LM Studio (OpenAI-compatible server)",
+  wangp: "WanGP engine",
+};
+
+const engineSchema = z.enum(PLANNING_ENGINES);
+
 export const updatePlanningModelSettingsSchema = z.object({
   /** The model for every stage without its own. Null follows OPENAI_MODEL. */
   model: modelIdSchema.nullable(),
@@ -67,6 +84,8 @@ export const updatePlanningModelSettingsSchema = z.object({
   stages: z.object(stageModelsShape).partial().strict().optional(),
   /** The model sent images. Left out keeps the saved value; null follows OPENAI_VISION_MODEL. */
   visionModel: modelIdSchema.nullable().optional(),
+  /** Left out keeps the saved engine; null follows PLANNING_ENGINE. */
+  engine: engineSchema.nullable().optional(),
 }).strict();
 
 export const planningModelSettingsSchema = z.object({
@@ -75,6 +94,8 @@ export const planningModelSettingsSchema = z.object({
   stages: z.object(stageModelsShape).strict(),
   // Optional so a file saved before the vision choice existed still reads.
   visionModel: modelIdSchema.nullable().optional(),
+  // Optional for the same reason, before the engine choice existed.
+  engine: engineSchema.nullable().optional(),
 }).strict();
 
 /** The first release: one model for everything, chosen from six presets. */
@@ -101,4 +122,12 @@ export type PlanningModelSettingsView = PlanningModelSettings & {
   defaultVisionModel: string;
   /** The model images are sent to, or "" when there is none and images are not read. */
   effectiveVisionModel: string;
+  /** PLANNING_ENGINE. */
+  defaultEngine: PlanningEngine;
+  /** Where calls actually go: the WanGP engine only when it is enabled. */
+  effectiveEngine: PlanningEngine;
+  /** Whether WANGP_LLM_ENABLED makes the WanGP engine a choice. */
+  wangpAvailable: boolean;
+  /** The model id the WanGP engine serves, e.g. wangp/qwen4_35b_a3b. */
+  wangpModel: string;
 };

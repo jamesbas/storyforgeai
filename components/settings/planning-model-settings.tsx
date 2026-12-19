@@ -5,6 +5,8 @@ import { AsyncStatus } from "@/components/shared/async-status";
 import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import { useLoadEffect } from "@/components/shared/use-load-effect";
 import {
+  PLANNING_ENGINES,
+  PLANNING_ENGINE_LABELS,
   PLANNING_MODELS,
   PLANNING_STAGES,
   PLANNING_STAGE_LABELS,
@@ -35,6 +37,8 @@ const controlClass =
 export function PlanningModelSettingsForm() {
   const [settings, setSettings] = useState<PlanningModelSettingsView | null>(null);
   const [fields, setFields] = useState<Fields | null>(null);
+  // "" follows PLANNING_ENGINE.
+  const [engine, setEngine] = useState("");
   // Boxes the user opened to type an id, whatever the id currently is.
   const [typing, setTyping] = useState<Partial<Record<Key, boolean>>>({});
   const [available, setAvailable] = useState<string[]>([]);
@@ -56,6 +60,7 @@ export function PlanningModelSettingsForm() {
       if (!isCurrent()) return;
       setSettings(body.settings);
       setFields(toFields(body.settings));
+      setEngine(body.settings.engine ?? "");
       setAvailable(body.available ?? []);
       setAvailableVision(body.availableVision ?? []);
       setStatus(null);
@@ -80,12 +85,15 @@ export function PlanningModelSettingsForm() {
           model: orNull(next.model),
           stages: Object.fromEntries(PLANNING_STAGES.map((stage) => [stage, orNull(next[stage])])),
           visionModel: orNull(next.vision),
+          // Left out when the choice is not offered, so a save cannot change it.
+          ...(settings?.wangpAvailable ? { engine: engine || null } : {}),
         }),
       });
       const body = (await res.json()) as { settings: PlanningModelSettingsView; error?: string };
       if (!res.ok) throw new Error(body.error ?? "Could not save planning model settings.");
       setSettings(body.settings);
       setFields(toFields(body.settings));
+      setEngine(body.settings.engine ?? "");
       setTyping({});
       setStatus(`Saved. Future AI planning calls will use ${body.settings.effectiveModel} by default.`);
     } catch (error) {
@@ -183,6 +191,39 @@ export function PlanningModelSettingsForm() {
             void save(fields);
           }}
         >
+          {settings.wangpAvailable ? (
+            <div className="space-y-1">
+              <label htmlFor="planning-engine" className="block text-sm font-medium">
+                Planning engine
+              </label>
+              <select
+                id="planning-engine"
+                className={controlClass}
+                value={engine}
+                disabled={busy}
+                onChange={(event) => setEngine(event.target.value)}
+              >
+                <option value="">
+                  Use environment default ({PLANNING_ENGINE_LABELS[settings.defaultEngine]})
+                </option>
+                {PLANNING_ENGINES.map((choice) => (
+                  <option key={choice} value={choice}>{PLANNING_ENGINE_LABELS[choice]}</option>
+                ))}
+              </select>
+              <p className="text-xs text-slate-500">
+                WanGP&apos;s engine runs <code>{settings.wangpModel}</code> on the harness WanGP uses for
+                Deepy, several times faster than LM Studio on one consumer GPU. StoryForgeAI starts it when
+                planning needs it and ends it before a render. It is text-only, so nothing reads images while
+                it is selected.
+              </p>
+              {(engine || settings.defaultEngine) === "wangp" ? (
+                <p role="note" data-testid="planning-engine-wangp" className="text-xs text-amber-300">
+                  With WanGP&apos;s engine every stage uses {settings.wangpModel}. The model choices below
+                  apply when LM Studio is the engine.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {picker(
             "model",
             "planning-model",

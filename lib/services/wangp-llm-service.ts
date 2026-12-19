@@ -1,0 +1,255 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { config } from "@/lib/config";
+import { ValidationError } from "@/lib/errors";
+import { logEvent } from "@/lib/telemetry";
+
+/**
+ * The WanGP LLM server's process: started when planning needs the model, ended
+ * to give the GPU back.
+ *
+ * Ending the process is the unload. WanGP's engine keeps experts in VRAM and
+ * more in pinned RAM through its own allocators, and only process exit returns
+ * all of it — measured live, 14.6 GB in use dropped to the 1.5 GB idle baseline.
+ *
+ * The server is spawned detached with an idle timeout of its own, so a restart
+ * of StoryForgeAI keeps a loaded model rather than orphaning it, and a forgotten
+ * one still lets go of the card.
+ */
+
+export type WangpLlmState = "stopped" | "starting" | "loading" | "ready" | "failed";
+
+export type WangpLlmHealth = {
+  state: WangpLlmState;
+  /** Whether the server process answered. */
+  reachable: boolean;
+  model: string;
+  error: string;
+  pid?: number;
+};
+
+/** Exported for tests, which cannot wait out real load times. */
+export const wangpLlmTiming = { pollMs: 1000, stopTimeoutMs: 30_000 };
+
+const ENGINE_NAME = /^[A-Za-z0-9_]+$/;
+const QUANTIZATION = /^[A-Za-z0-9_]*$/;
+
+let child: ChildProcess | null = null;
+let childExit: string | null = null;
+let starting: Promise<WangpLlmHealth> | null = null;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function wangpLlmModelId(): string {
+  return `wangp/${config.wangpLlm.engine}`;
+}
+
+function origin(): string {
+  try {
+    return new URL(config.wangpLlm.url).origin;
+  } catch {
+    throw new ValidationError(`WANGP_LLM_URL is not a valid URL: ${config.wangpLlm.url}`);
+  }
+}
+
+/** The OpenAI-compatible base URL the planning provider calls. */
+export function wangpLlmBaseUrl(): string {
+  return `${origin()}/v1`;
+}
+
+export function wangpLlmLogPath(): string {
+  return config.wangpLlm.logPath || path.join(os.tmpdir(), "storyforge-wangp-llm.log");
+}
+
+function childRunning(): boolean {
+  return child !== null && child.exitCode === null && child.signalCode === null && childExit === null;
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means it exists but belongs to someone else.
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export async function getWangpLlmHealth(): Promise<WangpLlmHealth> {
+  const model = wangpLlmModelId();
+  try {
+    const res = await fetch(`${origin()}/health`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      const body = (await res.json()) as { state?: unknown; model?: unknown; error?: unknown; pid?: unknown };
+      const state = body.state === "ready" || body.state === "failed" ? body.state : "loading";
+      return {
+        state,
+        reachable: true,
+        model: typeof body.model === "string" ? body.model : model,
+        error: typeof body.error === "string" ? body.error : "",
+        ...(typeof body.pid === "number" ? { pid: body.pid } : {}),
+      };
+    }
+  } catch {
+    // Not answering is the normal unloaded state.
+  }
+  if (childRunning()) return { state: "starting", reachable: false, model, error: "" };
+  if (childExit) return { state: "failed", reachable: false, model, error: childExit };
+  return { state: "stopped", reachable: false, model, error: "" };
+}
+
+function resolvePython(): string {
+  if (config.wangpLlm.python) return config.wangpLlm.python;
+  // Pinokio renames this folder between WanGP versions, as the MCP launcher found.
+  for (const folder of ["venv", "env", ".venv"]) {
+    const candidate = path.join(config.wangpLlm.appDir, folder, "Scripts", "python.exe");
+    if (fs.existsSync(candidate)) return candidate;
+    const posix = path.join(config.wangpLlm.appDir, folder, "bin", "python");
+    if (fs.existsSync(posix)) return posix;
+  }
+  throw new ValidationError(
+    `No WanGP Python was found under ${config.wangpLlm.appDir}. Set WANGP_LLM_APP_DIR to WanGP's app folder, or WANGP_LLM_PYTHON.`,
+  );
+}
+
+function serverScript(): string {
+  const script =
+    config.wangpLlm.serverScript || path.join(process.cwd(), "wangp-llm-server", "wangp_llm_server.py");
+  if (!fs.existsSync(script)) throw new ValidationError(`The WanGP LLM server script is missing: ${script}`);
+  return script;
+}
+
+export function wangpLlmServerArgs(script: string): string[] {
+  const { engine, quantization, thinking, maxTokens, idleExitSeconds, appDir } = config.wangpLlm;
+  // Passed as an argument array with no shell, but an engine name that looks like
+  // a flag would still be read as one.
+  if (!ENGINE_NAME.test(engine)) throw new ValidationError(`WANGP_LLM_ENGINE is not an engine name: ${engine}`);
+  if (!QUANTIZATION.test(quantization)) {
+    throw new ValidationError(`WANGP_LLM_QUANTIZATION is not a quantization name: ${quantization}`);
+  }
+  const url = new URL(config.wangpLlm.url);
+  return [
+    "-u", script,
+    "--app", appDir,
+    "--host", url.hostname.replace(/^\[|\]$/g, ""),
+    "--port", url.port || "80",
+    "--engine", engine,
+    "--quantization", quantization,
+    "--thinking", thinking ? "on" : "off",
+    "--max-tokens", String(maxTokens),
+    "--idle-exit-seconds", String(Math.max(0, idleExitSeconds)),
+  ];
+}
+
+function spawnServer(): void {
+  const python = resolvePython();
+  const args = wangpLlmServerArgs(serverScript());
+  const log = wangpLlmLogPath();
+  const fd = fs.openSync(log, "a");
+  childExit = null;
+  try {
+    const started = spawn(python, args, {
+      cwd: path.dirname(args[1]!),
+      detached: true,
+      stdio: ["ignore", fd, fd],
+      windowsHide: true,
+      // WanGP's progress bars would otherwise fill the log with carriage returns.
+      env: { ...process.env, TQDM_DISABLE: "1", PYTHONUNBUFFERED: "1" },
+    });
+    child = started;
+    started.on("error", (err) => {
+      childExit = `Could not start the WanGP LLM server: ${err.message}`;
+    });
+    started.on("exit", (code, signal) => {
+      if (child === started) {
+        childExit = `The WanGP LLM server exited (${signal ?? `code ${code}`}) before it was ready. See ${log}.`;
+      }
+    });
+    started.unref();
+  } finally {
+    fs.closeSync(fd);
+  }
+  logEvent("llm.wangp", { action: "spawn", engine: config.wangpLlm.engine, log });
+}
+
+async function waitUntilReady(): Promise<WangpLlmHealth> {
+  const deadline = Date.now() + config.wangpLlm.startTimeoutMs;
+  for (;;) {
+    const health = await getWangpLlmHealth();
+    if (health.state === "ready") return health;
+    if (health.state === "failed") {
+      throw new ValidationError(`WanGP's engine failed to load: ${health.error}`);
+    }
+    if (health.state === "stopped") throw new ValidationError("The WanGP LLM server stopped while loading.");
+    if (Date.now() >= deadline) {
+      throw new ValidationError(
+        `WanGP's engine was not ready within ${Math.round(config.wangpLlm.startTimeoutMs / 1000)} s. See ${wangpLlmLogPath()}.`,
+      );
+    }
+    await sleep(wangpLlmTiming.pollMs);
+  }
+}
+
+async function start(): Promise<WangpLlmHealth> {
+  if (!config.wangpLlm.enabled) {
+    throw new ValidationError("WanGP's engine is not enabled. Set WANGP_LLM_ENABLED=true.");
+  }
+  const health = await getWangpLlmHealth();
+  if (health.state === "ready") return health;
+  if (health.state === "failed" && health.reachable) {
+    // A load can fail for want of memory that is free now; one fresh process is worth a try.
+    await stopWangpLlm();
+  }
+  if (health.state === "stopped" || health.state === "failed") spawnServer();
+  const ready = await waitUntilReady();
+  logEvent("llm.wangp", { action: "ready", model: ready.model });
+  return ready;
+}
+
+/**
+ * Start the server if it is not running and wait until the model is loaded.
+ * Concurrent callers share one start.
+ */
+export function startWangpLlm(): Promise<WangpLlmHealth> {
+  starting ??= start().finally(() => {
+    starting = null;
+  });
+  return starting;
+}
+
+/**
+ * End the server, and with it every byte of VRAM and pinned RAM it held.
+ * Resolves true when a running server was stopped, false when none was running.
+ */
+export async function stopWangpLlm(): Promise<boolean> {
+  const health = await getWangpLlmHealth();
+  if (!health.reachable) {
+    if (childRunning()) child?.kill();
+    return false;
+  }
+  await fetch(`${origin()}/shutdown`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => undefined);
+
+  const deadline = Date.now() + wangpLlmTiming.stopTimeoutMs;
+  for (;;) {
+    // The process, not the port: a server that stops answering may still hold the card.
+    const gone = health.pid !== undefined ? !processAlive(health.pid) : !(await getWangpLlmHealth()).reachable;
+    if (gone) break;
+    if (Date.now() >= deadline) {
+      throw new ValidationError(
+        "The WanGP LLM server did not exit after being asked to. End it before generating, or the render may run out of memory.",
+      );
+    }
+    await sleep(wangpLlmTiming.pollMs);
+  }
+  child = null;
+  childExit = null;
+  logEvent("llm.wangp", { action: "stopped", model: health.model });
+  return true;
+}

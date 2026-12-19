@@ -1,0 +1,161 @@
+"""The WanGP LLM server's request handling, without WanGP or a GPU: python -m unittest discover wangp-llm-server"""
+import json
+import os
+import sys
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import protocol  # noqa: E402
+import wangp_llm_server as server  # noqa: E402
+
+LIMITS = {"default_max_tokens": 4096, "max_tokens_cap": 16384, "thinking_default": False}
+
+
+def parse(body):
+    return protocol.parse_chat_request(body, **LIMITS)
+
+
+class ParseChatRequest(unittest.TestCase):
+    def test_merges_system_messages_and_reads_text_parts(self):
+        request = parse({"messages": [
+            {"role": "system", "content": "Agent rules"},
+            {"role": "developer", "content": "Schema hint"},
+            {"role": "user", "content": [{"type": "text", "text": "Scene"}, {"type": "text", "text": "Brief"}]},
+        ], "max_tokens": 900, "temperature": 0.7, "seed": 3})
+        self.assertEqual(request.messages, [
+            {"role": "system", "content": "Agent rules\n\nSchema hint"},
+            {"role": "user", "content": "Scene\nBrief"},
+        ])
+        self.assertEqual((request.max_tokens, request.temperature, request.seed, request.thinking), (900, 0.7, 3, False))
+
+    def test_json_object_adds_an_instruction_and_text_does_not(self):
+        messages = [{"role": "user", "content": "Go"}]
+        self.assertEqual(parse({"messages": messages, "response_format": {"type": "json_object"}}).messages[0],
+                         {"role": "system", "content": protocol.JSON_MODE_INSTRUCTION})
+        self.assertEqual(parse({"messages": messages, "response_format": {"type": "text"}}).messages, messages)
+
+    def test_refuses_json_schema_in_words_a_format_ladder_recognises(self):
+        with self.assertRaises(protocol.ProtocolError) as caught:
+            parse({"messages": [{"role": "user", "content": "Go"}], "response_format": {"type": "json_schema", "json_schema": {}}})
+        self.assertEqual(caught.exception.status, 400)
+        self.assertIn("response_format", caught.exception.message)
+
+    def test_refuses_images_streaming_and_tools(self):
+        image = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,x"}}]}
+        for body in ({"messages": [image]},
+                     {"messages": [{"role": "user", "content": "Go"}], "stream": True},
+                     {"messages": [{"role": "user", "content": "Go"}], "tools": [{"type": "function"}]},
+                     {"messages": [{"role": "system", "content": "No user turn"}]},
+                     {"messages": []}):
+            with self.assertRaises(protocol.ProtocolError):
+                parse(body)
+
+    def test_caps_max_tokens_and_reads_reasoning_effort(self):
+        messages = [{"role": "user", "content": "Go"}]
+        self.assertEqual(parse({"messages": messages, "max_tokens": 24000}).max_tokens, 16384)
+        self.assertEqual(parse({"messages": messages, "max_completion_tokens": 50}).max_tokens, 50)
+        self.assertEqual(parse({"messages": messages}).max_tokens, 4096)
+        self.assertTrue(parse({"messages": messages, "reasoning_effort": "medium"}).thinking)
+        self.assertFalse(parse({"messages": messages, "reasoning_effort": "none"}).thinking)
+        with self.assertRaises(protocol.ProtocolError):
+            parse({"messages": messages, "max_tokens": 0})
+        with self.assertRaises(protocol.ProtocolError):
+            parse({"messages": messages, "temperature": 3})
+
+
+class Responses(unittest.TestCase):
+    def test_truncation_reports_length(self):
+        for stop_reason, expected in (("stop_token", "stop"), ("max_tokens", "length"),
+                                      ("thought_budget_exhausted", "length"), ("context_limit", "length"), (None, "stop")):
+            response = protocol.completion_response("wangp/x", "{}", stop_reason=stop_reason, prompt_tokens=5, completion_tokens=2)
+            self.assertEqual(response["choices"][0]["finish_reason"], expected)
+            self.assertEqual(response["usage"]["total_tokens"], 7)
+
+    def test_host_check_accepts_loopback_names_only(self):
+        for host in ("127.0.0.1:7868", "localhost", "[::1]:7868", "LOCALHOST:1"):
+            self.assertTrue(protocol.host_allowed(host, "127.0.0.1"), host)
+        for host in ("evil.example:7868", "", None, "192.168.1.5:7868"):
+            self.assertFalse(protocol.host_allowed(host, "127.0.0.1"), host)
+        self.assertTrue(protocol.host_allowed("100.64.0.10:7868", "100.64.0.10"))
+
+
+class FakeEngine:
+    engine_name = "qwen4_35b_a3b"
+
+    def __init__(self):
+        self.requests = []
+
+    def generate(self, request):
+        self.requests.append(request)
+        return {"text": '{"ok": true}', "stop_reason": "stop_token", "prompt_tokens": 11, "completion_tokens": 4,
+                "tokens_per_second": 100.0, "seconds": 0.04}
+
+
+class HttpServer(unittest.TestCase):
+    def setUp(self):
+        args = server.parse_args(["--port", "0", "--idle-exit-seconds", "0"])
+        self.state = server.ServerState(args)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.state))
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.state.worker.shutdown(wait=False)
+
+    def call(self, path, body=None, headers=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(self.base + path, data=data, method="GET" if body is None else "POST",
+                                         headers={"Content-Type": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.loads(error.read())
+
+    def chat(self):
+        return self.call("/v1/chat/completions", {"model": "wangp/qwen4_35b_a3b", "messages": [{"role": "user", "content": "Go"}]})
+
+    def test_reports_loading_then_serves_completions_once_ready(self):
+        self.assertEqual(self.call("/health")[1]["state"], "loading")
+        self.assertEqual(self.call("/v1/models")[1]["data"][0]["state"], "not-loaded")
+        status, body = self.chat()
+        self.assertEqual((status, body["error"]["code"]), (503, "model_loading"))
+
+        fake = FakeEngine()
+        with self.state.lock:
+            self.state.engine, self.state.state = fake, "ready"
+        self.assertEqual(self.call("/v1/models")[1]["data"][0], {
+            "id": "wangp/qwen4_35b_a3b", "object": "model", "owned_by": "wangp", "type": "llm", "state": "loaded"})
+        status, body = self.chat()
+        self.assertEqual(status, 200)
+        self.assertEqual(body["choices"][0], {"index": 0, "message": {"role": "assistant", "content": '{"ok": true}'}, "finish_reason": "stop"})
+        self.assertEqual(body["model"], "wangp/qwen4_35b_a3b")
+        self.assertEqual(len(fake.requests), 1)
+
+    def test_reports_a_failed_load(self):
+        with self.state.lock:
+            self.state.state, self.state.error = "failed", "ImportError: renamed"
+        self.assertEqual(self.call("/health")[1]["error"], "ImportError: renamed")
+        status, body = self.chat()
+        self.assertEqual(status, 503)
+        self.assertIn("renamed", body["error"]["message"])
+
+    def test_refuses_foreign_hosts_and_non_json_posts(self):
+        self.assertEqual(self.call("/health", headers={"Host": "rebound.example"})[0], 403)
+        request = urllib.request.Request(self.base + "/shutdown", data=b"x", method="POST", headers={"Content-Type": "text/plain"})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=5)
+        caught.exception.close()
+        self.assertEqual(caught.exception.code, 415)
+
+
+if __name__ == "__main__":
+    unittest.main()

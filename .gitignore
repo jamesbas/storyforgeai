@@ -36,3 +36,6 @@ docs/quality-assessment/
 scripts/bench/
 
 .next-e2e-degraded
+
+# Python bytecode from wangp-llm-server/
+__pycache__/

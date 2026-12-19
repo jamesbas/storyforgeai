@@ -2,11 +2,18 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { config } from "@/lib/config";
 import { ValidationError } from "@/lib/errors";
+import type { PlanningEngine } from "@/lib/schemas/planning-model-settings";
 import { logEvent } from "@/lib/telemetry";
-import { getPlanningModel } from "@/lib/services/planning-model-settings-service";
+import { getPlanningEngine, getPlanningModel } from "@/lib/services/planning-model-settings-service";
+import {
+  getWangpLlmHealth,
+  startWangpLlm,
+  stopWangpLlm,
+  type WangpLlmState,
+} from "@/lib/services/wangp-llm-service";
 
 /**
- * Control of the local LM Studio runtime.
+ * Control of the local planning runtime: LM Studio, or WanGP's own engine.
  *
  * Planning and generation compete for the same GPU. LM Studio holds its model
  * resident well past the end of planning (its default idle TTL is an hour), so
@@ -14,16 +21,19 @@ import { getPlanningModel } from "@/lib/services/planning-model-settings-service
  * out-of-memory hint. Ejecting the planning model between phases is what makes
  * the two halves of the pipeline coexist.
  *
- * Status is read over LM Studio's REST API; load and unload go through its
- * `lms` CLI, which is the only interface that exposes them.
+ * LM Studio's status is read over its REST API; load and unload go through its
+ * `lms` CLI, which is the only interface that exposes them. WanGP's engine runs
+ * in a process of its own (wangp-llm-service), and unloading it ends it.
  */
 
 const run = promisify(execFile);
 
 export type LlmRuntimeStatus = {
+  /** Which runtime this describes: the one planning calls currently go to. */
+  engine: PlanningEngine;
   /** Whether runtime control is configured at all. */
   enabled: boolean;
-  /** Whether LM Studio answered. */
+  /** Whether the runtime answered. WanGP's engine not answering just means it is not loaded. */
   reachable: boolean;
   /** The model StoryForgeAI is configured to plan with. */
   configuredModel: string;
@@ -31,6 +41,10 @@ export type LlmRuntimeStatus = {
   loadedModels: string[];
   /** Whether the configured planning model is one of them. */
   configuredModelLoaded: boolean;
+  /** WanGP's engine only: where its process is between stopped and ready. */
+  state?: WangpLlmState;
+  /** Why the WanGP engine failed, when it did. */
+  detail?: string;
 };
 
 type LmStudioModel = { id?: unknown; state?: unknown };
@@ -50,8 +64,29 @@ function restBase(): string | null {
 }
 
 export async function getLlmRuntimeStatus(): Promise<LlmRuntimeStatus> {
+  if ((await getPlanningEngine()) === "wangp") return wangpRuntimeStatus();
+  return lmStudioStatus();
+}
+
+async function wangpRuntimeStatus(): Promise<LlmRuntimeStatus> {
+  const [health, configuredModel] = await Promise.all([getWangpLlmHealth(), getPlanningModel()]);
+  const ready = health.state === "ready";
+  return {
+    engine: "wangp",
+    enabled: true,
+    reachable: health.reachable,
+    configuredModel,
+    loadedModels: ready ? [health.model] : [],
+    configuredModelLoaded: ready,
+    state: health.state,
+    ...(health.error ? { detail: health.error } : {}),
+  };
+}
+
+async function lmStudioStatus(): Promise<LlmRuntimeStatus> {
   const base = restBase();
   const status: LlmRuntimeStatus = {
+    engine: "server",
     enabled: config.llmRuntime.enabled && base !== null,
     reachable: false,
     configuredModel: await getPlanningModel(),
@@ -145,20 +180,53 @@ async function lms(args: string[]): Promise<string> {
   }
 }
 
-/** Evict every loaded model, freeing the GPU for generation. */
-export async function unloadPlanningModel(): Promise<LlmRuntimeStatus> {
+async function unloadLmStudio(): Promise<void> {
   const output = await lms(["unload", "--all"]);
   logEvent("llm.runtime", { action: "unload", output: output.slice(0, 200) });
+}
+
+/** LM Studio's loaded models, or none when it is not configured or not answering. */
+async function lmStudioLoaded(): Promise<string[]> {
+  if (!config.llmRuntime.enabled) return [];
+  const status = await lmStudioStatus();
+  return status.reachable ? status.loadedModels : [];
+}
+
+/**
+ * Evict every loaded planning model, freeing the GPU for generation.
+ *
+ * Both runtimes, whichever is selected: switching engines in Settings can leave
+ * the other one holding the card.
+ */
+export async function unloadPlanningModel(): Promise<LlmRuntimeStatus> {
+  if ((await getPlanningEngine()) === "wangp") {
+    await stopWangpLlm();
+    if ((await lmStudioLoaded()).length > 0) await unloadLmStudio();
+  } else {
+    if (config.wangpLlm.enabled) await stopWangpLlm();
+    // Unconditional, as before: with LM Studio control off this explains why.
+    await unloadLmStudio();
+  }
   return getLlmRuntimeStatus();
 }
 
 /** Shared automatic handoff for batches and individual live renders. */
 export async function unloadPlanningModelForGeneration(): Promise<string[]> {
-  if (!config.llmRuntime.enabled || !config.llmRuntime.unloadBeforeBatch) return [];
-  const before = await getLlmRuntimeStatus();
-  if (!before.reachable || before.loadedModels.length === 0) return [];
+  if (!config.llmRuntime.unloadBeforeBatch) return [];
+  const unloaded: string[] = [];
 
-  const after = await unloadPlanningModel();
+  if (config.wangpLlm.enabled) {
+    const health = await getWangpLlmHealth();
+    // stopWangpLlm confirms the process is gone, or throws.
+    if (await stopWangpLlm()) unloaded.push(health.model);
+  }
+
+  if (!config.llmRuntime.enabled) return unloaded;
+  const before = await lmStudioStatus();
+  if (!before.reachable || before.loadedModels.length === 0) return unloaded;
+
+  await unloadLmStudio();
+  const after = await lmStudioStatus();
   if (!after.reachable) {
     throw new ValidationError(
       "Could not verify that LM Studio unloaded its models. Check LM Studio and retry generation.",
@@ -169,18 +237,26 @@ export async function unloadPlanningModelForGeneration(): Promise<string[]> {
       "LM Studio still reports loaded models after unloading. Unload them in LM Studio and retry generation.",
     );
   }
-  return before.loadedModels;
+  return [...unloaded, ...before.loadedModels];
 }
 
 /**
  * Load the configured planning model.
  *
  * The model key is resolved from saved settings or the environment default,
- * rather than accepting an arbitrary model in the load request.
+ * rather than accepting an arbitrary model in the load request. The other
+ * runtime is emptied first: two planning models do not fit on one card.
  */
 export async function loadPlanningModel(): Promise<LlmRuntimeStatus> {
+  if ((await getPlanningEngine()) === "wangp") {
+    if ((await lmStudioLoaded()).length > 0) await unloadLmStudio();
+    const health = await startWangpLlm();
+    logEvent("llm.runtime", { action: "load", model: health.model, engine: "wangp" });
+    return getLlmRuntimeStatus();
+  }
   const model = await getPlanningModel();
   if (!model) throw new ValidationError("No planning model is configured (OPENAI_MODEL).");
+  if (config.wangpLlm.enabled) await stopWangpLlm();
   const output = await lms(["load", model, "-y"]);
   logEvent("llm.runtime", { action: "load", model, output: output.slice(0, 200) });
   return getLlmRuntimeStatus();
