@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { ZodError } from "zod";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
 import { proposeCardFeedback } from "@/lib/agents/card-feedback";
+import { writeSceneDialogue } from "@/lib/agents/dialogue-agent";
 import { buildSceneCheckInput, sceneCheckSources } from "@/lib/agents/scene-check";
 import { charactersInScene } from "@/lib/agents/scene-cast";
+import { rewriteSceneCards } from "@/lib/agents/storyboard-agent";
 import { storedPromptWarnings, storedSceneImageContext } from "@/lib/agents/prompt-validation";
-import { wardrobeTimeline } from "@/lib/agents/wardrobe";
+import { foldWardrobeChanges, inferUndressChanges, wardrobeTimeline } from "@/lib/agents/wardrobe";
 import { repository } from "@/lib/db/store";
 import { NotFoundError, PrerequisiteError, ValidationError } from "@/lib/errors";
 import {
@@ -13,6 +15,7 @@ import {
   DIALOGUE_MODE_LABELS,
   cardFeedbackApplySchema,
   cardFeedbackRequestSchema,
+  cardRewriteRequestSchema,
   type CardEdit,
   type CardFeedbackApplyResult,
   type CardFeedbackPreview,
@@ -20,7 +23,7 @@ import {
 } from "@/lib/schemas/card-feedback";
 import type { Character } from "@/lib/schemas/character";
 import { rewriteOptionsFor } from "@/lib/schemas/scene-feedback";
-import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
+import { sceneCardPatchSchema, type ProjectRecord, type Scene, type SceneDraft } from "@/lib/schemas/storyboard";
 import type { WardrobeChange } from "@/lib/schemas/wardrobe";
 import { getAgentRun, trackAgentRun } from "@/lib/services/agent-runs";
 import { resolveProjectCast } from "@/lib/services/character-service";
@@ -125,7 +128,7 @@ function describeEdit(
   scene: Scene,
   before: readonly WardrobeChange[],
   edit: CardEdit,
-  proposal: CardFeedbackProposal,
+  proposal: Pick<CardFeedbackProposal, "revisions">,
   cast: readonly Character[],
 ): CardFeedbackPreview["scenes"][number]["changes"] {
   const reasons = new Map(proposal.revisions.map((r) => [r.field, r.reason] as const));
@@ -268,8 +271,10 @@ export async function applyCardFeedback(projectId: string, raw: unknown): Promis
   if (cards.length || wardrobe.length) {
     let updated = withCardEdits(record, cast, body.edits);
     updated = { ...updated, project: { ...updated.project, updatedAt: new Date().toISOString() } };
-    if (cards.length) updated = { ...updated, history: appendHistory(updated, "scene.card_edited", `Feedback — ${numbers(cards)}`) };
-    if (wardrobe.length) updated = { ...updated, history: appendHistory(updated, "scene.wardrobe_changed", `Feedback — ${numbers(wardrobe)}`) };
+    if (body.rewritten) updated = withoutBuilderFlags(updated, new Set(cards.map((e) => e.sceneId)));
+    const label = body.rewritten ? "Rewritten by the Storyboard Agent" : "Feedback";
+    if (cards.length) updated = { ...updated, history: appendHistory(updated, "scene.card_edited", `${label} — ${numbers(cards)}`) };
+    if (wardrobe.length) updated = { ...updated, history: appendHistory(updated, "scene.wardrobe_changed", `${label} — ${numbers(wardrobe)}`) };
     await repository.update(projectId, updated);
   }
   logEvent("card_feedback.applied", {
@@ -289,4 +294,145 @@ export async function applyCardFeedback(projectId: string, raw: unknown): Promis
       promptError: `The scene cards were saved, but rewriting their prompts failed: ${error instanceof Error ? error.message : "unknown error"}. Rewrite them with the feedback box empty to try again.`,
     };
   }
+}
+
+/** The storyboard with these scenes no longer listed as the builder's; an entry left naming none is dropped. */
+export function withoutBuilderFlags(record: ProjectRecord, sceneIds: ReadonlySet<string>): ProjectRecord {
+  const storyboard = record.storyboard;
+  if (!storyboard?.fallbacks?.length || sceneIds.size === 0) return record;
+  const fallbacks = storyboard.fallbacks.flatMap((entry) => {
+    if (!entry.scenes) return [entry];
+    const scenes = entry.scenes.filter((id) => !sceneIds.has(id));
+    return scenes.length ? [{ ...entry, scenes }] : [];
+  });
+  return { ...record, storyboard: { ...storyboard, fallbacks: fallbacks.length ? fallbacks : undefined } };
+}
+
+/**
+ * Fresh cards for the picked scenes, written by the Storyboard Agent itself.
+ *
+ * Meant for scenes the builder wrote because the planning model's reply for
+ * their batch could not be used: they are written with the same requests the
+ * storyboard makes, each run handed the card before it, then developed by the
+ * Dialogue Writer as a storyboard's are. Returned as a card-feedback preview, so
+ * it is reviewed and accepted the same way; nothing is saved here.
+ */
+export async function previewCardRewrite(projectId: string, raw: unknown): Promise<CardFeedbackPreview> {
+  const request = cardRewriteRequestSchema.parse(raw);
+  await assertIdle(projectId);
+  const provider = getPlanningProvider();
+  if (!provider) {
+    throw new PrerequisiteError("Rewriting scene cards requires AI planning and a configured planning model. Configure the LLM connection first.");
+  }
+  if (getAgentRun(projectId)) throw new PrerequisiteError("A planning run is already in progress.");
+  return trackAgentRun(projectId, "storyboard", "Storyboard Agent (rewriting cards)", async () => {
+    const record = await getProjectRecord(projectId);
+    const storyboard = record.storyboard;
+    if (!storyboard) throw new ValidationError("Generate a storyboard before rewriting scene cards.");
+    if (!record.storyPlan) throw new PrerequisiteError("This project has no story plan to write the cards from. Generate the storyboard again.");
+    const all = storyboard.scenes;
+    const missing = request.sceneIds.find((id) => !all.some((scene) => scene.id === id));
+    if (missing) throw new NotFoundError(`Scene ${missing} not found`);
+    const cast = await resolveProjectCast(record.project);
+    const plans = {
+      worldBible: record.worldBible,
+      directorialPlan: record.directorialPlan,
+      cinematographyPlan: record.cinematographyPlan,
+      artDirectionPlan: record.artDirectionPlan,
+    };
+    const picked = new Set(request.sceneIds);
+    const indexes = all.flatMap((scene, index) => (picked.has(scene.id) ? [index] : []));
+    const { cards, failed } = await rewriteSceneCards(
+      {
+        project: record.project,
+        cast,
+        plans,
+        contract: record.conceptContract,
+        brief: storyboard.brief,
+        storyPlan: record.storyPlan,
+        visualBible: storyboard.visualBible,
+      },
+      provider,
+      all,
+      indexes,
+    );
+
+    // The Dialogue Writer develops the new cards' lines as it does a storyboard's,
+    // reading the scenes around them for continuity.
+    let drafts: SceneDraft[] = all.map((scene, index) => cards.get(index) ?? scene);
+    const written = new Set([...cards.values()].map((card) => card.id));
+    if (record.project.dialogueRequired && written.size) {
+      const depth = record.project.dialogueDepth && record.project.dialogueDepth !== "auto" ? record.project.dialogueDepth : undefined;
+      drafts = (await writeSceneDialogue(
+        drafts,
+        { project: record.project, provider, cast, visualBible: storyboard.visualBible, plans },
+        { only: written, ...(depth ? { depth } : {}) },
+      )).scenes;
+    }
+
+    // Costume changes the new cards declare, as a storyboard folds them in; a
+    // change set by hand at that scene is kept.
+    const rewrittenDrafts = drafts.filter((draft) => written.has(draft.id));
+    const base = {
+      ...record.project,
+      wardrobeChanges: Object.fromEntries(Object.entries(record.project.wardrobeChanges ?? {}).map(
+        ([id, list]) => [id, written.has(id) ? list.filter((change) => change.origin !== "story") : list],
+      )),
+    };
+    const dressed = inferUndressChanges(foldWardrobeChanges(base, rewrittenDrafts, cast), rewrittenDrafts, cast);
+
+    const preview: CardFeedbackPreview = { sourceHash: cardSourceHash(record, cast), scenes: [], failed: [], warnings: [] };
+    for (const index of indexes) {
+      const scene = all[index]!;
+      const reason = failed.get(index);
+      const draft = drafts[index]!;
+      if (reason || !written.has(scene.id)) {
+        preview.failed.push({ sceneId: scene.id, sceneNumber: scene.sceneNumber, error: reason ?? "No card was written." });
+        continue;
+      }
+      const patch = sceneCardPatchSchema.safeParse({
+        title: draft.title,
+        sceneObjective: draft.sceneObjective,
+        storyBeat: draft.storyBeat,
+        visualDescription: draft.visualDescription,
+        actionDescription: draft.actionDescription,
+        cameraMovement: draft.cameraMovement,
+        frameVisibility: draft.frameVisibility ?? null,
+        dialogue: draft.dialogue ?? [],
+        ...(draft.dialogueMode ? { dialogueMode: draft.dialogueMode } : {}),
+        ...(draft.dialogueIntent ? { dialogueIntent: draft.dialogueIntent } : {}),
+        ...(draft.narrationText ? { narrationText: draft.narrationText } : {}),
+      });
+      if (!patch.success) {
+        const issue = patch.error.issues[0];
+        preview.failed.push({
+          sceneId: scene.id,
+          sceneNumber: scene.sceneNumber,
+          error: `The new card cannot be saved: ${issue ? `${issue.path.join(".")} ${issue.message}` : "it is invalid"}.`,
+        });
+        continue;
+      }
+      const before = record.project.wardrobeChanges?.[scene.id] ?? [];
+      const after = dressed.wardrobeChanges?.[scene.id] ?? [];
+      const edit: CardEdit = {
+        sceneId: scene.id,
+        card: patch.data,
+        wardrobe: JSON.stringify(after) === JSON.stringify(before) ? null : after,
+      };
+      preview.scenes.push({
+        sceneId: scene.id,
+        sceneNumber: scene.sceneNumber,
+        summary: "Written again by the Storyboard Agent from this scene's story beat and the card before it.",
+        edit,
+        changes: describeEdit(scene, before, edit, { revisions: [] }, cast),
+      });
+    }
+    logEvent("card_feedback.previewed", {
+      projectId,
+      scenes: preview.scenes.length,
+      changed: preview.scenes.filter((s) => s.changes.length).length,
+      failed: preview.failed.length,
+    });
+    return preview;
+  });
 }

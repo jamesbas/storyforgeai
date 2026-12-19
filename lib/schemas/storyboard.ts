@@ -159,7 +159,9 @@ export const sceneCardPatchSchema = z
     visualDescription: z.string().max(4000),
     actionDescription: z.string().max(4000),
     frameVisibility: frameVisibilitySchema.nullable().optional(),
-    cameraMovement: z.string().max(500),
+    // Model-written camera notes routinely run past 500 characters (up to ~1,800 seen),
+    // and a cap below them rejected re-saving such a card or a rewrite of it.
+    cameraMovement: z.string().max(2000),
     /** What the characters say aloud. The video model speaks it verbatim. */
     dialogue: z.array(dialogueLineSchema).max(24),
     dialogueMode: dialogueModeSchema,
@@ -186,7 +188,7 @@ export const insertSceneCardSchema = z.object({
   actionDescription: z.string().min(1).max(4000),
   sceneObjective: z.string().max(2000).optional(),
   storyBeat: z.string().max(2000).optional(),
-  cameraMovement: z.string().max(500).optional(),
+  cameraMovement: z.string().max(2000).optional(),
   transitionIn: z.string().max(200).optional(),
   transitionOut: z.string().max(200).optional(),
   dialogue: z.array(dialogueLineSchema).max(24).optional(),
@@ -314,7 +316,13 @@ export const storyboardSnapshotSchema = z.object({
    * `visualDescription` in the raw JSON.
    */
   fallbacks: maybe(
-    z.array(z.object({ agent: z.string(), reason: z.string(), detail: maybe(z.string()) })),
+    z.array(z.object({
+      agent: z.string(),
+      reason: z.string(),
+      detail: maybe(z.string()),
+      /** Ids of the scenes the builder wrote. Absent on storyboards written before it was recorded. */
+      scenes: maybe(z.array(z.string())),
+    })),
   ),
 });
 export type StoryboardSnapshot = z.infer<typeof storyboardSnapshotSchema>;

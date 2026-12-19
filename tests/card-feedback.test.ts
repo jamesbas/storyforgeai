@@ -6,10 +6,11 @@ import type { CardFeedbackProposal } from "@/lib/schemas/card-feedback";
 import type { Character } from "@/lib/schemas/character";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import { createProject, generateStoryboard, getProjectRecord, updateSceneCard } from "@/lib/services/project-service";
-import { applyCardFeedback, previewCardFeedback } from "@/lib/services/card-feedback-service";
+import { applyCardFeedback, previewCardFeedback, previewCardRewrite } from "@/lib/services/card-feedback-service";
 import { getAgentRun, resetAgentRuns } from "@/lib/services/agent-runs";
 import { getQueue } from "@/lib/services/scene-queue";
 import { POST, PUT } from "@/app/api/projects/[projectId]/feedback/cards/route";
+import { POST as REWRITE } from "@/app/api/projects/[projectId]/cards/rewrite/route";
 
 vi.mock("@/lib/agents/llm/provider", async (original) => ({
   ...await original<typeof import("@/lib/agents/llm/provider")>(),
@@ -203,5 +204,86 @@ describe("card edit contracts", () => {
       dialogue: { changed: true, lines: [{ character: "Mara", line: "Later." }], mode: "silent" },
     }), cast, []);
     expect(contradictory.card).toEqual({ dialogue: [{ character: "Mara", line: "Later." }] });
+  });
+});
+
+describe("rewriting builder-written cards with the Storyboard Agent", () => {
+  /** Writes every storyboard card it is asked for, and nothing else. */
+  function storyboardModel(title = (n: number) => `Rewritten scene ${n}`) {
+    const users: Record<string, unknown>[] = [];
+    const provider: PlanningProvider = {
+      name: "test-storyboard",
+      generateJson: vi.fn(async (system: string, user: string, schema) => {
+        if (!system.startsWith("You are the Storyboard Agent")) return null;
+        const payload = JSON.parse(user) as { segmentNumbers: number[] };
+        users.push(payload);
+        return schema.parse({
+          scenes: payload.segmentNumbers.map((n) => ({
+            title: title(n),
+            sceneObjective: "o",
+            storyBeat: `beat ${n}`,
+            visualDescription: "Mara lifts the cup by the window.",
+            actionDescription: correctedAction,
+            cameraMovement: "slow push-in",
+            transitionIn: "Cut",
+            transitionOut: "Cut",
+            dialogue: [],
+          })),
+        });
+      }),
+    };
+    return { provider, users };
+  }
+
+  async function withBuilderScene(): Promise<ProjectRecord> {
+    const record = await seeded();
+    const second = record.storyboard!.scenes[1]!;
+    const flagged = {
+      ...record,
+      storyboard: {
+        ...record.storyboard!,
+        fallbacks: [{ agent: "Storyboard Agent", reason: "scene_count_short", detail: "1 of 2", scenes: [second.id] }],
+      },
+    };
+    await repository.update(record.project.id, flagged);
+    return flagged;
+  }
+
+  it("previews a fresh card written after the card before it, then saves it and clears the builder flag", async () => {
+    const record = await withBuilderScene();
+    const [first, second] = record.storyboard!.scenes;
+    const { provider, users } = storyboardModel();
+    vi.mocked(getPlanningProvider).mockReturnValue(provider);
+
+    const response = await REWRITE(new Request("http://localhost/cards/rewrite", {
+      method: "POST",
+      body: JSON.stringify({ sceneIds: [second!.id] }),
+    }), { params: Promise.resolve({ projectId: record.project.id }) });
+    expect(response.status).toBe(200);
+    const preview = await response.json() as Awaited<ReturnType<typeof previewCardRewrite>>;
+
+    expect(users).toHaveLength(1);
+    expect(users[0]).toMatchObject({ segmentNumbers: [2], previousScene: { title: first!.title } });
+    expect(preview.failed).toEqual([]);
+    expect(preview.scenes[0]!.edit.card).toMatchObject({ title: "Rewritten scene 2", actionDescription: correctedAction });
+    expect(await getProjectRecord(record.project.id)).toEqual(record);
+
+    vi.mocked(getPlanningProvider).mockReturnValue(null);
+    const { record: after } = await applyCardFeedback(record.project.id, {
+      sourceHash: preview.sourceHash, targets: ["start", "end"], edits: preview.scenes.map((s) => s.edit), rewritten: true,
+    });
+    expect(after.storyboard!.scenes[1]!.title).toBe("Rewritten scene 2");
+    expect(after.storyboard!.scenes[0]!.title).toBe(first!.title);
+    expect(after.storyboard!.fallbacks).toBeUndefined();
+    expect(after.history!.map((h) => h.detail)).toContain("Rewritten by the Storyboard Agent — Scene 2");
+  });
+
+  it("lists a scene whose reply could not be used and saves nothing", async () => {
+    const record = await withBuilderScene();
+    vi.mocked(getPlanningProvider).mockReturnValue({ name: "test", generateJson: vi.fn(async () => null) });
+    const preview = await previewCardRewrite(record.project.id, { sceneIds: [record.storyboard!.scenes[1]!.id] });
+    expect(preview.scenes).toEqual([]);
+    expect(preview.failed).toEqual([expect.objectContaining({ sceneNumber: 2, error: expect.stringMatching(/could not be used/) })]);
+    expect(await getProjectRecord(record.project.id)).toEqual(record);
   });
 });

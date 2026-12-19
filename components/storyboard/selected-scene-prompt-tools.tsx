@@ -15,7 +15,7 @@ import {
 } from "@/lib/schemas/scene-feedback";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 
-type Pending = "refine" | "cards-preview" | "cards-apply" | null;
+type Pending = "refine" | "cards-preview" | "cards-rewrite" | "cards-apply" | null;
 
 /**
  * Rewrite or refine the prompts of the scenes picked, and only those.
@@ -34,6 +34,7 @@ type Pending = "refine" | "cards-preview" | "cards-apply" | null;
 export function SelectedScenePromptTools({
   projectId,
   scenes,
+  builderSceneIds = [],
   rendersVideo,
   disabled,
   rewriting,
@@ -43,6 +44,8 @@ export function SelectedScenePromptTools({
 }: {
   projectId: string;
   scenes: readonly Scene[];
+  /** Scenes the builder wrote, offered as a one-click pick for Rewrite cards. */
+  builderSceneIds?: readonly string[];
   rendersVideo: boolean;
   disabled: boolean;
   rewriting: boolean;
@@ -58,7 +61,7 @@ export function SelectedScenePromptTools({
   const [pending, setPending] = useState<Pending>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<BulkFeedbackResult | null>(null);
-  const [cardPreview, setCardPreview] = useState<{ value: CardFeedbackPreview; snapshot: string } | null>(null);
+  const [cardPreview, setCardPreview] = useState<{ value: CardFeedbackPreview; snapshot: string; rewritten: boolean } | null>(null);
   const [cardsSaved, setCardsSaved] = useState<string | null>(null);
 
   const available = (["start", "end", "video"] as const).filter((t) => t !== "video" || rendersVideo);
@@ -118,15 +121,31 @@ export function SelectedScenePromptTools({
       "cards-preview", `/api/projects/${projectId}/feedback/cards`, "POST",
       { sceneIds: picks, feedback }, "Could not prepare card corrections",
     );
-    if (body?.scenes) setCardPreview({ value: body, snapshot });
+    if (body?.scenes) setCardPreview({ value: body, snapshot, rewritten: false });
+  };
+
+  /** Fresh cards from the Storyboard Agent, reviewed like a feedback correction. */
+  const rewriteCards = async () => {
+    clearOutcome();
+    const snapshot = JSON.stringify(scenes);
+    const body = await send<CardFeedbackPreview>(
+      "cards-rewrite", `/api/projects/${projectId}/cards/rewrite`, "POST",
+      { sceneIds: picks }, "Could not rewrite the scene cards",
+    );
+    if (body?.scenes) setCardPreview({ value: body, snapshot, rewritten: true });
   };
 
   const applyCards = async () => {
     if (!cardPreview || stale) return;
-    const { value } = cardPreview;
+    const { value, rewritten } = cardPreview;
     const body = await send<CardFeedbackApplyResult>(
       "cards-apply", `/api/projects/${projectId}/feedback/cards`, "PUT",
-      { sourceHash: value.sourceHash, targets, edits: value.scenes.map((scene) => scene.edit) },
+      {
+        sourceHash: value.sourceHash,
+        targets,
+        edits: value.scenes.map((scene) => scene.edit),
+        ...(rewritten ? { rewritten: true } : {}),
+      },
       "Could not save the card corrections",
     );
     if (!body?.record) return;
@@ -162,6 +181,17 @@ export function SelectedScenePromptTools({
           onChange={(next) => { setPicks(next); setCardPreview(null); }}
           testId="prompt-scene-picker"
         />
+        {builderSceneIds.length ? (
+          <button
+            type="button"
+            onClick={() => { setPicks([...builderSceneIds]); setCardPreview(null); }}
+            disabled={locked}
+            className="text-xs text-amber-200 underline hover:text-white disabled:opacity-50"
+            data-testid="pick-builder-scenes"
+          >
+            Pick the builder&apos;s scenes ({builderSceneIds.length})
+          </button>
+        ) : null}
         <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
           <legend className="mb-1 text-slate-400">Prompts to rewrite</legend>
           {(["start", "end", "video"] as const).map((target) => (
@@ -207,26 +237,43 @@ export function SelectedScenePromptTools({
                 : "The planning model edits each picked scene's ticked prompts to follow this feedback and saves the result straight away, with no preview. Only the ticked prompts change. The scene cards and existing media are kept."}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={run}
-          disabled={locked || picks.length === 0 || targets.length === 0}
-          className="rounded-md border border-white/10 px-3 py-1.5 text-xs hover:border-accent disabled:opacity-50"
-        >
-          {pending === "refine"
-            ? "Refining prompts…"
-            : pending === "cards-preview"
-              ? "Preparing card changes…"
-              : pending === "cards-apply"
-                ? "Saving cards and rewriting prompts…"
-                : rewriting
-                  ? "Rewriting prompts…"
-                  : cardMode
-                    ? `Preview card changes for ${count}`
-                    : withFeedback
-                      ? `Refine ${count} with feedback`
-                      : `Rewrite ${count}' prompts`}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={run}
+            disabled={locked || picks.length === 0 || targets.length === 0}
+            className="rounded-md border border-white/10 px-3 py-1.5 text-xs hover:border-accent disabled:opacity-50"
+          >
+            {pending === "refine"
+              ? "Refining prompts…"
+              : pending === "cards-preview"
+                ? "Preparing card changes…"
+                : pending === "cards-apply"
+                  ? "Saving cards and rewriting prompts…"
+                  : rewriting
+                    ? "Rewriting prompts…"
+                    : cardMode
+                      ? `Preview card changes for ${count}`
+                      : withFeedback
+                        ? `Refine ${count} with feedback`
+                        : `Rewrite ${count}' prompts`}
+          </button>
+          <button
+            type="button"
+            onClick={() => void rewriteCards()}
+            disabled={locked || picks.length === 0}
+            className="rounded-md border border-white/10 px-3 py-1.5 text-xs hover:border-accent disabled:opacity-50"
+            data-testid="rewrite-cards"
+          >
+            {pending === "cards-rewrite" ? "Rewriting cards…" : `Rewrite cards for ${count}`}
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          <em>Rewrite cards</em> has the Storyboard Agent write the picked scenes&apos; cards again from
+          their story beats, each run handed the card before it, as a storyboard run would. Use it for a
+          card the built-in builder wrote. You review the new cards first; accepting saves them and
+          rewrites the ticked prompts from them.
+        </p>
         {error ? <p role="alert" className="text-xs text-red-300">{error}</p> : null}
         {cardsSaved ? <p role="status" className="text-xs text-green-300">{cardsSaved}</p> : null}
         {cardPreview ? (

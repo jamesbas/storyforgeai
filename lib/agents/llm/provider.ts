@@ -168,26 +168,37 @@ type OpenAiCtor = new (opts: {
  */
 export function extractJsonObject(
   content: string,
-  options: { closeUnfinished?: boolean } = {},
+  options: { closeUnfinished?: boolean; onRepair?: () => void } = {},
 ): unknown | null {
   const withoutThinking = content.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   const trimmed = withoutThinking || content.trim();
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
   const candidates = [fenced?.[1], trimmed].filter((c): c is string => Boolean(c));
 
-  for (const candidate of candidates) {
+  const parse = (text: string): { value: unknown } | null => {
     try {
-      return JSON.parse(candidate);
+      return { value: JSON.parse(text) };
     } catch {
-      const start = candidate.indexOf("{");
-      const end = candidate.lastIndexOf("}");
-      if (start >= 0 && end > start) {
-        try {
-          return JSON.parse(candidate.slice(start, end + 1));
-        } catch {
-          // fall through to the next candidate
-        }
+      const repaired = repairJson(text);
+      if (repaired === undefined) return null;
+      try {
+        const value: unknown = JSON.parse(repaired);
+        options.onRepair?.();
+        return { value };
+      } catch {
+        return null;
       }
+    }
+  };
+
+  for (const candidate of candidates) {
+    const whole = parse(candidate);
+    if (whole) return whole.value;
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      const sliced = parse(candidate.slice(start, end + 1));
+      if (sliced) return sliced.value;
     }
   }
   if (options.closeUnfinished) {
@@ -195,14 +206,68 @@ export function extractJsonObject(
       const start = candidate.indexOf("{");
       const closed = start >= 0 ? closedJson(candidate.slice(start)) : undefined;
       if (closed === undefined) continue;
-      try {
-        return JSON.parse(closed);
-      } catch {
-        // not a missing bracket after all
-      }
+      const parsed = parse(closed);
+      if (parsed) return parsed.value;
     }
   }
   return null;
+}
+
+/**
+ * The text with two slips a model makes without a grammar corrected, or
+ * undefined when it has neither.
+ *
+ * Live, WanGP's engine wrote `"title": "…", sceneObjective: "…"` — keys that
+ * lost their quotes partway through a card — and the whole batch of cards was
+ * discarded for it. A bare identifier is quoted only where a key belongs (after
+ * `{` or `,`, followed by `:`), so `true`, `null` and numbers in arrays are left
+ * alone, and a trailing comma before `}` or `]` is dropped. Nothing inside a
+ * string is touched.
+ */
+export function repairJson(text: string): string | undefined {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  let changed = false;
+  // Index in `out` of the last character outside a string that is not whitespace.
+  let lastSignificant = -1;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]!;
+    if (inString) {
+      out += char;
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') {
+        inString = false;
+        lastSignificant = out.length - 1;
+      }
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      out += char;
+      continue;
+    }
+    if ((char === "}" || char === "]") && lastSignificant >= 0 && out[lastSignificant] === ",") {
+      out = out.slice(0, lastSignificant) + out.slice(lastSignificant + 1);
+      changed = true;
+    } else if (/[A-Za-z_$]/.test(char) && lastSignificant >= 0 && /[{,]/.test(out[lastSignificant]!)) {
+      const name = /^[A-Za-z_$][\w$]*/.exec(text.slice(i))![0];
+      const after = /^\s*:/.test(text.slice(i + name.length));
+      if (after) {
+        out += `"${name}"`;
+        changed = true;
+      } else {
+        out += name;
+      }
+      i += name.length - 1;
+      lastSignificant = out.length - 1;
+      continue;
+    }
+    out += char;
+    if (!/\s/.test(char)) lastSignificant = out.length - 1;
+  }
+  return changed ? out : undefined;
 }
 
 /** Most brackets a reply may be missing and still count as finished. */
@@ -548,7 +613,14 @@ function createOpenAiProvider(): PlanningProvider {
           );
         }
 
-        const json = extractJsonObject(content, { closeUnfinished: choice?.finish_reason === "stop" });
+        let repaired = false;
+        const json = extractJsonObject(content, {
+          closeUnfinished: choice?.finish_reason === "stop",
+          onRepair: () => {
+            repaired = true;
+          },
+        });
+        if (repaired) logEvent("agent.llm.json_repaired", { provider: label, model, format: used ?? "none" });
         if (json === null) {
           // Truncation and garbage look alike in the sample, but need opposite
           // fixes: finish_reason=length means the budget ran out mid-object

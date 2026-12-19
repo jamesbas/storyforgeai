@@ -714,6 +714,21 @@ Notable design points:
 - **Response-format ladder** — `json_schema` → `json_object` → `text`. The rung is
   negotiated once per process and steps down permanently when a server rejects a
   format or accepts it but returns no content. `resetResponseFormat()` restores it.
+- **Repair before rejection.** Without a grammar (`json_object`, `text`) a model can
+  drop the quotes around a key or leave a trailing comma. `extractJsonObject` tries
+  `repairJson` — string-aware: a bare identifier is quoted only where a key belongs,
+  a comma before `}`/`]` is dropped — before calling the reply unparseable, and logs
+  `agent.llm.json_repaired` when it does.
+- **The storyboard asks the model only for what it authors.** Ids, numbering,
+  timing and status are derived from the project's segmentation after every batch,
+  so the model-facing card schema omits them; a card that left one out used to
+  reject its whole batch. A batch whose reply was `unparseable_json` or
+  `schema_mismatch` is requested once more (`storyboard.batch_retried`) — never one
+  that timed out. Scenes still written by the builder are recorded by id on
+  `storyboard.fallbacks[].scenes`, which the Storyboard banner and the scene cards
+  read, and `rewriteSceneCards` writes chosen cards again with the same requests,
+  previewed through the card-feedback flow (`POST /cards/rewrite`, accepted with
+  `rewritten: true`, which clears the flag).
 - **Every failure is logged with a reason** (`sdk_missing`, `request_failed`,
   `format_unsupported`, `empty_response`, `unparseable_json`, `schema_mismatch`)
   so a silent fallback is diagnosable rather than looking like success.
@@ -795,7 +810,13 @@ sequenceDiagram
   initialises (WanGP's VRAM allocator — without it the same model measured 28
   tok/s instead of 138), checkpoint paths and KV-cache quantization from
   `wgp_config.json`, `load_prompt_enhancer_runtime`, then `offload.profile` with the
-  kwargs `wgp.init_pipe` gives an LLM on MMGP's engine.
+  kwargs `wgp.init_pipe` gives an LLM on MMGP's engine. It then sets the model's
+  `_prompt_enhancer_repetition_penalty` to 1.0: WanGP applies 1.05 whenever Deepy's
+  repetition penalty is on, and over a JSON answer — the same quote, key and brace
+  tokens hundreds of times — that penalty made the model start writing unquoted
+  keys mid-card (1 malformed batch in 12; none in 24 with it off). The attribute
+  is read per request, so WanGP's own setting is untouched;
+  `--repetition-penalty wangp` restores it.
 - `wangp_llm_server.py` — `ThreadingHTTPServer` with one engine thread that loads
   and generates, so requests run one at a time on the thread that owns the CUDA
   context. Binds the port before loading, so a second copy fails in milliseconds
@@ -2126,6 +2147,7 @@ flowchart LR
         s5["POST scenes/insert · POST scenes/:sceneId/move"]
         s6["DELETE scenes/:sceneId/delete"]
         s7["GET · POST · DELETE scene-checks · PATCH scene-checks/:sceneId<br/>POST · PUT scene-checks/:sceneId/fix"]
+        s8["POST · PUT feedback/cards · POST cards/rewrite"]
     end
     subgraph gen["Generation & media"]
         g1["POST scenes/:sceneId/generate"]

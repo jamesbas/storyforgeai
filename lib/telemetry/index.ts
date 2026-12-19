@@ -54,6 +54,8 @@ export type TelemetryEvent =
   | "scene_queue.skipped_existing"
   | "llm.runtime"
   | "llm.wangp"
+  | "agent.llm.json_repaired"
+  | "storyboard.batch_retried"
   | "wangp.discovery"
   | "agent.segment_gap_filled"
   | "agent.arc_climax_early"

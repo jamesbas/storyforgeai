@@ -186,6 +186,7 @@ describe("storyboard orchestrator (integration with in-memory repo)", () => {
         agent: "Storyboard Agent",
         reason: "no_valid_response",
         detail: "0 of 3 scene cards written by the model",
+        scenes: [1, 2, 3].map((n) => `${project.id}-scene-00${n}`),
       },
     ]);
     // The scenes are still complete — that is exactly why it needs saying.
@@ -250,6 +251,8 @@ describe("storyboard orchestrator (integration with in-memory repo)", () => {
         agent: "Storyboard Agent",
         reason: "scene_count_short",
         detail: "2 of 3 scene cards written by the model",
+        // The storyboard names the scenes the builder wrote, so they can be rewritten.
+        scenes: [`${project.id}-scene-003`],
       },
     ]);
   });

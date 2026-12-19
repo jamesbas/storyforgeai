@@ -1,8 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { zodResponseFormat } from "openai/helpers/zod";
 import { describeSchema, withSchemaHint } from "@/lib/agents/llm/schema-hint";
-import { extractJsonObject, isResponseFormatRejection } from "@/lib/agents/llm/provider";
+import { extractJsonObject, isResponseFormatRejection, repairJson } from "@/lib/agents/llm/provider";
 import { maybe } from "@/lib/schemas/maybe";
 import {
   scenePromptsSchema,
@@ -148,6 +148,24 @@ describe("extractJsonObject", () => {
     for (const cut of ['{"entries":{"9":"a","10":"b', '{"entries":{"9":"a",', '{"a":{"b":{"c":[1']) {
       expect(extractJsonObject(cut, { closeUnfinished: true })).toBeNull();
     }
+  });
+
+  /** Live on WanGP's engine: keys lost their quotes partway through a card, and the batch was discarded. */
+  it("repairs keys that lost their quotes and trailing commas, and says it did", () => {
+    const reply = '```json\n{\n  "scenes": [\n    {\n      "title": "Burst",\n      sceneObjective: "Escape: fast, {loud}",\n      storyBeat : "run",\n      "tags": [true, null, 2,],\n    },\n  ]\n}\n```';
+    const onRepair = vi.fn();
+    expect(extractJsonObject(reply, { onRepair })).toEqual({
+      scenes: [{ title: "Burst", sceneObjective: "Escape: fast, {loud}", storyBeat: "run", tags: [true, null, 2] }],
+    });
+    expect(onRepair).toHaveBeenCalledOnce();
+  });
+
+  it("leaves valid JSON and text inside strings untouched", () => {
+    expect(repairJson('{"a": "b, c: d", "e": [1, true]}')).toBeUndefined();
+    expect(repairJson('{"a": "x", b: "y, z: w"}')).toBe('{"a": "x", "b": "y, z: w"}');
+    const onRepair = vi.fn();
+    expect(extractJsonObject('{"a":1}', { onRepair })).toEqual({ a: 1 });
+    expect(onRepair).not.toHaveBeenCalled();
   });
 });
 

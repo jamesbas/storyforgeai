@@ -62,7 +62,7 @@ def load_engine(state: ServerState) -> None:
         from engine import Engine, prepare
 
         prepare(args.app)
-        engine = Engine(args.app, args.engine, args.quantization, args.speculative)
+        engine = Engine(args.app, args.engine, args.quantization, args.speculative, args.repetition_penalty)
         log(f"loading engine {args.engine} (quantization {args.quantization or 'from WanGP settings'})")
         seconds = engine.load()
         with state.lock:
@@ -200,6 +200,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--quantization", default="", help="e.g. gguf_iq4_xs; empty uses WanGP's prompt_enhancer_quantization")
     parser.add_argument("--speculative", choices=("auto", "off", "wangp"), default="auto", help="speculative decoding: auto, off, or as WanGP is set")
     parser.add_argument("--thinking", choices=("on", "off"), default="off", help="thinking when a request does not set reasoning_effort")
+    parser.add_argument("--repetition-penalty", choices=("off", "wangp"), default="off",
+                        help="off for structured output; wangp applies WanGP's own (Deepy's) setting")
     parser.add_argument("--max-tokens", type=int, default=16384, help="ceiling on any request's max_tokens (sizes the KV cache)")
     parser.add_argument("--default-max-tokens", type=int, default=4096)
     parser.add_argument("--idle-exit-seconds", type=int, default=1200, help="exit after this long without a request, 0 never")

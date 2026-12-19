@@ -78,6 +78,8 @@ type SceneCardProps = {
   canDelete?: boolean;
   /** Consequences of a reorder this scene has not had dealt with yet. */
   orderNotice?: string;
+  /** The builder wrote this card because the planning model's reply for it could not be used. */
+  builderWritten?: boolean;
   /** Pinned video family, so the prompts panel can say what generation adds. */
   videoFamily?: string;
   rendersVideo?: boolean;
@@ -234,6 +236,7 @@ export function SceneCard({
   onDeleteScene,
   canDelete = true,
   orderNotice,
+  builderWritten = false,
 }: SceneCardProps) {
   const playable = media.filter((m) => m.available && m.sceneId === scene.id);
   const previewRoles = new Set(playable.filter((m) => m.preview).map((m) => m.role));
@@ -278,6 +281,16 @@ export function SceneCard({
         />
       ) : null}
 
+      {builderWritten ? (
+        <p
+          className="mt-2 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-[11px] text-amber-200/90"
+          data-testid="scene-builder-written"
+        >
+          Written by the built-in builder: the planning model&apos;s reply for this scene could not be
+          used. Pick it under <em>Rewrite prompts for selected scenes</em> and choose{" "}
+          <em>Rewrite cards</em> to have the Storyboard Agent write it.
+        </p>
+      ) : null}
       {orderNotice ? (
         <p
           className="mt-2 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-[11px] text-amber-200/90"

@@ -1198,6 +1198,10 @@ export function StoryboardView({ projectId }: { projectId: string }) {
   const { project, storyboard } = record;
   const stages = generationStages(project.generationMode);
   const continuity = project.sceneContinuity ?? DEFAULT_SCENE_CONTINUITY;
+  // Scenes the builder wrote because the planning model's reply for them could
+  // not be used, in running order. By id, so a moved scene keeps its flag.
+  const builderSceneIds = new Set((storyboard?.fallbacks ?? []).flatMap((f) => f.scenes ?? []));
+  const builderScenes = (storyboard?.scenes ?? []).filter((scene) => builderSceneIds.has(scene.id));
 
   // Only a pinned model can make a prompt stale — an unpinned project falls
   // through to the router, so there is no family to disagree with.
@@ -1463,9 +1467,9 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                 </>
               ) : f.reason === "scene_count_short" ? (
                 <>
-                  The {f.agent} returned fewer scene cards than this project has segments
-                  {f.detail ? ` (${f.detail})` : ""}. Its cards were kept; the remaining ones at the
-                  end were filled in by the built-in builder and will read as mechanical.
+                  The {f.agent} could not use the planning model&apos;s reply for some batches
+                  {f.detail ? ` (${f.detail})` : ""}, so the built-in builder wrote those scenes from
+                  the story beats; they will read as mechanical.
                 </>
               ) : (
                 <>
@@ -1482,6 +1486,21 @@ export function StoryboardView({ projectId }: { projectId: string }) {
               storyboard.scenes.map((scene) => scene.id),
             )}
           </p>
+          {builderScenes.length ? (
+            <p className="mt-2 text-xs text-amber-100" data-testid="storyboard-builder-scenes">
+              Written by the builder:{" "}
+              {builderScenes.map((scene, i) => (
+                <span key={scene.id}>
+                  {i ? ", " : ""}
+                  <a href={`#scene-${scene.id}`} className="underline hover:text-white">
+                    scene {scene.sceneNumber}
+                  </a>
+                </span>
+              ))}
+              . To have the planning model write them, open <em>Rewrite prompts for selected scenes</em>{" "}
+              below, press <em>Pick the builder&apos;s scenes</em>, then <em>Rewrite cards</em>.
+            </p>
+          ) : null}
           <p className="mt-2 text-[11px] text-amber-200/70">
             Long storyboards are the usual cause: every card is produced in one request, so a
             project with many segments can exceed what the model will return in one go. Load the
@@ -1861,6 +1880,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
               <SelectedScenePromptTools
                 projectId={projectId}
                 scenes={storyboard.scenes}
+                builderSceneIds={builderScenes.map((scene) => scene.id)}
                 rendersVideo={stages.video}
                 disabled={busy || promptToolsBusy || Boolean(remoteAgent) || Boolean(queue?.active) || queueBusy || Boolean(sceneBusy)}
                 rewriting={rewritingAll}
@@ -2166,6 +2186,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                   }
                   canDelete={storyboard.scenes.length > 1}
                   orderNotice={orderNotices[scene.id]}
+                  builderWritten={builderSceneIds.has(scene.id)}
                   cast={cast}
                   wardrobeChanges={record.project.wardrobeChanges?.[scene.id]}
                   continuousTake={continuity !== "cut"}

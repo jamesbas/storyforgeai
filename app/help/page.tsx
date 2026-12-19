@@ -793,8 +793,10 @@ export default function HelpPage() {
             Every stage uses the one model the engine serves, and it does not read images, so the
             vision model is not used while it is selected: QC grades prompt text and reference images
             are not described. It cannot hold answers to a schema the way LM Studio can, so a call
-            that comes back in the wrong shape falls back to the built-in builder and says so, as with
-            any model.
+            that comes back in the wrong shape is repaired where it can be and asked for once more,
+            and only then falls back to the built-in builder, which the storyboard names scene by
+            scene. The server also switches off WanGP&apos;s repetition penalty for its own requests:
+            with it on, the model would eventually drop the quotes JSON needs around every key.
           </p>
         </section>
 
@@ -2197,6 +2199,15 @@ export default function HelpPage() {
             prompts from the corrected cards, so the next rewrite cannot bring the mistake back.
             Wardrobe changes carry forward to later scenes as they do when set by hand; the preview
             names those scenes, and <strong>Repair prompts</strong> updates their wardrobe.
+          </p>
+          <p className={p}>
+            A scene card the built-in builder wrote — because the planning model&apos;s reply for
+            its batch could not be used — is labelled on the card and named in the storyboard&apos;s
+            banner. <strong>Pick the builder&apos;s scenes</strong> selects them all, and{" "}
+            <strong>Rewrite cards</strong> has the Storyboard Agent write the picked cards again
+            from their story beats, each handed the card before it, as a storyboard run would. You
+            review the new cards the same way; accepting saves them, clears the label and rewrites
+            the ticked prompts from them.
           </p>
           <p className={p}>
             The panel lints what you type and shows warnings under the field — a repeated sentence,

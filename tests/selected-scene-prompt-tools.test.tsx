@@ -126,4 +126,42 @@ describe("selected scene prompt tools", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Cards saved and prompts rewritten for scene 1");
     expect(screen.queryByTestId("card-feedback-preview")).toBeNull();
   });
+
+  it("picks the builder's scenes, has the Storyboard Agent rewrite them, and marks the accepted edits as rewritten", async () => {
+    const preview = {
+      sourceHash: "b".repeat(64),
+      scenes: [{
+        sceneId: "s2", sceneNumber: 2, summary: "Written again.",
+        edit: { sceneId: "s2", card: { title: "Rewritten" }, wardrobe: null },
+        changes: [{ field: "title", before: "Scene 2", after: "Rewritten" }],
+      }],
+      failed: [],
+      warnings: [],
+    };
+    const record = { project: { id: "p1" }, storyboard: { scenes } } as unknown as ProjectRecord;
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => new Response(
+      JSON.stringify(init?.method === "PUT" ? { record, promptsRewritten: true } : preview), { status: 200 },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const onSaved = vi.fn();
+    render(
+      <SelectedScenePromptTools
+        projectId="p1" scenes={scenes} builderSceneIds={["s2"]} rendersVideo disabled={false} rewriting={false}
+        onRewrite={vi.fn(async () => {})} onSaved={onSaved}
+      />,
+    );
+    fireEvent.click(screen.getByText("Rewrite prompts for selected scenes"));
+    fireEvent.click(screen.getByTestId("pick-builder-scenes"));
+    fireEvent.click(screen.getByRole("button", { name: "Rewrite cards for 1 scene" }));
+
+    await screen.findByTestId("card-feedback-preview");
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/projects/p1/cards/rewrite");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toEqual({ sceneIds: ["s2"] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept and rewrite prompts" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(record));
+    expect(JSON.parse(String(fetchMock.mock.calls[1]![1]!.body))).toEqual({
+      sourceHash: preview.sourceHash, targets: ["start", "end", "video"], edits: [preview.scenes[0]!.edit], rewritten: true,
+    });
+  });
 });

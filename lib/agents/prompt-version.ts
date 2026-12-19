@@ -35,7 +35,9 @@ export const PROMPT_VERSIONS = {
   // every plan.
   // v10: a card with a physical act ends on that act held, and the release
   // begins the next card, so the closing keyframe shows it.
-  storyboard: "storyboard-v10",
+  // v11: ids, numbering, timing and status are no longer asked of the model;
+  // they were always derived, and a card that omitted one lost its batch.
+  storyboard: "storyboard-v11",
   // v10: Krea 2 is told its published prompting rules — natural-language
   // paragraph, bound attributes, concrete light and materials, quoted lettering,
   // no quality tags or weighting syntax, and a short task-specific negative.

@@ -45,7 +45,7 @@ export type AgentContext = {
   conceptVisuals?: ConceptVisuals;
   sceneDrafts?: SceneDraft[];
   /** Agents that fell back to their deterministic builder during this run. */
-  fallbacks?: { agent: string; reason: string; detail?: string }[];
+  fallbacks?: { agent: string; reason: string; detail?: string; scenes?: string[] }[];
   /** Receives one provenance record per artifact produced during this run. */
   onExecution?: ExecutionCollector;
   /** Groups every execution produced by one user action. */

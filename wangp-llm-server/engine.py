@@ -49,11 +49,12 @@ def resolve_engine(requested: str, wgp_config: dict[str, Any]) -> tuple[str, int
 
 
 class Engine:
-    def __init__(self, app_dir: str, requested_engine: str, quantization: str, speculative: str):
+    def __init__(self, app_dir: str, requested_engine: str, quantization: str, speculative: str, repetition_penalty: str = "off"):
         self.app_dir = app_dir
         self.requested_engine = requested_engine
         self.quantization = quantization
         self.speculative = speculative
+        self.repetition_penalty = repetition_penalty
         self.engine_name = requested_engine
         self.llm = None
         self.tokenizer = None
@@ -102,6 +103,11 @@ class Engine:
             kwargs.update(cudaGraphs=["llm_model"] if getattr(llm, "_lm_engine_mmgp_graphs", False) else False, autoPreload=True, smartPinning=0,
                           cpuCompute=["llm_model"] if cpu_compute != "off" else False, cpuComputeForce=cpu_compute == "on")
         self._offload = offload.profile(dict(runtime.pipe_models), profile_no=0, residencyClass=1, **kwargs)
+        if self.repetition_penalty == "off":
+            # WanGP penalises every token already seen (1.05, when Deepy's repetition penalty is on), prompt included. JSON
+            # repeats the same quote, key and brace tokens hundreds of times, and under the penalty the model starts writing
+            # keys without their quotes partway through a card. Read per request, so this leaves WanGP's own setting alone.
+            llm._prompt_enhancer_repetition_penalty = 1.0
         self.llm, self.tokenizer = llm, runtime.llm_tokenizer
         return time.perf_counter() - started
 

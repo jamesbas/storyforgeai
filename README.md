@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.33** | 2026-12-18 | **Fewer storyboard scenes fall back to the built-in builder, and the ones that do are named and can be rewritten.** On WanGP's engine a storyboard could keep only 10 of 16 model-written cards: a batch of scenes was discarded whole when the reply's JSON slipped or a card left out a field StoryForgeAI sets itself. The WanGP LLM server now turns off WanGP's repetition penalty for its own requests, which was making the model drop the quotes around keys partway through a card; malformed replies went from 1 in 12 to none in 24 on the same batches. StoryForgeAI no longer asks the model for ids, numbering, timing or status, repairs keys missing their quotes and stray trailing commas, and asks once more for a batch whose reply was malformed. Scenes the builder still writes are named in the storyboard banner and labelled on their cards, and **Rewrite cards**, under **Rewrite prompts for selected scenes**, has the Storyboard Agent write just those cards again for you to review and accept. A scene card's camera movement can now be up to 2,000 characters when saved, so a long model-written note no longer blocks saving the card. |
 | **3.32** | 2026-12-18 | **Planning can run on WanGP's own language-model engine, several times faster than LM Studio on one GPU.** WanGP runs the models behind Deepy on a harness built for a single consumer card; measured with Qwen4 35B-A3B on a 16 GB card, it wrote about 140 to 170 tokens a second against LM Studio's 35 to 70. With `WANGP_LLM_ENABLED=true`, **Settings, AI planning models** gains **Planning engine**. Choose **WanGP engine** and every planning call goes to it, through a small server StoryForgeAI starts with WanGP's own Python when planning needs it and ends before every render, so the card is fully free again. The Storyboard's planning-model panel shows the engine's state, and **Load for planning** and **Unload to free GPU** start and end it. It needs no separate LM Studio install and no second copy of a model WanGP has already downloaded. The engine is text only, so nothing reads images while it is selected. LM Studio stays the default. |
 | **3.31** | 2026-12-15 | **A frame that came out wrong from a correct prompt can be re-rendered in one click, keyframe reruns can re-render failing frames, and long Krea prompts can be shortened again.** **Preview fix** on a finding about a rendered frame asked the model to change a prompt that was already right, then said the text might already resolve it and to check again, which only looked at the same picture. Such a finding now offers **Re-render on a new seed**, which takes a new seed and queues that scene's keyframes to be checked again, and the fix says plainly that the picture needs re-rendering. **Check and re-render once** now also covers a keyframe rerun of selected scenes: failing scenes are rendered again together on new seeds, checked again together, and each keeps whichever version has fewer problems, with the next scene following a replaced end frame; a scene that goes back is restored exactly. The keyframe check's action question now looks only at the scene's key action, not at where a hand rests or a head turns. A trim now keeps just the first sentence carrying each requirement; it had kept every sentence naming the car, seat or lot, which in a story set in a car left almost nothing it could shorten. |
 | **3.30** | 2026-12-14 | **The Krea prompt length limit can be raised.** Since 3.26, Krea 2 image prompts stop at 350 words, about what Krea reads of a prompt sent without reference photos before it silently drops the rest, and no other setting could raise that. **Settings, Prompt length limits** now has **Krea 2 image words**: leave it empty to keep 350, or set a higher number to try longer Krea prompts, up to 600. The other limits still apply beneath it, and other image models ignore it. Rewrite prompts to use a new value. |
 | **3.29** | 2026-12-14 | **Keyframes are checked after a run renders them, not between renders.** In 3.28 a batch checked each scene's keyframes straight after rendering them. Where WanGP and the vision model share one GPU, every switch between them reloads a model, so that cost two model loads for every scene. A full generation batch now renders every keyframe first, checks them all back to back, and only then applies the face swap and renders the clips, so a wrong frame is still never animated. With **Check and re-render once**, the failing frames are rendered again together and checked again together; a kept end frame is carried into the next scene, and an end frame edited from it follows. Keyframes you render for selected scenes, one scene, or a single preview are checked once that run finishes, through the Scene check queue, and are only flagged. The progress bar shows **Checking keyframes** while it runs, and the setting is now called **Check keyframes after they render**. |
-| **3.28** | 2026-12-14 | **Keyframes can be checked as they render, and rendered once more when they come out wrong.** A correct prompt can still render someone in the wrong seat, one person twice, or the wrong place, and nothing looked at the picture until you did. The new **Check keyframes** looks at a scene's rendered keyframes with the vision model and asks five things: is everyone in their seat or position (judged from the vehicle, not the side of the picture), are exactly the expected people in frame, is it the right place, are the clothes right, and is the scene's action shown. Run it from a scene's **Scene check** panel or for selected scenes. With **Check keyframes as they render** (Project, Settings, Scene check), a batch, a scene's generation and a keyframe rerun run it on each scene before its clip and before its end frame is carried into the next scene. **Check and flag** records what is wrong and carries on; **Check and re-render once** also renders a failing frame again on a new seed and keeps whichever has fewer problems. It is on, as Check and flag, by default only for a project with approved concept requirements; other projects render exactly as before. A check that cannot run never stops a batch. Each check is one vision call per scene, and where WanGP and the vision model share a GPU the model is reloaded for every scene. |
 
 ---
 
@@ -138,6 +138,15 @@ recent updates are kept below — every release ever made is in
   selected scenes** and it is applied directly to the start frame, end frame or video
   prompts you tick, or, with **Also correct the scene cards**, previewed as card and
   wardrobe corrections that the prompts are then rewritten from.
+- **Builder-written scenes, named and rewritable** — when the planning model's reply
+  for a batch of scene cards cannot be used, the built-in builder writes those scenes
+  so the storyboard is still complete. The storyboard banner and each such card now say
+  which scenes they are, and **Rewrite cards** (under **Rewrite prompts for selected
+  scenes**, with **Pick the builder's scenes**) has the Storyboard Agent write just
+  those cards again, each handed the card before it, for you to review and accept.
+  Before a batch reaches the builder, a malformed reply is asked for once more, keys
+  missing their quotes or a trailing comma are repaired, and ids, numbering, timing
+  and status are no longer asked of the model, since StoryForgeAI sets them itself.
 - **Project import** — restore a deleted project from its `project.json` record or
   a `storyboard.json` export. Import always creates a new project, so it can never
   overwrite one.
@@ -924,7 +933,16 @@ Enhancer*, or the first load downloads it.
 - **No schema-constrained output.** The engine cannot hold decoding to a JSON
   schema, so it refuses `json_schema` and the format ladder settles on
   `json_object` after one refused call. Answers are still validated against the
-  schema; one in the wrong shape falls back like any other `schema_mismatch`.
+  schema; one in the wrong shape falls back like any other `schema_mismatch`,
+  after the repairs and the one retry described under *Builder-written scenes*.
+- **No repetition penalty.** WanGP penalises tokens it has already written
+  (1.05, when Deepy's repetition penalty is on in WanGP's settings). A JSON answer
+  repeats the same quotes, keys and braces hundreds of times, and under that
+  penalty the model started writing keys without their quotes partway through a
+  scene card. The server turns it off for its own requests only, leaving WanGP's
+  setting alone; measured on the same storyboard batches, malformed replies went
+  from 1 in 12 to none in 24. Start the server with `--repetition-penalty wangp`
+  to apply WanGP's setting instead.
 - **Thinking is off** (`WANGP_LLM_THINKING=true` turns it on) and `max_tokens` is
   capped at `WANGP_LLM_MAX_TOKENS` (16384), which sizes the engine's KV cache.
   Prompt-cache priming is skipped: the engine keeps no prompt cache between calls.

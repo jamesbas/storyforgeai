@@ -104,6 +104,12 @@ export const cardFeedbackApplySchema = z.object({
   targets: z.array(feedbackTargetSchema).min(1).max(3)
     .refine((targets) => new Set(targets).size === targets.length, "Each target may be picked once."),
   edits: z.array(cardEditSchema).min(1).max(500),
+  /** The edits are fresh cards from the Storyboard Agent, so those scenes are no longer the builder's. */
+  rewritten: z.boolean().optional(),
+}).strict();
+
+export const cardRewriteRequestSchema = z.object({
+  sceneIds: z.array(z.string().min(1)).min(1, "Pick at least one scene.").max(500),
 }).strict();
 
 export type CardFeedbackApplyResult = {

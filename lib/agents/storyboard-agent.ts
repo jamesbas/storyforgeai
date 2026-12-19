@@ -17,7 +17,7 @@ import type { FailureReason } from "@/lib/schemas/provenance";
 import type { Project } from "@/lib/schemas/project";
 import type { Character } from "@/lib/schemas/character";
 import type { AgentContext } from "@/lib/agents/types";
-import type { PlanningProvider } from "@/lib/agents/llm/provider";
+import type { PlanningProvider, ProviderResult } from "@/lib/agents/llm/provider";
 import { config } from "@/lib/config";
 import { logEvent } from "@/lib/telemetry";
 
@@ -234,7 +234,48 @@ function carriedWardrobeDirective(
   );
 }
 
-const sceneDraftsSchema = z.object({ scenes: z.array(sceneDraftSchema) });
+/**
+ * What the model is asked for: a card without the bookkeeping StoryForgeAI owns.
+ *
+ * Ids, numbering, timing and status are overwritten from the project's
+ * segmentation as soon as a card comes back (`withDerivedTiming`), but while the
+ * schema demanded them a card that left one out rejected its whole batch. Live
+ * on WanGP's engine, three cards that each forgot `status` sent three scenes to
+ * the builder.
+ */
+const modelCardSchema = sceneDraftSchema.omit({
+  id: true,
+  projectId: true,
+  sceneNumber: true,
+  startTimeSeconds: true,
+  endTimeSeconds: true,
+  targetDurationSeconds: true,
+  trimAtEndSeconds: true,
+  status: true,
+});
+type ModelCard = z.infer<typeof modelCardSchema>;
+const sceneDraftsSchema = z.object({ scenes: z.array(modelCardSchema) });
+
+/**
+ * Replies worth asking for again once: the model answered, but not in a shape
+ * that could be used. A timeout or a refused request is not retried — on a slow
+ * local server that would double a wait that has already failed.
+ */
+const RETRYABLE: ReadonlySet<FailureReason> = new Set(["unparseable_json", "schema_mismatch"]);
+
+/** A returned card as a draft. The bookkeeping is a placeholder until timing is derived. */
+function toDraft(card: ModelCard, project: Project): SceneDraft {
+  return {
+    ...card,
+    id: "",
+    projectId: project.id,
+    sceneNumber: 1,
+    startTimeSeconds: 0,
+    endTimeSeconds: project.segmentSeconds,
+    targetDurationSeconds: project.segmentSeconds,
+    status: "planned",
+  };
+}
 
 /**
  * Give every card a dialogue mode, and honour a project with no dialogue.
@@ -286,6 +327,121 @@ function withDerivedTiming(scenes: SceneDraft[], project: Project): SceneDraft[]
   });
 }
 
+/** Writes scene cards a batch at a time, the same way for a storyboard and for a rewrite. */
+function cardWriter(ctx: AgentContext, provider: PlanningProvider) {
+  const brief = ctx.brief!;
+  const storyPlan = ctx.storyPlan!;
+  const visualBible = ctx.visualBible!;
+  const cast = ctx.cast ?? [];
+  const system =
+    storyboardSystem(ctx.project.segmentSeconds, ctx.project.dialogueRequired, ctx.project.dialogueDepth) +
+    creativeModeDirective(ctx.project) +
+    explicitnessDirective(ctx.project, "plan") +
+    seamDirective(ctx.project) +
+    conceptRequirementsDirective(ctx.contract) +
+    castSystemDirective(cast) +
+    precedenceDirective(cast, ctx.plans, ctx.contract) +
+    BATCH_INSTRUCTIONS_POINTER;
+  const continued = new Set(storyPlan.continuedSegments ?? []);
+
+  // Identical in every batch and always first, so each call opens with these
+  // exact bytes. Built once so nothing can make one batch's copy differ.
+  const sharedPayload = {
+    project: planningProject(ctx.project),
+    // Project-wide, so it belongs in the prefix every batch shares.
+    conceptRequirements: conceptRequirementsPayload(ctx.contract),
+    brief,
+    visualBible,
+    plans: splitPlansForSegments(ctx.plans, []).shared,
+  };
+
+  return {
+    perCall: cardsPerCall(),
+    async prime(): Promise<void> {
+      // The serialized object minus its closing brace: a strict prefix of every
+      // batch's user message, which continues with the cast.
+      await provider.prime?.(system, JSON.stringify(sharedPayload).slice(0, -1), sceneDraftsSchema, {
+        systemPromptScope: "storyboard",
+      });
+    },
+    /**
+     * Cards for scenes `start + 1` to `end` of `total`, written after `before`
+     * — every scene that precedes them, as it now stands.
+     */
+    async write(
+      start: number,
+      end: number,
+      total: number,
+      before: readonly SceneDraft[],
+    ): Promise<{ cards: ModelCard[]; result: ProviderResult<z.infer<typeof sceneDraftsSchema>>; retried: boolean }> {
+      const previous = before[start - 1];
+      const segmentNumbers = Array.from({ length: end - start }, (_, i) => start + i + 1);
+      // Segment 1 has nothing before it to continue, whatever the plan claims.
+      const continuedHere = segmentNumbers.filter((n) => n > 1 && continued.has(n));
+      // The cast is re-sent with every batch, so it has to show what everyone is
+      // wearing now rather than what the project started them in.
+      const now = castWardrobeAfter(cast, before.slice(0, start));
+      // Scoped to this batch. Handed over whole, the per-scene maps gave a call
+      // writing four scenes the Director's notes for the whole film, and it
+      // wrote them: one card came back as three later intents merged.
+      const plans = splitPlansForSegments(ctx.plans, segmentNumbers);
+      // Ordered from what never changes to what changes every batch, so each
+      // call opens with the same bytes as the last and the server's prompt cache
+      // covers everything above the cast.
+      const user = JSON.stringify({
+        ...sharedPayload,
+        cast: planningCast(now.cast),
+        othersWardrobe: Object.keys(now.others).length ? now.others : undefined,
+        // Only this batch's beats, so the model is not tempted to cover the rest.
+        segmentNumbers,
+        emotionalProgression: storyPlan.emotionalProgression.slice(start, end),
+        // Keyed by segment, so a card cannot be written against the wrong beat by
+        // miscounting a list. Sent once: the same beats also went as a plain
+        // array, which repeated every beat in every request for no gain.
+        beatsBySegment: Object.fromEntries(
+          segmentNumbers.map((n) => [String(n), storyPlan.segmentBeats[n - 1] ?? ""]),
+        ),
+        sceneIntent: plans.sceneIntent,
+        sceneShotPlans: plans.sceneShotPlans,
+        continuedSegments: continuedHere.length ? continuedHere : undefined,
+        previousScene: previous
+          ? {
+              sceneNumber: start,
+              title: previous.title,
+              visualDescription: previous.visualDescription,
+              actionDescription: previous.actionDescription,
+              cameraMovement: previous.cameraMovement,
+              dialogue: previous.dialogue,
+              narrationText: previous.narrationText,
+            }
+          : undefined,
+        batchInstructions: (
+          batchDirective(start + 1, end, total) +
+          continuationDirective(continuedHere) +
+          carriedWardrobeDirective(cast, now)
+        ).trim(),
+      });
+
+      const ask = providerCall(provider, system, user, sceneDraftsSchema, { systemPromptScope: "storyboard" });
+      let result = await ask();
+      let retried = false;
+      // Without a grammar holding it to the schema, a model occasionally slips
+      // in one reply and not the next; one more try costs a batch's time, and
+      // the alternative is the builder writing these scenes.
+      if (!result.ok && RETRYABLE.has(result.reason)) {
+        logEvent("storyboard.batch_retried", {
+          projectId: ctx.project.id,
+          batch: `${start + 1}-${end}`,
+          reason: result.reason,
+        });
+        retried = true;
+        result = await ask();
+      }
+      return { cards: result.ok ? result.value.scenes.slice(0, end - start) : [], result, retried };
+    },
+  };
+}
+
 export async function storyboardAgent(
   ctx: AgentContext,
   provider: PlanningProvider | null,
@@ -316,130 +472,51 @@ export async function storyboardAgent(
     return withDialogueModes(built(), ctx.project);
   }
 
-  const cast = ctx.cast ?? [];
   const wanted = ctx.project.segmentCount;
-  const system =
-    storyboardSystem(ctx.project.segmentSeconds, ctx.project.dialogueRequired, ctx.project.dialogueDepth) +
-    creativeModeDirective(ctx.project) +
-    explicitnessDirective(ctx.project, "plan") +
-    seamDirective(ctx.project) +
-    conceptRequirementsDirective(ctx.contract) +
-    castSystemDirective(cast) +
-    precedenceDirective(cast, ctx.plans, ctx.contract) +
-    BATCH_INSTRUCTIONS_POINTER;
-
+  const writer = cardWriter(ctx, provider);
   const fallbackDrafts = built();
   const scenes: SceneDraft[] = [];
-  const continued = new Set(storyPlan.continuedSegments ?? []);
-  let builderFilled = 0;
+  // Which scenes the builder wrote, so the storyboard can name them.
+  const builderIndexes: number[] = [];
   let batchReason: FailureReason | undefined;
+  let retries = 0;
   // Recorded on the execution so the badge can say which model wrote the cards.
   // It was blank, which left a per-stage model choice impossible to confirm
   // from the storyboard itself.
   const modelsUsed = new Set<string>();
-  const perCall = cardsPerCall();
 
-  // Identical in every batch and always first, so each call opens with these
-  // exact bytes. Built once so nothing can make one batch's copy differ.
-  const sharedPayload = {
-    project: planningProject(ctx.project),
-    // Project-wide, so it belongs in the prefix every batch shares.
-    conceptRequirements: conceptRequirementsPayload(ctx.contract),
-    brief,
-    visualBible,
-    plans: splitPlansForSegments(ctx.plans, []).shared,
-  };
-  if (wanted > perCall) {
-    // The serialized object minus its closing brace: a strict prefix of every
-    // batch's user message, which continues with the cast.
-    await provider.prime?.(system, JSON.stringify(sharedPayload).slice(0, -1), sceneDraftsSchema, {
-      systemPromptScope: "storyboard",
-    });
-  }
+  if (wanted > writer.perCall) await writer.prime();
 
-  for (let start = 0; start < wanted; start += perCall) {
-    const end = Math.min(start + perCall, wanted);
-    const previous = scenes[start - 1];
-    const segmentNumbers = Array.from({ length: end - start }, (_, i) => start + i + 1);
-    // Segment 1 has nothing before it to continue, whatever the plan claims.
-    const continuedHere = segmentNumbers.filter((n) => n > 1 && continued.has(n));
-    // The cast is re-sent with every batch, so it has to show what everyone is
-    // wearing now rather than what the project started them in.
-    const now = castWardrobeAfter(cast, scenes);
-    // Scoped to this batch. Handed over whole, the per-scene maps gave a call
-    // writing four scenes the Director's notes for the whole film, and it
-    // wrote them: one card came back as three later intents merged.
-    const plans = splitPlansForSegments(ctx.plans, segmentNumbers);
-    // Ordered from what never changes to what changes every batch, so each
-    // call opens with the same bytes as the last and the server's prompt cache
-    // covers everything above the cast.
-    const user = JSON.stringify({
-      ...sharedPayload,
-      cast: planningCast(now.cast),
-      othersWardrobe: Object.keys(now.others).length ? now.others : undefined,
-      // Only this batch's beats, so the model is not tempted to cover the rest.
-      segmentNumbers,
-      emotionalProgression: storyPlan.emotionalProgression.slice(start, end),
-      // Keyed by segment, so a card cannot be written against the wrong beat by
-      // miscounting a list. Sent once: the same beats also went as a plain
-      // array, which repeated every beat in every request for no gain.
-      beatsBySegment: Object.fromEntries(
-        segmentNumbers.map((n) => [String(n), storyPlan.segmentBeats[n - 1] ?? ""]),
-      ),
-      sceneIntent: plans.sceneIntent,
-      sceneShotPlans: plans.sceneShotPlans,
-      continuedSegments: continuedHere.length ? continuedHere : undefined,
-      previousScene: previous
-        ? {
-            sceneNumber: start,
-            title: previous.title,
-            visualDescription: previous.visualDescription,
-            actionDescription: previous.actionDescription,
-            cameraMovement: previous.cameraMovement,
-            dialogue: previous.dialogue,
-            narrationText: previous.narrationText,
-          }
-        : undefined,
-      batchInstructions: (
-        batchDirective(start + 1, end, wanted) +
-        continuationDirective(continuedHere) +
-        carriedWardrobeDirective(cast, now)
-      ).trim(),
-    });
-
-    const result = await providerCall(
-      provider,
-      system,
-      user,
-      sceneDraftsSchema,
-      { systemPromptScope: "storyboard" },
-    )();
+  for (let start = 0; start < wanted; start += writer.perCall) {
+    const end = Math.min(start + writer.perCall, wanted);
+    const { cards, result, retried } = await writer.write(start, end, wanted, scenes);
+    if (retried) retries += 1;
     if (result.model) modelsUsed.add(result.model);
-    const returned = result.ok ? result.value.scenes.slice(0, end - start) : [];
     // Missing cards still use the existing, explicitly reported builder fallback.
-    if (returned.length !== end - start) {
-      batchReason ??= returned.length ? "short_collection" : result.ok ? "unknown" : result.reason;
+    if (cards.length !== end - start) {
+      batchReason ??= cards.length ? "short_collection" : result.ok ? "unknown" : result.reason;
     }
     for (let i = 0; i < end - start; i += 1) {
-      const card = returned[i];
-      if (card) scenes.push(card);
+      const card = cards[i];
+      if (card) scenes.push(toDraft(card, ctx.project));
       else {
         scenes.push(fallbackDrafts[start + i]!);
-        builderFilled += 1;
+        builderIndexes.push(start + i);
       }
     }
-    if (returned.length !== end - start) {
+    if (cards.length !== end - start) {
       logEvent("agent.fallback", {
         projectId: ctx.project.id,
         agent: "storyboard",
         reason: "batch_short",
         batch: `${start + 1}-${end}`,
         expectedScenes: end - start,
-        returnedScenes: returned.length,
+        returnedScenes: cards.length,
       });
     }
   }
 
+  const builderFilled = builderIndexes.length;
   const fromLlm = wanted - builderFilled;
   // Reported, not rewritten: whether a lowered bra leaves her topless is the
   // story's call. Surfacing it is what lets someone fix the card before the
@@ -464,7 +541,10 @@ export async function storyboardAgent(
         ? batchReason ?? "unknown"
         : vagueWardrobe.length ? "invalid_set" : undefined,
       detail: [
-        ...(builderFilled ? [`${fromLlm} of ${wanted} scene cards written by the model`] : []),
+        ...(builderFilled
+          ? [`${fromLlm} of ${wanted} scene cards written by the model; the builder wrote scenes ${sceneList(builderIndexes.map((i) => i + 1))}`]
+          : []),
+        ...(retries ? [`${retries} batch${retries === 1 ? "" : "es"} needed a second request`] : []),
         ...(vagueWardrobe.length
           ? [`Wardrobe in scenes ${vagueWardrobe.join(", ")} moves clothing without saying what is bare; review the costume change.`]
           : []),
@@ -474,7 +554,8 @@ export async function storyboardAgent(
     }),
   );
 
-  if (builderFilled === 0) return withDialogueModes(withDerivedTiming(scenes, ctx.project), ctx.project);
+  const timed = withDialogueModes(withDerivedTiming(scenes, ctx.project), ctx.project);
+  if (builderFilled === 0) return timed;
 
   // Carried on the context so it reaches the stored snapshot, not just the log.
   ctx.fallbacks = [
@@ -483,7 +564,86 @@ export async function storyboardAgent(
       agent: "Storyboard Agent",
       reason: builderFilled === wanted ? "no_valid_response" : "scene_count_short",
       detail: `${wanted - builderFilled} of ${wanted} scene cards written by the model`,
+      // By id, so the list still names the right cards after scenes are moved.
+      scenes: builderIndexes.map((i) => timed[i]!.id),
     },
   ];
-  return withDialogueModes(withDerivedTiming(scenes, ctx.project), ctx.project);
+  return timed;
+}
+
+/** "1–3, 13–15": scene numbers as runs. */
+export function sceneList(numbers: readonly number[]): string {
+  const sorted = [...new Set(numbers)].sort((a, b) => a - b);
+  const runs: [number, number][] = [];
+  for (const n of sorted) {
+    const last = runs.at(-1);
+    if (last && last[1] === n - 1) last[1] = n;
+    else runs.push([n, n]);
+  }
+  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
+}
+
+/**
+ * Write fresh cards for some scenes of an existing storyboard.
+ *
+ * The same requests the storyboard makes — system prompt, shared payload and
+ * batch instructions — with each run of picked scenes handed the card before
+ * it and the wardrobe as it stands there, so a rewritten card reads as part of
+ * the storyboard it sits in. Nothing is saved: the caller previews the cards.
+ * A scene whose batch could not be used is in `failed`, with the reason.
+ */
+export async function rewriteSceneCards(
+  ctx: AgentContext,
+  provider: PlanningProvider,
+  existing: readonly SceneDraft[],
+  indexes: readonly number[],
+): Promise<{ cards: Map<number, SceneDraft>; failed: Map<number, string> }> {
+  if (!ctx.brief || !ctx.storyPlan || !ctx.visualBible) {
+    throw new Error("rewriteSceneCards requires brief, storyPlan and visualBible in context");
+  }
+  const writer = cardWriter(ctx, provider);
+  const picked = [...new Set(indexes)].filter((i) => i >= 0 && i < existing.length).sort((a, b) => a - b);
+  // Consecutive picks share a batch, up to the storyboard's batch size.
+  const batches: [number, number][] = [];
+  for (const index of picked) {
+    const last = batches.at(-1);
+    if (last && last[1] === index && last[1] - last[0] < writer.perCall) last[1] = index + 1;
+    else batches.push([index, index + 1]);
+  }
+
+  const working = [...existing];
+  const cards = new Map<number, SceneDraft>();
+  const failed = new Map<number, string>();
+  for (const [start, end] of batches) {
+    const { cards: written, result } = await writer.write(start, end, existing.length, working);
+    for (let i = start; i < end; i += 1) {
+      const card = written[i - start];
+      const scene = existing[i]!;
+      if (!card) {
+        failed.set(
+          i,
+          result.ok
+            ? "The planning model returned fewer cards than were asked for."
+            : `The planning model's reply could not be used (${result.reason}${result.detail ? `: ${result.detail}` : ""}).`,
+        );
+        continue;
+      }
+      const draft: SceneDraft = {
+        ...toDraft(card, ctx.project),
+        id: scene.id,
+        projectId: scene.projectId,
+        sceneNumber: scene.sceneNumber,
+        startTimeSeconds: scene.startTimeSeconds,
+        endTimeSeconds: scene.endTimeSeconds,
+        targetDurationSeconds: scene.targetDurationSeconds,
+        trimAtEndSeconds: scene.trimAtEndSeconds,
+        status: scene.status,
+      };
+      const [withMode] = withDialogueModes([draft], ctx.project);
+      // The next batch continues from this card, not the one it replaces.
+      working[i] = withMode!;
+      cards.set(i, withMode!);
+    }
+  }
+  return { cards, failed };
 }
