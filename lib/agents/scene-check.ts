@@ -306,6 +306,7 @@ const RULE_CATEGORY: Record<string, SceneFinding["category"]> = {
   limb_conflict: "staging",
   requirement_dropped: "concept",
   seat_named_by_side: "concept",
+  prompt_too_long: "model_contract",
 };
 
 const RULE_EXPLANATION: Record<string, string> = {
@@ -322,6 +323,8 @@ const RULE_EXPLANATION: Record<string, string> = {
   framing_too_tight: "The shot size is too tight to hold everyone the prompt puts in it.",
   requirement_dropped:
     "This frame leaves out or contradicts an approved requirement it shows: the vehicle by its make or model, the place, or who sits where.",
+  prompt_too_long:
+    "This prompt is longer than the image model reads. Krea 2 reads about 370 words and drops the rest without a warning, and the end is where the headcount and the appended cast and wardrobe lines sit. Shorten the written part.",
   seat_named_by_side:
     "A seat is named by its side, such as 'the right-hand seat'. An image model reads that as the side of the picture, which turns with the camera; name it by role.",
 };

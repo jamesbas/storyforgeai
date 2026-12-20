@@ -15,6 +15,7 @@ import {
   normaliseNegative,
   positiveConstraintClause,
   unfoldableTerms,
+  withoutNegatedModifiers,
 } from "@/lib/agents/negative-prompt";
 import { statedHeadcount } from "@/lib/media/seam";
 import {
@@ -216,7 +217,11 @@ function routeNegative(
   if (!terms) return { prompt, negativePrompt: negative };
 
   if (negativePromptReaches(family, declaresNegative, model.modelType)) {
-    return { prompt, negativePrompt: terms };
+    // A keyframe that both names an absence and sends it as a negative draws
+    // it anyway; the negative carries it on its own. A clip's "without
+    // stopping" is direction, not a trait, so only frames are edited.
+    const still = context.purpose === "start_frame" || context.purpose === "end_frame";
+    return { prompt: still && !isFiboFamily(family) ? withoutNegatedModifiers(prompt, terms) : prompt, negativePrompt: terms };
   }
 
   const foldOptions = { family, prompt };

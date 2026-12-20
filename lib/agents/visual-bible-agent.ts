@@ -32,7 +32,13 @@ export const VISUAL_BIBLE_SYSTEM =
   " For every character who is not in the supplied cast, state what they wear as complete, " +
   "specific garments with colours and fastenings — \"a black short-sleeved shirt, buttoned, and " +
   "dark jeans\" — and never describe clothing as open, unbuttoned, revealing or worn over a " +
-  "bare chest unless the concept says that is the point.";
+  "bare chest unless the concept says that is the point." +
+  // Every prompt reads this description. "A mask cut smooth over the eyes and
+  // nose with no eye holes" reached each frame that named the man, and each
+  // one rendered the eye holes.
+  " Describe every garment, accessory and feature by what is there, never by what is missing: " +
+  "'a smooth, unbroken leather surface over the eyes', not 'no eye holes'; 'sleeveless', not " +
+  "'no sleeves'. An image model draws what a description names, including what it says is absent.";
 
 export async function visualBibleAgent(
   ctx: AgentContext,

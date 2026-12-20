@@ -1,5 +1,11 @@
-import { splitSentences } from "@/lib/agents/media-prompt-spec";
-import { describesMotion, stripMotion } from "@/lib/agents/still-frame";
+import { countWords, splitSentences } from "@/lib/agents/media-prompt-spec";
+import {
+  SHOT_DIRECTION_IN_STILL,
+  describesMotion,
+  stillStates,
+  stripMotion,
+  withoutShotDirections,
+} from "@/lib/agents/still-frame";
 import { namesExplicitContent } from "@/lib/agents/explicitness";
 import {
   isTighterThan,
@@ -125,6 +131,12 @@ export type ImageGateContext = {
    * left to report is a prompt someone edited it out of.
    */
   identities?: readonly IdentityAnchor[];
+  /**
+   * How many words the image model's text encoder reads before it drops the
+   * rest. Read only for stored-prompt warnings: a prompt past it renders
+   * without its end, and nothing else says so.
+   */
+  encoderWords?: number;
   /**
    * The approved requirements bound to this scene that a word can settle.
    * Absent without an approved contract. Never applied to an edit prompt: the
@@ -1085,22 +1097,36 @@ export function repairImagePrompt(
   // It still earns a retry and a flag; it no longer edits a good prompt.
   const unnamed = codes.includes("anatomy_unnamed");
 
-  if (codes.includes("euphemism") || unnamed) {
-    const restated = splitSentences(stripMotion(ctx.scene.actionDescription ?? ""))
-      .map(unsaid)
-      .filter((sentence): sentence is string => Boolean(sentence));
-    if (restated.length) {
-      const lead =
-        frame === "start"
-          ? "Shown at the first instant of this action:"
-          : "Shown at the last instant of this action:";
-      additions.push(`${lead} ${restated.join(" ")}`);
+  // The card's own words go after every structural sentence the repair adds:
+  // a trim cuts from the end, and these are the restatement, not the frame.
+  // Live, the whole narrated action went in ahead of "Exactly three people are
+  // in frame" — up to 234 words of camera travel and "Opens on the identical
+  // frame segment 8 ended on: ECU…" — so Krea's cut-off took the headcount and
+  // the shot came out at whatever size the pasted directions implied.
+  const restatements: string[] = [];
+  let restatedWords = 0;
+  const restate = (text: string | undefined) => {
+    if (!text || restatedWords + countWords(text) > RESTATED_WORDS) return;
+    restatements.push(text);
+    restatedWords += countWords(text);
+  };
+  // A frame with nobody in it is a frame on the place or an object; the
+  // action's people and their motion have no business in it.
+  if ((codes.includes("euphemism") || unnamed) && ctx.frameParticipants?.[frame]?.people !== 0) {
+    // Only this frame's instant, from the card's own words, as the deterministic
+    // builders do: a keyframe shows one moment, not the action from end to end.
+    const states = stillStates(withoutShotDirections(ctx.scene.actionDescription ?? ""));
+    const instant = frame === "start" ? states.start : states.end;
+    const stated = instant ? unsaid(`${instant}.`) : undefined;
+    if (stated) {
+      restate(`${frame === "start" ? "Shown at the first instant of this action:" : "Shown at the last instant of this action:"} ${stated}`);
     }
   }
   if (unnamed) {
     for (const sentence of explicitSentences(ctx.scene)) {
+      if (SHOT_DIRECTION_IN_STILL.test(sentence)) continue;
       const text = unsaid(sentence);
-      if (text) additions.push(text);
+      if (text) restate(text);
     }
   }
   if (dressesParticipant) {
@@ -1145,5 +1171,8 @@ export function repairImagePrompt(
     const opening = unsaid(ctx.scene.visualDescription ?? "");
     if (opening) additions.unshift(opening);
   }
-  return [body, ...additions].filter(Boolean).join(" ");
+  return [body, ...additions, ...restatements].filter(Boolean).join(" ");
 }
+
+/** The most of the card's words a repair restates into one frame. */
+const RESTATED_WORDS = 60;

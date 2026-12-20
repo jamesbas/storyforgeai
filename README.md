@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.41** | 2026-12-20 | **Keyframes match their prompts more often.** A keyframe check on a freshly generated project found most frames off, and the causes were in how prompts were assembled. A repair step pasted the scene's whole action into a still, camera moves and a second shot size included, so close-ups rendered as wide shots. Long prompts ran past what Krea 2 reads (about 370 words) and lost their ending, often the headcount and the cast and wardrobe lines; the finished prompt is now trimmed to fit, keeping those, and a keyframe still too long is flagged **prompt_too_long**. Features described as missing ("a mask with no eye holes") rendered with that feature; agents now describe what is there, and where the model takes a negative prompt the absence moves there. An item a character keeps on throughout, such as a mask, is now carried into every frame they appear in. Agents are also told to name only what a tight shot can hold. Regenerate a project's keyframe prompts to get the new wording; the absence handling and the length flag apply at once. |
 | **3.40** | 2026-12-20 | **Fix every scene check finding in one step.** After a keyframe or prompt check, fixing meant opening each scene, previewing one fix, applying it, and repeating for every finding. **Fix issues across scenes**, under **Check selected scenes** on the Storyboard, lists every open finding grouped by scene: tick them (**Select all**, **Errors only**, or scene by scene) and press **Fix N issues and re-render**. Each fix is made as an applied **Preview fix** would be, without stopping to show it, and one that would add a new problem is left out. A frame whose prompt already asks for the right thing gets a new seed instead. Then the keyframes of every changed scene, and of any scene that opens on a changed end frame, are rendered again and checked again. It can be cancelled, and ends with a summary of what was fixed and why anything was not. |
 | **3.39** | 2026-12-19 | **Cancelling a keyframe run no longer leaves the GPU busy.** With **Check keyframes after they render** on, which it is by default for a project with approved concept requirements, cancelling a keyframe run still checked every scene it had already rendered: the vision model loaded and kept the GPU working for minutes after the cancel. On WanGP's engine it then held about 15 GB of graphics memory for another 20 minutes. Now a cancelled run checks nothing, cancelling during the checks or the re-renders of **Check and re-render once** stops them and puts back any frame not yet checked, and WanGP's engine is ended once a render's checks are done unless planning work still needs it. **Check keyframes** still runs them by hand. |
 | **3.38** | 2026-12-19 | **Each planning stage can have its own thinking budget on WanGP's engine.** One thinking setting applied to every call, and prompt writing, which makes two calls per scene, is where it costs most: at 4,096 tokens each prompt took about 30 seconds instead of 5 to 10. Under **Thinking (WanGP engine)** in **Settings, AI planning models**, **Story and storyboard thinking**, **Creative plans thinking** and **Prompt writing thinking** now set a budget per stage, Off or 1,024 to 8,192 tokens, or follow the setting above, so the story can think while prompts stay quick. Applies from the next call. |
 | **3.37** | 2026-12-19 | **A render no longer leaves WanGP's engine stuck and a storyboard waiting for an hour.** When a render started while a storyboard was being written on WanGP's engine, the engine was stopped in the middle of an answer. It could not finish exiting: it kept the GPU busy and its memory full, and every planning call after it waited ten minutes before giving up, so the storyboard sat on *Waiting for the model…*. Now a render waits for the planning call in progress to finish, the engine ends any answer cleanly before it exits, an engine that still will not exit is stopped by force, and a stuck one is replaced at once instead of waited on. The README explains how to restart the engine by hand. |
-| **3.36** | 2026-12-19 | **Settings no longer shows model choices that WanGP's engine ignores.** With **WanGP engine** selected under **Settings, AI planning models**, the Planning model, stage and Vision model pickers still appeared, listing LM Studio models, though every AI call, image reading included, goes to WanGP's engine. They are now hidden while it is selected, and a note says the engine's model is used for everything. Your LM Studio choices are kept and come back when you switch the engine to LM Studio. |
 
 ---
 
@@ -637,11 +637,23 @@ neutral one.
   Turbo ignores negative prompts, so its exclusions are folded in as the thing to
   render instead; RAW and RAW Edit sample with guidance and receive theirs directly.
   Krea reads about the first 507 tokens of a prompt sent without reference photos
-  (roughly 380 words) and silently drops the rest, so Krea image prompts are held to
+  (roughly 370 words) and silently drops the rest, so Krea image prompts are held to
   350 words by default, whatever the other prompt length settings allow — set **Krea 2
-  image words** under Settings → Prompt length limits to try longer ones anyway. Each
-  person's action and point of contact is written before their appearance so the
-  important part comes early.
+  image words** under Settings → Prompt length limits to try longer ones anyway. The
+  limit covers the whole finished prompt, including the cast and wardrobe lines added
+  after the agent writes it; when the text added to repair a frame is what pushes it
+  over, that is trimmed first, and the headcount and each person's first mention are
+  always kept. A keyframe still longer than Krea reads is flagged **prompt_too_long**
+  on its scene, because its end would never reach the render. Each person's action
+  and point of contact is written before their appearance so the important part comes
+  early.
+- **Every image prompt names only what its shot can hold, and what is there rather
+  than what is missing.** A close-up that also mentions the lamp above it or the rest
+  of the room comes back as a wide shot, and "a mask with no eye holes" comes back
+  with eye holes, so the agents are told to describe the light by its effect and a
+  feature by what replaces it. Where the model receives a negative prompt (Krea 2 RAW,
+  Qwen and others), any "with no …" left in a keyframe is moved there instead of
+  being sent in the description.
 - **Wan** asks for motion and camera and little else, so its clip prompts are short.
 - **LTX** wants one flowing present-tense paragraph, and writes its own soundtrack
   from that prompt, so ambience and dialogue belong in it.

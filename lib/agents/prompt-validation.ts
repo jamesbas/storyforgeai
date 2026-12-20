@@ -14,6 +14,8 @@ import { storyCharacters } from "@/lib/agents/cast";
 import { identityAnchors, missingComplexion } from "@/lib/agents/identity";
 import { requirementDrops, sceneRequirementChecks } from "@/lib/agents/requirement-gate";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
+import { countWords, imageEncoderWords } from "@/lib/agents/media-prompt-spec";
+import { familyOf } from "@/lib/wangp/family";
 
 /**
  * A frame prompt that names someone without the skin tone or ethnicity their
@@ -54,6 +56,9 @@ export function imagePromptWarnings(
     ...wardrobeConflicts(prose, context.wardrobeByPerson?.[frame] ?? {}, context.knownParticipants)
       .map((message) => `${frame}: ${message}`),
     ...(kind === "frame" && !structured ? identityWarnings(prose, frame, context) : []),
+    // No count in the text: a fix is refused for any warning it adds, and a
+    // prompt one word longer would otherwise read as a new problem.
+    ...(context.encoderWords && countWords(prose) > context.encoderWords ? [`${frame}: prompt_too_long`] : []),
   ];
 }
 
@@ -90,6 +95,7 @@ export function storedSceneImageContext(
   };
   const story = storyCharacters(bible, cast);
   const requirements = sceneRequirementChecks(contract, contract?.binding, scene);
+  const encoderWords = imageEncoderWords(familyOf(project.imageModel));
   return {
     ...basicImageContext(current, known, {
       start: frameWardrobeByName(wardrobe, "start", cast, current.frameVisibility?.start),
@@ -100,6 +106,7 @@ export function storedSceneImageContext(
       ...story.map((person) => ({ name: person.name, description: person.identity })),
     ]),
     ...(requirements.length ? { requirements } : {}),
+    ...(encoderWords ? { encoderWords } : {}),
   };
 }
 

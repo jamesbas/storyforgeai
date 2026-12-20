@@ -261,6 +261,22 @@ export const IMAGE_PROMPT_SYSTEM =
   "while the others are seated, kneeling or lying down, because the frame crops the odd one " +
   "out at the neck. If the action genuinely requires it, say so and choose a wide or full " +
   "shot that can hold them all head to foot. " +
+  // An extreme close-up "filled by the foot of one base post" also asked for the
+  // bulb hanging above it, the structure's shadow across the floor and the near-
+  // black perimeter. Krea draws everything it is told is there, so it pulled
+  // back to the whole structure — and the frame failed its check for not being
+  // the close-up it said it was.
+  "Name only what is inside the frame you chose. In a close-up or tighter, describe the " +
+  "subject that fills it and what lies directly behind it; leave out the light source, the " +
+  "rest of a structure, the room's walls and edges, and any person or object the frame " +
+  "cannot hold. Describe the light by what it does to the subject — a hard highlight, a deep " +
+  "shadow — not by the lamp. Everything a prompt names, the image model makes room for. " +
+  // "A mask cut smooth over the eyes with no eye holes" rendered eye holes, in
+  // frame after frame: an encoder has no operator for "no".
+  "Describe every person, garment and object by what is there, never by what is missing: " +
+  "write 'a smooth, unbroken leather surface over the eyes', not 'no eye holes'; 'sleeveless', " +
+  "not 'no sleeves'. A missing feature named in the prompt is drawn. Put such absences in " +
+  "the negative prompt instead. " +
   "For any character who is not in the supplied cast, state the wardrobe as specific named " +
   "garments with colours — never a vague placeholder such as 'casual attire', " +
   "'contemporary clothing' or 'appropriate outfit' — and repeat that same wardrobe wording " +
@@ -1200,6 +1216,10 @@ type ImageBudget = {
 /** Below this the model has too little room to describe anyone at all. */
 const MIN_FRAME_WORDS = 45;
 
+/** The gate repair's restatement of the card, the first thing a trim gives up. */
+const RESTATEMENT = /^Shown at the (?:first|last) instant of this action:/;
+const HEADCOUNT = /\bExactly [^.]*\bin frame\b|\bNo (?:people|one) (?:is|are) in frame\b/i;
+
 /**
  * The image word ceiling, applied to what the model can actually control.
  *
@@ -1251,14 +1271,35 @@ function imageBudget(
         const named = participants
           .map((name) => sentences.find((s) => s.toLowerCase().includes(name.trim().toLowerCase())))
           .filter((s): s is string => Boolean(s));
-        fitted[frame] = trimToBudget(text, limit, 1, [
+        const edit = frame === "endFrameEditPrompt" ? sentences.filter((sentence) =>
+          /\b(?:preserve|keep|unchanged|identity references)\b/i.test(sentence),
+        ) : [];
+        // The repair's restatement of the card goes first: it is the last resort,
+        // and the frame already says what it shows.
+        const source = sentences.some((sentence) => RESTATEMENT.test(sentence))
+          ? sentences.filter((sentence) => !RESTATEMENT.test(sentence)).join(" ")
+          : text;
+        let next = trimToBudget(source, limit, 1, [
           ...named,
-          ...imageConstraintSentences(text),
-          ...protect(text),
-          ...(frame === "endFrameEditPrompt" ? sentences.filter((sentence) =>
-            /\b(?:preserve|keep|unchanged|identity references)\b/i.test(sentence),
-          ) : []),
+          ...imageConstraintSentences(source),
+          ...protect(source),
+          ...edit,
         ]);
+        // Every sentence about a body, a hand or a side is a constraint, so in a
+        // frame of people nearly all of them are, and the trim above can remove
+        // nothing: live prompts shipped at 488 and 523 words, recorded as
+        // trimmed and still over, and Krea dropped their last hundred. What
+        // must survive is the framing, each person's first mention, the
+        // headcount and the approved requirements.
+        if (countWords(next) > limit) {
+          next = trimToBudget(source, limit, 1, [
+            ...named,
+            ...sentences.filter((sentence) => HEADCOUNT.test(sentence)),
+            ...protect(source),
+            ...edit,
+          ]);
+        }
+        fitted[frame] = next;
       }
       return fitted;
     },

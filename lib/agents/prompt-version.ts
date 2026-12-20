@@ -20,7 +20,9 @@ export const PROMPT_VERSIONS = {
   // v3: the concept's stated skin tone or ethnicity for people outside the cast
   // is quoted, required in their descriptions, and asked for again when dropped.
   // v4: approved concept requirements are supplied and outrank every plan.
-  visualBible: "visual-bible-v4",
+  // v5: garments, accessories and features are described by what is there,
+  // never as an absence an image model would draw.
+  visualBible: "visual-bible-v5",
   // v2: each batch is handed the wardrobe as it stands after the changes
   // declared so far, and the undressing case is stated as a requirement.
   // v5: wardrobe states say what is now bare, not only where the garment went.
@@ -57,7 +59,9 @@ export const PROMPT_VERSIONS = {
   // that leaves out or contradicts an approved requirement is retried, then
   // repaired; on Krea, each person's action comes before their appearance and
   // the prompt is held under what Krea reads.
-  imagePrompt: "image-prompt-v17",
+  // v18: a frame names only what its shot size can hold, and describes
+  // garments and features by what is there rather than as absences.
+  imagePrompt: "image-prompt-v18",
   // v4: a scene continuing from the one before it is handed its actual opening
   // frame in the payload, not just told about it in the system prompt.
   // v8: story characters are named in the cast line, and Ref2VA binds each

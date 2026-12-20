@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { imagePromptDirective } from "@/lib/agents/model-directives";
 import { lookPromptSuffix, placeLook } from "@/lib/agents/look";
-import { positiveConstraintClause, unfoldableTerms } from "@/lib/agents/negative-prompt";
+import { positiveConstraintClause, unfoldableTerms, withNegatedTraits } from "@/lib/agents/negative-prompt";
+import { KREA_ENCODER_WORDS } from "@/lib/agents/media-prompt-spec";
+import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import { SIMPLIFY_PROMPT_SYSTEM } from "@/lib/agents/prompt-simplifier";
 import { isKreaGuided, negativePromptReaches } from "@/lib/wangp/family";
 import { buildImageManifest } from "@/lib/services/wangp-service";
@@ -230,6 +232,27 @@ describe("Krea negatives in the final manifest", () => {
     const manifest = await buildImageManifest({ ...args, modelType: "krea2_turbo_edit" });
     expect(manifest.settings.negative_prompt ?? "").toBe("");
     expect(manifest.settings.prompt).toBe(`${args.prompt} Render with correct natural anatomy.`);
+  });
+
+  /** Live: "with no eye holes" in the positive drew eye holes, whatever the negative said. */
+  it("takes an absence out of a RAW keyframe's prompt once its negative carries it", async () => {
+    kreaClient("krea2_raw");
+    const prompt = "Medium shot, eye level. Coal wears a plain black leather mask cut smooth over the eyes " +
+      "with no eye holes, no stitching and no ornament. No people are in frame behind him.";
+    const negative = withNegatedTraits("blurry", prompt);
+    const manifest = await buildImageManifest({ ...args, modelType: "krea2_raw", prompt, negativePrompt: negative });
+    expect(manifest.settings.negative_prompt).toBe("blurry, eye holes, stitching, ornament");
+    expect(manifest.settings.prompt).toBe(
+      "Medium shot, eye level. Coal wears a plain black leather mask cut smooth over the eyes. " +
+      "No people are in frame behind him.",
+    );
+  });
+
+  it("warns when a keyframe is longer than Krea reads", () => {
+    const context = { scene: {} as never, participants: [], explicit: false, encoderWords: KREA_ENCODER_WORDS };
+    const long = `Medium shot. ${Array.from({ length: KREA_ENCODER_WORDS }, (_, i) => `word${i}`).join(" ")}.`;
+    expect(imagePromptWarnings(long, "end", context)).toContain("end: prompt_too_long");
+    expect(imagePromptWarnings("Medium shot. A short frame.", "end", context)).not.toContain("end: prompt_too_long");
   });
 });
 

@@ -831,6 +831,46 @@ describe("a prompt that says the same thing in other words", () => {
   });
 });
 
+/**
+ * Live: a card written for the clip and the edit was pasted whole into keyframes —
+ * 234 words of camera travel and "Opens on the identical frame segment 8 ended
+ * on: ECU", ahead of the headcount — and an object close-up got a whole scene.
+ */
+describe("restating the card into a held instant", () => {
+  const card = scene({
+    actionDescription:
+      "Opens on the identical frame segment 8 ended on: ECU low and front-on at hip height. " +
+      "Mark kneels behind Mara and draws her back against him. " +
+      "The camera pushes in slowly over four seconds. " +
+      "He holds her there until she rests her head on his shoulder.",
+    visualDescription: "The bed, the lamp, the two of them.",
+    storyBeat: "They settle together.",
+  });
+  const pair = { names: ["Mara", "Mark"], people: 2 };
+  const ctx = {
+    scene: card,
+    participants: ["Mara", "Mark"],
+    explicit: true,
+    establishedWardrobe: { start: "", end: "" },
+    frameParticipants: { start: pair, end: pair },
+  };
+  const vague = "Medium shot, eye level. Mara and Mark are close together on the bed.";
+
+  it("adds only this frame's instant, with no shot or camera direction, after the headcount", () => {
+    const repaired = repairImagePrompt(vague, "end", ["euphemism", "headcount_missing"], ctx);
+    expect(repaired).toContain("Shown at the last instant of this action: She rests her head on his shoulder.");
+    expect(repaired).not.toMatch(/ECU|Opens on|segment 8|pushes in|draws her back/);
+    expect(repaired.indexOf("Exactly two people are in frame.")).toBeLessThan(repaired.indexOf("Shown at the last instant"));
+  });
+
+  it("restates nothing into a frame with nobody in it", () => {
+    const empty = { names: [], people: 0 };
+    const object = "Extreme close-up, floor level. The foot of one timber post on bare concrete.";
+    const repaired = repairImagePrompt(object, "end", ["euphemism"], { ...ctx, frameParticipants: { start: empty, end: empty } });
+    expect(repaired).toBe(object);
+  });
+});
+
 describe("what actually comes out of the image agent", () => {
   it("gives a coy model one retry, telling it what was rejected", async () => {
     const { imageCalls, provider } = imageProvider(() => COY);

@@ -283,6 +283,57 @@ export function withNegatedTraits(negative: string, prompt: string): string {
 }
 
 /**
+ * "with no X", "without X" and a listed ", no X" — not a sentence that opens
+ * "No people are in frame", which is a headcount, not a trait.
+ */
+const NEGATED_MODIFIER =
+  /(?:\s*,\s*|\s+)(?:(?:and|or)\s+)?(?:with\s+no|without(?:\s+any)?)\s+([a-z][\w'-]*(?:\s+[a-z][\w'-]*){0,7})|(?:\s*,\s*|\s+(?:and|or)\s+)no\s+([a-z][\w'-]*(?:\s+[a-z][\w'-]*){0,7})/gi;
+
+/**
+ * The positive prompt without the absences its negative prompt already carries.
+ *
+ * `withNegatedTraits` leaves the positive text as written, and where the
+ * negative cannot reach the render that is right. Where it can, the positive
+ * still names the trait: a mask described as "cut smooth over the eyes and nose
+ * with no eye holes" rendered with eye holes, frame after frame, and the
+ * negative's "eye holes" could not outweigh the positive's. Only an absence
+ * whose trait is in the negative comes out, so nothing is lost, and a verb
+ * ("without moving") stays: it describes a pose, not a feature.
+ */
+export function withoutNegatedModifiers(prompt: string, negative: string): string {
+  const terms = new Set(negative.split(",").map((term) => term.trim().toLocaleLowerCase()).filter(Boolean));
+  if (!terms.size) return prompt;
+  const traitOf = (words: readonly string[]) =>
+    words.filter((word) => !WEAK_TRAIT.test(word)).join(" ").toLocaleLowerCase();
+  /** The longest run of `words` from `from` the negative names, ending on a word that is not filler. */
+  const named = (words: readonly string[], from: number, gerundIsVerb: boolean): number => {
+    for (let length = Math.min(4, words.length - from); length > 0; length -= 1) {
+      const head = words.slice(from, from + length);
+      if (WEAK_TRAIT.test(head[head.length - 1] ?? "")) continue;
+      // "without moving" is a pose; "no stitching" is a feature.
+      if (gerundIsVerb && /ing$/i.test(head.find((word) => !WEAK_TRAIT.test(word)) ?? "")) continue;
+      if (terms.has(traitOf(head))) return length;
+    }
+    return 0;
+  };
+  return prompt.replace(NEGATED_MODIFIER, (match, afterWith?: string, afterNo?: string) => {
+    const words = (afterWith ?? afterNo ?? "").split(/\s+/);
+    const gerundIsVerb = /\bwithout\b/i.test(match);
+    let used = named(words, 0, gerundIsVerb);
+    if (!used) return match;
+    // "no eye holes, no stitching and no ornament": the rest of the list, where the negative names it too.
+    while (/^(?:or|and)$/i.test(words[used] ?? "")) {
+      const skip = /^no$/i.test(words[used + 1] ?? "") ? 2 : 1;
+      const extra = named(words, used + skip, gerundIsVerb);
+      if (!extra) break;
+      used += skip + extra;
+    }
+    const rest = words.slice(used).join(" ");
+    return rest ? ` ${rest}` : "";
+  });
+}
+
+/**
  * Exclusions rewritten as the thing to render instead.
  *
  * BFL's guidance is not merely that FLUX ignores negatives but that the fix is

@@ -324,6 +324,19 @@ export function visualWordCount(text: string, dialogue?: readonly { line: string
 export const KREA_PROMPT_WORDS = 350;
 
 /**
+ * Where Krea's encoder stops reading: 507 tokens at the 1.37 tokens a word
+ * measured on the densest live prompts. Past this the prompt is not shortened
+ * but cut, without a word, and the end it loses is where StoryForge puts the
+ * headcount repair and the cast and wardrobe lines.
+ */
+export const KREA_ENCODER_WORDS = 370;
+
+/** How many words an image family's text encoder reads, where it stops reading at all. */
+export function imageEncoderWords(family: ModelFamily): number | undefined {
+  return family === "krea" ? KREA_ENCODER_WORDS : undefined;
+}
+
+/**
  * Word ceiling per family and segment length.
  *
  * Wan's published image-to-video formula is motion plus camera and nothing

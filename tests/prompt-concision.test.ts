@@ -337,6 +337,22 @@ describe("concise prompt generation", () => {
     }
   });
 
+  it("trims a prompt down to the ceiling even when every sentence is about a body", async () => {
+    const { project, drafts } = await fixture();
+    project.style = "";
+    project.tone = "";
+    // Each sentence names a hand, a side or her: all of them read as constraints,
+    // so the protected trim could cut nothing and the prompt shipped long.
+    const long = `${start} ${Array.from({ length: 40 }, (_, i) => `Her left hand rests on mark${i}.`).join(" ")}`;
+    const { fake } = provider([{ ...imageAnswer, startFramePrompt: long, endFramePrompt: long }]);
+    const [scene] = await attachScenePrompts(project, [drafts[0]!], fake);
+    for (const prompt of [scene!.prompts.startFramePrompt, scene!.prompts.endFramePrompt]) {
+      expect(countWords(prompt)).toBeLessThanOrEqual(wordBudget("flux", "image", 0));
+      expect(prompt).toContain("Ben stands directly behind Ana and holds Ana's right wrist");
+      expect(prompt).not.toContain("mark39");
+    }
+  });
+
   it("counts framing repairs in the final image ceiling when the composer is enabled", async () => {
     const { project, drafts } = await fixture();
     project.style = "";

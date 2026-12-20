@@ -109,6 +109,22 @@ export function stripMotion(text: string): string {
   return kept.join(" ");
 }
 
+/**
+ * Editing language: a shot size, a lens, or how this shot joins the one before.
+ *
+ * A card's action is written for the clip and the edit, so it can open "Opens
+ * on the identical frame segment 8 ended on: ECU low front-on at hip height".
+ * Pasted into a keyframe that already opens "Medium close-up", that is a second,
+ * contradictory framing, and the render follows whichever it weighs more.
+ */
+export const SHOT_DIRECTION_IN_STILL =
+  /\b(?:E?CU|XCU|MCU|MS|MWS|WS|EWS|POV|OTS|(?:extreme |medium |big )?close-?ups?|(?:medium|wide|long|full|establishing|two|tracking|insert|cut-?away) shots?|\d+\s?mm|lens|(?:frame )?segment \d+|opens? on|ends? on|ended on|cuts? (?:to|on|back)|match cut|same frame|identical frame|the shot|this shot|next shot|previous shot|holds? on|settles? on)\b/i;
+
+/** The sentences of an action that describe the scene rather than how it is shot or cut. */
+export function withoutShotDirections(text: string): string {
+  return splitSentences(text).filter((sentence) => !SHOT_DIRECTION_IN_STILL.test(sentence)).join(" ");
+}
+
 /** Where an action says what it comes to, rather than how it goes. */
 const RESOLUTION = /\b(?:until|finally)\s+/i;
 

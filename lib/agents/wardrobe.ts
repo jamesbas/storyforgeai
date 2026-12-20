@@ -28,6 +28,32 @@ const OUTFIT_CHANGES =
 const GARMENT_WORD =
   /\b(?:shirt|t-?shirt|tee|polo|henley|blouse|top|tank|jacket|coat|blazer|suit|sweater|jumper|hoodie|cardigan|vest|dress|sundress|gown|skirt|trousers|pants|slacks|chinos|jeans|denim|shorts|leggings|scrubs|overalls|uniform|robe|jumpsuit|tunic|button-?(?:up|down)|bra|panties|briefs|boxers|lingerie|pajamas?|pyjamas?|apron|kilt|swimsuit|bikini|trunks)\b/i;
 
+/**
+ * What stays on a body that is otherwise bare: a mask, a hood, a collar.
+ *
+ * Not an outfit, so `GARMENT_WORD` rightly ignores it, and a description that
+ * also says the man is naked reads as a change of clothes. Between the two, a
+ * man "naked but for a plain black leather mask" lost the mask everywhere: six
+ * frames of one live project named him and never said it, and the mask the
+ * concept required came out missing in render after render.
+ */
+const KEPT_ON =
+  /\b(?:masks?|hoods?|balaclavas?|blindfolds?|veils?|helmets?|goggles|collars?|harness(?:es)?|cuffs|gloves?)\b/i;
+/** The description says this is all he wears. */
+const NOTHING_ELSE =
+  /\b(?:naked|nude|no other (?:clothing|clothes|garments?)|nothing (?:else|but)|wears nothing)\b/i;
+/**
+ * A change of state, narrower than `OUTFIT_CHANGES`: "then" and a "strip" of
+ * cloth are not someone undressing, and a mask that never comes off is not a
+ * change at all.
+ */
+const ACCESSORY_CHANGES = /\b(?:initially|at first|removes?|takes? off|undress\w*|later|until|by segment)\b/i;
+
+/** Only things that stay on a bare body: no garment among them. */
+export function keptOnOnly(text: string): boolean {
+  return KEPT_ON.test(text) && !GARMENT_WORD.test(text);
+}
+
 export function outfitsFromBible(
   bible: { characters: readonly { name: string; description: string }[] } | undefined,
   cast: readonly Character[],
@@ -40,9 +66,16 @@ export function outfitsFromBible(
     const openingDescription = character.description.replace(
       /\s+which\s+(?:he|she|they)\s+(?:later\s+)?(?:removes?|strips?|takes? off)\b[\s\S]*/i, "",
     );
-    if (OUTFIT_CHANGES.test(openingDescription)) continue;
     const worn = /\b(?:wears?|wearing|dressed in|clad in)\s+([^.;]+)/i.exec(openingDescription);
     const outfit = worn?.[1]?.trim().replace(/[,\s]+$/, "");
+    // Bare but for what stays on: a nude state with that detail, which the
+    // timeline carries and a card's "naked" does not overwrite.
+    if (outfit && keptOnOnly(outfit) && NOTHING_ELSE.test(character.description) &&
+        !ACCESSORY_CHANGES.test(openingDescription)) {
+      outfits[name] = `nude, ${outfit}`;
+      continue;
+    }
+    if (OUTFIT_CHANGES.test(openingDescription)) continue;
     if (!outfit || isNudeState(outfit) || !GARMENT_WORD.test(outfit)) continue;
     // "Dressed in a gold chain" is nudity with jewellery, and "no shirt" is
     // an absence a text encoder reads as a shirt.
@@ -227,12 +260,33 @@ const NEGATED_GARMENTS: ReadonlyArray<readonly [RegExp, string, RegExp?]> = [
 /** Every "no X" or "without X" phrase, which names a garment without anyone wearing it. */
 const ABSENCE = /\b(?:no|without)\s+(?:other\s+)?[\w-]+(?:\s+(?:tops?|bottoms?|garments?|up))?/gi;
 
+/** A missing part with a one-word positive. */
+const NEGATED_FEATURES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\s*,?\s*\b(?:with\s+)?(?:no|without)\s+sleeves\b/gi, ", sleeveless"],
+  [/\s*,?\s*\b(?:with\s+)?(?:no|without)\s+straps\b/gi, ", strapless"],
+  [/\s*,?\s*\b(?:with\s+)?(?:no|without)\s+(?:a\s+)?back\b/gi, ", backless"],
+];
+
+/**
+ * A feature stated as missing, mid-description: "with no eye holes", ", no
+ * stitching and no ornament". Not one that opens the string, which is the
+ * whole state ("no shoes" has its own replacement above).
+ */
+const FEATURE_ABSENCE =
+  /(?:(?:\s*,\s*|\s+)(?:(?:and|or)\s+)?(?:with\s+no|without(?:\s+any)?)|(?:\s*,\s*|\s+(?:and|or)\s+)no)\s+[a-z][\w'-]*(?:\s+(?!and\b|or\b|with\b|but\b|no\b)[a-z][\w'-]*){0,2}/gi;
+
 export function positiveGarments(wardrobe: string): string {
   const worn = wardrobe.replace(ABSENCE, " ");
   let text = wardrobe;
   for (const [pattern, replacement, covered] of NEGATED_GARMENTS) {
     text = text.replace(pattern, covered?.test(worn) ? "" : replacement);
   }
+  for (const [pattern, replacement] of NEGATED_FEATURES) text = text.replace(pattern, replacement);
+  // Any absence still standing names a feature the garment does not have, and
+  // the encoder draws what it names: "cut smooth over the eyes with no eye
+  // holes" came back with eye holes. What it is made of stays; what it lacks goes.
+  const withoutAbsences = text.replace(FEATURE_ABSENCE, "");
+  if (withoutAbsences.trim()) text = withoutAbsences;
   return text
     .replace(/,\s*and nothing else/gi, " and nothing else")
     // Dropped absences leave their separators behind: ", ," and "— ,".
@@ -248,10 +302,14 @@ export function positiveGarments(wardrobe: string): string {
 
 /** Words naming something worn, or the state of being without it. */
 const WORN_WORD =
-  /\b(?:bikinis?|swim\w*|one-pieces?|bras?|bralettes?|lingerie|corsets?|bustiers?|bodysuits?|leotards?|teddy|camisoles?|tops?|tanks?|tees?|t-?shirts?|shirts?|blouses?|polos?|henleys?|dress(?:es)?|sundress(?:es)?|gowns?|robes?|jackets?|coats?|blazers?|sweaters?|jumpers?|hoodies?|sweatshirts?|cardigans?|vests?|bodices?|halters?|tunics?|uniforms?|jumpsuits?|overalls|pajamas?|pyjamas?|trousers|pants|jeans|slacks|chinos|joggers|sweatpants|leggings|tights|stockings|shorts|skirts?|kilts?|sarongs?|briefs|panties|knickers|thongs?|g-strings?|boxers|underwear|bottoms?|shoes|sneakers|trainers|boots|sandals|flip-?flops|heels|loafers|slippers|socks|hats?|caps?|beanies?|headbands?|bandanas?|scarf|scarves|gloves|belts?|ties?|jewell?ery|necklaces?|earrings?|bracelets?|rings?|watch(?:es)?|sunglasses|glasses|towels?|cover-ups?|straps?|fabric|cloth(?:es|ing)?|garments?|outfit|nothing|nude|naked|topless|shirtless|barefoot|bare[-\s](?:feet|chest(?:ed)?|breasts?|breasted))\b/i;
+  /\b(?:masks?|hoods?|balaclavas?|blindfolds?|veils?|helmets?|goggles|collars?|harness(?:es)?|cuffs|bikinis?|swim\w*|one-pieces?|bras?|bralettes?|lingerie|corsets?|bustiers?|bodysuits?|leotards?|teddy|camisoles?|tops?|tanks?|tees?|t-?shirts?|shirts?|blouses?|polos?|henleys?|dress(?:es)?|sundress(?:es)?|gowns?|robes?|jackets?|coats?|blazers?|sweaters?|jumpers?|hoodies?|sweatshirts?|cardigans?|vests?|bodices?|halters?|tunics?|uniforms?|jumpsuits?|overalls|pajamas?|pyjamas?|trousers|pants|jeans|slacks|chinos|joggers|sweatpants|leggings|tights|stockings|shorts|skirts?|kilts?|sarongs?|briefs|panties|knickers|thongs?|g-strings?|boxers|underwear|bottoms?|shoes|sneakers|trainers|boots|sandals|flip-?flops|heels|loafers|slippers|socks|hats?|caps?|beanies?|headbands?|bandanas?|scarf|scarves|gloves|belts?|ties?|jewell?ery|necklaces?|earrings?|bracelets?|rings?|watch(?:es)?|sunglasses|glasses|towels?|cover-ups?|straps?|fabric|cloth(?:es|ing)?|garments?|outfit|nothing|nude|naked|topless|shirtless|barefoot|bare[-\s](?:feet|chest(?:ed)?|breasts?|breasted))\b/i;
 /** Words about the body, hair or skin rather than what covers it. */
 const BODY_WORD =
   /\b(?:hair|hairline|skin|complexion|eyes?|freckles?|makeup|lips|sweat\w*|sheen|shoulders?|ribs?|thighs?|arms?|legs?|stomach|belly|waist|sternum|collarbones?|neck|face|jaw|build|muscles?|figure|texture)\b/i;
+
+/** A clause saying where the garment before it sits or how it is made to fit. */
+const HOW_IT_SITS =
+  /^(?:cut|fitted|covering|covers|pulled|drawn|wrapped|tied|laced|buckled|strapped|stretched|sitting|sits|worn|moulded|molded|shaped)\b/i;
 
 /**
  * The garments of a wardrobe string, without the body it describes.
@@ -269,7 +327,8 @@ export function garmentsOnly(wardrobe: string): string {
   for (let i = 0; i < parts.length; i += 2) {
     const clause = parts[i]!;
     if (!clause.trim()) continue;
-    if (BODY_WORD.test(clause) && !WORN_WORD.test(clause)) continue;
+    // "cut smooth over the eyes and nose" is how the mask before it sits, not the body.
+    if (BODY_WORD.test(clause) && !WORN_WORD.test(clause) && !(kept.length && HOW_IT_SITS.test(clause))) continue;
     if (kept.length) kept.push(parts[i - 1] ?? ", ");
     kept.push(clause);
   }
@@ -302,9 +361,13 @@ export function othersWardrobeSuffix(others: Record<string, string>, body = ""):
   const entries = Object.entries(others).filter(([subject, outfit]) => {
     if (!outfit.trim()) return false;
     const garments = renderedOutfit(outfit.trim()).toLocaleLowerCase();
+    // Bare but for a mask: said already when his sentence carries most of the
+    // mask's own words, however the prompt phrased the rest of him.
+    const detail = nudeWithDetail(outfit.trim());
+    const keptOn = detail && keptOnOnly(detail) ? renderedOutfit(detail) : undefined;
     return !body.split(/[.!?]/).some((sentence) =>
       Object.keys(othersInFrame(sentence, { [subject]: outfit })).length > 0 &&
-      sentence.toLocaleLowerCase().includes(garments),
+      (sentence.toLocaleLowerCase().includes(garments) || (keptOn !== undefined && wordsCovered(sentence, keptOn) >= 0.5)),
     );
   });
   if (entries.length === 0) return "";
@@ -315,6 +378,16 @@ export function othersWardrobeSuffix(others: Record<string, string>, body = ""):
 }
 
 const SUBJECT_STOP_WORDS = new Set(["the", "a", "an", "and", "of", "in", "on", "at", "with"]);
+
+/** Share of a description's own words, three letters or more, that `text` repeats. */
+function wordsCovered(text: string, description: string): number {
+  const words = [...new Set(description.toLocaleLowerCase().match(/[a-z]{3,}/g) ?? [])]
+    .filter((word) => !COVERAGE_FILLER.has(word));
+  if (!words.length) return 1;
+  const said = text.toLocaleLowerCase();
+  return words.filter((word) => said.includes(word)).length / words.length;
+}
+const COVERAGE_FILLER = new Set(["and", "with", "the", "his", "her", "their", "over", "into", "from", "for", "except"]);
 
 /**
  * The unnamed subjects one frame actually shows.
@@ -537,6 +610,7 @@ export function isNudeState(wardrobe: string): boolean {
 export function wardrobeSentence(subject: string, wardrobe: string): string {
   if (isUndressed(wardrobe)) return `${subject} is completely naked with no clothing.`;
   const detail = nudeWithDetail(wardrobe);
+  if (detail && keptOnOnly(detail)) return `${subject} is nude except for ${renderedOutfit(detail)}.`;
   if (detail) return `${subject} is nude; ${renderedOutfit(detail)}.`;
   return `${subject} is dressed in ${renderedOutfit(wardrobe)}.`;
 }

@@ -478,10 +478,23 @@ flowchart TB
 6. **Nothing in a render prompt states an absence.** A text encoder has no
    operator for "no", so "black silk trousers, no shirt" embeds *shirt* and the
    render produces one. `positiveGarments` rewrites absent garments as bare skin,
-   and anything still phrased as an absence is copied into the negative prompt by
-   `withNegatedTraits`, where a sampler can act on it. The same rule explains why
+   drops any other absence a wardrobe line states ("with no eye holes, no
+   stitching"), and anything still phrased as an absence is copied into the
+   negative prompt by `withNegatedTraits`, where a sampler can act on it. Where
+   that negative actually reaches the render (`negativePromptReaches`),
+   `routeNegative` also takes the matching "with no …" phrases out of a
+   keyframe's positive text (`withoutNegatedModifiers`): live, a mask written
+   "with no eye holes" rendered eye holes in frame after frame even with "eye
+   holes" in the negative. Headcount sentences ("No people are in frame") and
+   verbs ("without moving") are left alone. The same rule explains why
    character-scoped exclusions are stripped: a negative prompt has no addressee,
    so "dark skin for <character>" suppresses dark skin for everybody in the frame.
+   Things that stay on a bare body — a mask, a hood, a collar — are a nude state
+   with detail (`keptOnOnly`), so a visual-bible man "naked but for a plain black
+   leather mask" carries the mask through the timeline and gets
+   "<name> is nude except for …" when a frame leaves it out; before, a mask was
+   not an outfit and "naked" read as a change of clothes, and the timeline held
+   nothing.
 7. **Some state flows backwards.** `foldWardrobeChanges` lifts costume changes the
    Storyboard Artist declared onto the project *before* any prompt is written,
    because a change carries forward to every later scene and so cannot live on the
@@ -1775,8 +1788,8 @@ model can draw was described.
 | `prompt_blank` | Schema-valid but empty or too short to render | Opening from `visualDescription` |
 | `action_dropped` | The scene's physical action is not in the prompt that renders it | No — a third of the card's content words cannot tell a paraphrase from a drop |
 | `participant_missing` | Somebody the scene puts in the shot is unnamed, so their cast sheet is never appended | Yes |
-| `euphemism` | The act replaced by a phrase naming an idea rather than a thing | Restated from the card |
-| `anatomy_unnamed` | Nothing for the model to draw | Restated from the card |
+| `euphemism` | The act replaced by a phrase naming an idea rather than a thing | Restated from the card — this frame's instant only |
+| `anatomy_unnamed` | Nothing for the model to draw | Restated from the card — this frame's instant only |
 | `contact_unstated` | Nothing says what is inside, against or around what | No — a template cannot choose |
 | `position_unstated` | The bodies have no arrangement to hold | No — a template cannot choose |
 | `motion_in_still` | Rhythm, camera travel or duration in a single frame | No |
@@ -1784,6 +1797,21 @@ model can draw was described.
 | `framing_too_tight` | A shot size too tight to hold the people named in it | Yes — `withFramingFloor` widens the shot phrase before the gate (and the framing the agent is told to open with), recorded as `repaired=framing_too_tight` |
 | `focal_point_hidden` | The camera is on the wrong side of the body part the frame is about | Yes, three-quarter rear |
 | `headcount_mismatch` | The closing frame adds somebody the opening frame has not got | No — pair-level |
+
+**What a restatement may carry.** The card's `actionDescription` is written for the
+clip and the edit, so pasting it whole into a keyframe put camera travel, a second
+shot size ("Opens on the identical frame segment 8 ended on: ECU…") and the action
+from start to finish into a single instant — up to 234 words, in front of the
+headcount sentence the same repair added. `repairImagePrompt` now restates only the
+frame's own instant (`stillStates`, after `withoutShotDirections` drops shot sizes,
+lenses and continuity directions), caps what it restates at 60 words, appends it
+after every structural sentence, and adds nothing to a frame with nobody in it.
+`imageBudget.fit` gives that restatement up first when a frame is over its ceiling,
+and if the protected trim still cannot reach the ceiling — every sentence about a
+body reads as a constraint, so in a frame of people nearly all are — it trims again
+keeping only the opening, each person's first mention, the headcount and the
+approved requirements. A stored keyframe still longer than its model's encoder
+reads (`imageEncoderWords`: about 370 words for Krea) raises `prompt_too_long`.
 
 Four properties worth stating:
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { outfitsFromBible, wardrobeTimeline } from "@/lib/agents/wardrobe";
+import { othersWardrobeSuffix, outfitsFromBible, positiveGarments, wardrobeTimeline } from "@/lib/agents/wardrobe";
 import { castPromptSuffix, describedInline } from "@/lib/agents/cast";
 import type { Project } from "@/lib/schemas/project";
 import type { Character } from "@/lib/schemas/character";
@@ -91,6 +91,48 @@ describe("what the visual bible says unnamed people wear", () => {
   it("never reads the pinned cast's description as an unnamed person's", () => {
     const withWorn = { characters: [{ name: "TLBr3f", description: "Wearing a red dress." }] };
     expect(outfitsFromBible(withWorn, [TLB])).toEqual({});
+  });
+});
+
+/**
+ * Live: five masked men, each "naked but for a plain black leather mask". A mask
+ * was not an outfit and "naked" read as a change of clothes, so the timeline
+ * carried nothing, six frames never mentioned the mask, and the ones that did
+ * said "with no eye holes" — which rendered eye holes.
+ */
+describe("bare but for a mask", () => {
+  const coal = {
+    name: "COAL",
+    description:
+      "The heavy first masked stranger, then the next. Male, heavy shoulders, a white cloth strip at one wrist. " +
+      "He wears a plain black leather mask, cut smooth over the eyes and nose with no eye holes and no ornament; " +
+      "it never lifts. He wears no other clothing.",
+  };
+  const scenes = [{ id: "s1", visualDescription: "COAL stands naked behind the board." }];
+
+  it("is a nude state carrying the mask, and a card's \"naked\" keeps it", () => {
+    const outfit = "nude, a plain black leather mask, cut smooth over the eyes and nose with no eye holes and no ornament";
+    expect(outfitsFromBible({ characters: [coal] }, [])).toEqual({ COAL: outfit });
+    expect(wardrobeTimeline(project(), scenes, [], { characters: [coal] }).get("s1")?.othersEnd).toEqual({ COAL: outfit });
+  });
+
+  it("still leaves a mask alone when nothing says it is all he wears", () => {
+    expect(outfitsFromBible({ characters: [{ name: "Z", description: "He wears a black mask." }] }, [])).toEqual({});
+  });
+
+  it("is said positively when a frame leaves it out, and not said twice when the frame has it", () => {
+    const others = outfitsFromBible({ characters: [coal] }, []);
+    expect(othersWardrobeSuffix(others, "Medium shot. COAL stands behind the board.")).toBe(
+      " Wardrobe continuity — COAL is nude except for a plain black leather mask, cut smooth over the eyes and nose.",
+    );
+    expect(othersWardrobeSuffix(others, "Medium shot. COAL, in a plain black leather mask cut smooth over his eyes and nose, stands behind the board."))
+      .toBe("");
+  });
+
+  it("turns a missing feature into what is there", () => {
+    expect(positiveGarments("a red dress with no sleeves")).toBe("a red dress, sleeveless");
+    expect(positiveGarments("a hood, no seams and no lining")).toBe("a hood");
+    expect(positiveGarments("black silk trousers, no shirt")).toBe("black silk trousers, bare chest");
   });
 });
 
