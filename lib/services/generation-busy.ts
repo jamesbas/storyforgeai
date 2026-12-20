@@ -7,6 +7,7 @@ import { listAgentRuns } from "@/lib/services/agent-runs";
 import { activeCanvasProjects } from "@/lib/services/canvas-queue";
 import { activeSceneQueueProjects } from "@/lib/services/scene-queue";
 import { activeSceneCheckProjects } from "@/lib/services/scene-check-service";
+import { activeFixRunProjects } from "@/lib/services/scene-check-fix-run";
 import { drainingProjects } from "@/lib/tasks/drainer";
 import { runningScheduledItem } from "@/lib/services/scheduler-state";
 
@@ -69,6 +70,9 @@ export function busyReasons(): BusyReason[] {
   }
   for (const projectId of activeSceneCheckProjects()) {
     reasons.push({ kind: "scene_check", projectId, label: "Scene check" });
+  }
+  for (const projectId of activeFixRunProjects()) {
+    reasons.push({ kind: "scene_check", projectId, label: "Fixing scene check findings" });
   }
   if (config.flags.durableTasks) {
     for (const projectId of drainingProjects()) {

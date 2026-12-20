@@ -13,6 +13,8 @@ import {
   SceneCheckTools,
   type CheckFirst,
 } from "@/components/storyboard/scene-check-tools";
+import { SceneCheckFixAll } from "@/components/storyboard/scene-check-fix-all";
+import { keyframeCheckMode } from "@/lib/schemas/scene-check";
 import { useSceneChecks } from "@/components/storyboard/use-scene-checks";
 import { BulkPromptTools } from "@/components/storyboard/bulk-prompt-tools";
 import { SelectedScenePromptTools } from "@/components/storyboard/selected-scene-prompt-tools";
@@ -1913,6 +1915,16 @@ export function StoryboardView({ projectId }: { projectId: string }) {
               />
             ) : null}
 
+            {storyboard.scenes.length > 0 ? (
+              <SceneCheckFixAll
+                scenes={storyboard.scenes}
+                checks={sceneChecks}
+                rendersKeyframes={stages.keyframes}
+                checksAutomatically={keyframeCheckMode(record.project, record.conceptContract) !== "off"}
+                renderActive={Boolean(queue?.active)}
+              />
+            ) : null}
+
             {stages.video && storyboard.scenes.length > 0 ? (
               <details className="mt-3 rounded-md border border-white/10 bg-black/20">
                 <summary className="cursor-pointer px-3 py-2 text-xs text-slate-400 hover:text-slate-200">
@@ -2260,7 +2272,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                           (candidate.state === "pending" || candidate.state === "running"));
                         return entry ? { depth: entry.depth, state: entry.state as "pending" | "running" } : undefined;
                       })()}
-                      busy={sceneBusy === scene.id || promptToolsBusy}
+                      busy={sceneBusy === scene.id || promptToolsBusy || sceneChecks.data?.fixRun?.state === "fixing"}
                       onRun={(depth) => void sceneChecks.run([scene.id], depth)}
                       onAccept={(depth, findingId, accepted) =>
                         void sceneChecks.accept(scene.id, depth, findingId, accepted)

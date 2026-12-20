@@ -105,7 +105,7 @@ export function SceneCheckTools({
           <button
             type="button"
             onClick={() => void checks.run(picked, depth)}
-            disabled={picked.length === 0}
+            disabled={picked.length === 0 || checks.data?.fixRun?.state === "fixing"}
             data-testid="check-selected-scenes"
             className="rounded-md border border-white/10 px-3 py-1.5 hover:border-accent disabled:opacity-50"
           >

@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.40** | 2026-12-20 | **Fix every scene check finding in one step.** After a keyframe or prompt check, fixing meant opening each scene, previewing one fix, applying it, and repeating for every finding. **Fix issues across scenes**, under **Check selected scenes** on the Storyboard, lists every open finding grouped by scene: tick them (**Select all**, **Errors only**, or scene by scene) and press **Fix N issues and re-render**. Each fix is made as an applied **Preview fix** would be, without stopping to show it, and one that would add a new problem is left out. A frame whose prompt already asks for the right thing gets a new seed instead. Then the keyframes of every changed scene, and of any scene that opens on a changed end frame, are rendered again and checked again. It can be cancelled, and ends with a summary of what was fixed and why anything was not. |
 | **3.39** | 2026-12-19 | **Cancelling a keyframe run no longer leaves the GPU busy.** With **Check keyframes after they render** on, which it is by default for a project with approved concept requirements, cancelling a keyframe run still checked every scene it had already rendered: the vision model loaded and kept the GPU working for minutes after the cancel. On WanGP's engine it then held about 15 GB of graphics memory for another 20 minutes. Now a cancelled run checks nothing, cancelling during the checks or the re-renders of **Check and re-render once** stops them and puts back any frame not yet checked, and WanGP's engine is ended once a render's checks are done unless planning work still needs it. **Check keyframes** still runs them by hand. |
 | **3.38** | 2026-12-19 | **Each planning stage can have its own thinking budget on WanGP's engine.** One thinking setting applied to every call, and prompt writing, which makes two calls per scene, is where it costs most: at 4,096 tokens each prompt took about 30 seconds instead of 5 to 10. Under **Thinking (WanGP engine)** in **Settings, AI planning models**, **Story and storyboard thinking**, **Creative plans thinking** and **Prompt writing thinking** now set a budget per stage, Off or 1,024 to 8,192 tokens, or follow the setting above, so the story can think while prompts stay quick. Applies from the next call. |
 | **3.37** | 2026-12-19 | **A render no longer leaves WanGP's engine stuck and a storyboard waiting for an hour.** When a render started while a storyboard was being written on WanGP's engine, the engine was stopped in the middle of an answer. It could not finish exiting: it kept the GPU busy and its memory full, and every planning call after it waited ten minutes before giving up, so the storyboard sat on *Waiting for the model…*. Now a render waits for the planning call in progress to finish, the engine ends any answer cleanly before it exits, an engine that still will not exit is stopped by force, and a stuck one is replaced at once instead of waited on. The README explains how to restart the engine by hand. |
 | **3.36** | 2026-12-19 | **Settings no longer shows model choices that WanGP's engine ignores.** With **WanGP engine** selected under **Settings, AI planning models**, the Planning model, stage and Vision model pickers still appeared, listing LM Studio models, though every AI call, image reading included, goes to WanGP's engine. They are now hidden while it is selected, and a note says the engine's model is used for everything. Your LM Studio choices are kept and come back when you switch the engine to LM Studio. |
-| **3.35** | 2026-12-19 | **WanGP's engine now reads images, and can think before it answers.** Until now, choosing WanGP's engine meant nothing in StoryForgeAI read images: QC graded prompt text only and reference images were not described. The model is a vision-language model, so it is now also the vision model while it is selected: it grades keyframes, runs Deep scene checks and reads reference images, about 11 to 13 seconds per image on a 16 GB card. **Settings, AI planning models** gains **Thinking (WanGP engine)**: Off, or 1,024 to 8,192 tokens of reasoning before each answer, like LM Studio's Reasoning Budget. When the budget runs out, the model is told to write its answer. It applies from the next call; image questions never think. |
 
 ---
 
@@ -1398,6 +1398,20 @@ each is previewed in turn against the text the fix before it left, and you apply
 or stop as you go. A scene reads *Out of date* the moment its card, prompts, cast or
 frames change — but while the only changes are fixes applied from its own findings, the
 rest stay fixable, so you re-run the check once at the end rather than after every fix.
+
+**Fix issues across scenes**, under **Check selected scenes** on the Storyboard, fixes
+findings from every scene in one step. It lists every open finding grouped by scene;
+tick them (**Select all**, **Errors only**, or scene by scene) and press **Fix N issues
+and re-render**. Starting it is your approval: each fix is made exactly as an applied
+**Preview fix** would be — against the text the fix before it left, and left out if it
+would add a new problem — without stopping to show it. The last scene is fixed first, so
+an end frame carried into the next scene's opening never puts that scene's findings out
+of date. A finding about a rendered frame whose prompt already asks for the right thing
+is rendered again on a new seed instead. Then the keyframes of every scene that changed
+are rendered again, with any scene that opens on a changed end frame, and checked again —
+by this run, or by **Check keyframes after they render** if it is on. The panel shows
+progress, can be cancelled, and ends with a summary of what was fixed and why anything
+was not.
 
 **Check first**, beside the keyframe and clip reruns for selected scenes, checks those
 scenes before rendering and holds any with an error. It is off by default; the project

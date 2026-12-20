@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { toErrorResponse } from "@/lib/http";
+import { ConflictError } from "@/lib/errors";
 import { assertManualRunAllowed } from "@/lib/services/generation-busy";
 import { sceneCheckRunSchema } from "@/lib/schemas/scene-check";
 import { getProjectRecord } from "@/lib/services/project-service";
@@ -10,6 +11,7 @@ import {
   getSceneCheckProgress,
   summariseSceneChecks,
 } from "@/lib/services/scene-check-service";
+import { getFixRun } from "@/lib/services/scene-check-fix-run";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +32,7 @@ export async function GET(_request: Request, props: { params: Promise<{ projectI
       checks: record.sceneChecks ?? {},
       status: await summariseSceneChecks(record),
       progress: getSceneCheckProgress(projectId),
+      fixRun: getFixRun(projectId) ?? null,
     }, noStore);
   } catch (err) {
     return toErrorResponse(err);
@@ -45,6 +48,9 @@ export async function POST(request: Request, props: { params: Promise<{ projectI
   const { projectId } = await props.params;
   try {
     assertManualRunAllowed("scene-checks");
+    if (getFixRun(projectId)?.state === "fixing") {
+      throw new ConflictError("Fixes are being applied to this project. Check again once they finish.");
+    }
     const { sceneIds, depth, thenRender } = sceneCheckRunSchema.parse(await request.json());
     const queued = thenRender
       ? await checkThenRender(projectId, sceneIds, depth, thenRender)

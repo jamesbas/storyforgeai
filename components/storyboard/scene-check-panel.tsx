@@ -12,7 +12,7 @@ import {
 } from "@/lib/schemas/scene-check";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 
-const DEPTH_LABEL: Record<SceneCheckDepth, string> = {
+export const DEPTH_LABEL: Record<SceneCheckDepth, string> = {
   quick: "Quick",
   deep: "Deep",
   keyframes: "Keyframes",
@@ -40,7 +40,7 @@ const STATUS_STYLE: Record<SceneCheckStatus, string> = {
   out_of_date: "border-slate-400/40 text-slate-300",
 };
 
-const FIELD_LABEL: Record<FindingField, string> = {
+export const FIELD_LABEL: Record<FindingField, string> = {
   card: "Scene card",
   startFramePrompt: "Start frame",
   endFramePrompt: "End frame",
@@ -50,7 +50,7 @@ const FIELD_LABEL: Record<FindingField, string> = {
   endImage: "Rendered end frame",
 };
 
-const SEVERITY_STYLE: Record<SceneFinding["severity"], string> = {
+export const SEVERITY_STYLE: Record<SceneFinding["severity"], string> = {
   error: "bg-red-500/15 text-red-200 border-red-500/40",
   warning: "bg-amber-400/10 text-amber-200 border-amber-400/40",
   info: "bg-white/5 text-slate-300 border-white/15",

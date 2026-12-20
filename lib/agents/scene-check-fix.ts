@@ -59,6 +59,10 @@ export type FixProposal =
   | { kind: "prompt"; field: FixableField; before: string; after: string; summary: string }
   | { kind: "card"; field: CardFixField; before: string; after: string; summary: string };
 
+/** Why no fix was offered, where the caller can act on it without reading the message. */
+export type FixRefusalReason = "already_resolved" | "prompt_already_asks";
+export type FixRefusal = { error: string; reason?: FixRefusalReason };
+
 const ALREADY_RESOLVED =
   "The model proposed no change — the current text may already resolve this, perhaps through an earlier fix. " +
   "Run the check again to confirm.";
@@ -93,7 +97,7 @@ export async function proposeFix(args: {
   currentCard: Record<CardFixField, string>;
   provider: PlanningProvider | null;
   sceneId: string;
-}): Promise<FixProposal | { error: string }> {
+}): Promise<FixProposal | FixRefusal> {
   const { finding } = args;
   if (!args.provider) return { error: "No planning model is configured, so a fix cannot be proposed." };
   const findingPayload = {
@@ -114,7 +118,7 @@ export async function proposeFix(args: {
     });
     if (!value) return { error: "The model returned no usable fix." };
     const before = args.currentCard[value.cardField];
-    if (value.revised.trim() === before.trim()) return { error: ALREADY_RESOLVED };
+    if (value.revised.trim() === before.trim()) return { error: ALREADY_RESOLVED, reason: "already_resolved" };
     if (readsAsRewrite(before, value.revised)) {
       return { error: "The proposed fix rewrote the field rather than repairing it, so it was not offered." };
     }
@@ -148,7 +152,9 @@ export async function proposeFix(args: {
   if (!value) return { error: "The model returned no usable fix." };
   const revisedBody = value.revised.trim();
   if (revisedBody === body.trim()) {
-    return { error: finding.field === "startImage" || finding.field === "endImage" ? PROMPT_ALREADY_ASKS : ALREADY_RESOLVED };
+    return finding.field === "startImage" || finding.field === "endImage"
+      ? { error: PROMPT_ALREADY_ASKS, reason: "prompt_already_asks" }
+      : { error: ALREADY_RESOLVED, reason: "already_resolved" };
   }
   if (body.trimStart().startsWith("{")) {
     try {

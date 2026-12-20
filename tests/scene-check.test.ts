@@ -297,8 +297,12 @@ describe("proposing a fix", () => {
       sceneId: "s",
       provider: provider(() => ({ revised: body, summary: "Nothing to change." })),
     });
-    expect(await ask("endImage")).toEqual({ error: expect.stringContaining("Re-render this frame on a new seed") });
-    expect(await ask("endFramePrompt")).toEqual({ error: expect.stringContaining("Run the check again") });
+    expect(await ask("endImage")).toEqual({
+      error: expect.stringContaining("Re-render this frame on a new seed"), reason: "prompt_already_asks",
+    });
+    expect(await ask("endFramePrompt")).toEqual({
+      error: expect.stringContaining("Run the check again"), reason: "already_resolved",
+    });
   });
 });
 

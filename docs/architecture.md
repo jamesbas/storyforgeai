@@ -1668,6 +1668,22 @@ story slice or rendered frames — change. Status is computed server-side
   the chain, and preview refuses a finding from a check that is stale otherwise.
   The panel's **Fix selected** previews queued findings one at a time, so each
   diff is against the text the previous fix left.
+- **Fix issues across scenes** (`scene-check-fix-run.ts`, POST/DELETE
+  `scene-checks/fix-all`): the same preview-then-apply per finding, with no stop
+  between them — starting the run is the approval. Picks are validated with
+  `findingsToFix` (open, unfixed, from a check that is current or changed only by
+  its own fixes) and run **last scene first**: under `reuse_end_frame` an applied
+  end-frame fix rewrites the next scene's carried opening, which would put that
+  scene's check out of date and refuse its fixes if it came later. `proposeFix`
+  now returns a `reason` with a refusal, carried on the `ValidationError`'s
+  `details`: `prompt_already_asks` (a frame finding whose prompt is right) drops
+  the scene's seed instead; `already_resolved` is a skip. Then the scenes whose
+  frame prompts changed or need a new seed, plus `keyframeRerunFollowOn`, go to
+  `enqueueKeyframeRerun`; the run polls `getQueue` until the render is over, and
+  if the project's keyframe check is off queues `keyframes` checks of what
+  rendered (`afterRender`, so the engine is released after). Progress is
+  `fixRun` on the scene-checks GET; a run counts in `busyReasons`, and checks
+  are refused while it is fixing.
 - **Check first** (`checkThenRender`): checks run while the planning model is
   loaded, then scenes without an open error go to `enqueueKeyframeRerun` /
   `enqueueVideoRerun` (which evict the model before GPU work); the rest are held

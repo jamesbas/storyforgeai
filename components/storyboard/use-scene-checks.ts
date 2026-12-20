@@ -4,12 +4,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLoadEffect } from "@/components/shared/use-load-effect";
 import type { SceneCheck, SceneCheckDepth, SceneChecks } from "@/lib/schemas/scene-check";
 import type { SceneCheckProgress, SceneCheckSummary } from "@/lib/services/scene-check-service";
+import type { FixRun } from "@/lib/services/scene-check-fix-run";
 
 export type SceneChecksData = {
   checks: SceneChecks;
   status: SceneCheckSummary;
   progress: SceneCheckProgress;
+  /** "Fix issues across scenes": the run in progress, or the last one until dismissed. */
+  fixRun?: FixRun | null;
 };
+
+export type FixRunPick = { sceneId: string; depth: SceneCheckDepth; findingId: string };
 
 async function errorText(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -35,6 +40,7 @@ export function useSceneChecks(
     rendersQueued.current = options.onRendersQueued;
   });
   const followUpState = useRef<string | undefined>(undefined);
+  const fixRunMark = useRef<string | undefined>(undefined);
 
   const refresh = useCallback(async (isCurrent: () => boolean = () => true, version?: string) => {
     try {
@@ -49,6 +55,11 @@ export function useSceneChecks(
       const state = next.progress.followUp?.state;
       if (followUpState.current === "waiting" && state === "queued") rendersQueued.current?.();
       followUpState.current = state;
+      // Each applied fix and each step of the run rewrites the record, and its renders join the queue.
+      const fixRun = next.fixRun;
+      const mark = fixRun ? `${fixRun.startedAt}:${fixRun.processed}:${fixRun.state}` : undefined;
+      if (fixRunMark.current !== undefined && mark !== fixRunMark.current) rendersQueued.current?.();
+      fixRunMark.current = mark;
     } catch {
       // Status is best-effort; the next poll or edit tries again.
     }
@@ -61,7 +72,8 @@ export function useSceneChecks(
   );
   useLoadEffect(loadForVersion);
 
-  const waiting = Boolean(data?.progress.active) || data?.progress.followUp?.state === "waiting";
+  const fixing = data?.fixRun?.state === "fixing" || data?.fixRun?.state === "rendering";
+  const waiting = Boolean(data?.progress.active) || data?.progress.followUp?.state === "waiting" || fixing;
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setInterval(() => void refresh(), 2500);
@@ -116,7 +128,31 @@ export function useSceneChecks(
     [projectId, refresh],
   );
 
-  return { data, error, refresh, run, cancel, accept };
+  const fixAll = useCallback(
+    async (items: FixRunPick[], options: { rerender: boolean; recheck: boolean }) => {
+      setError(null);
+      try {
+        const res = await fetch(`/api/projects/${projectId}/scene-checks/fix-all`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ items, ...options }),
+        });
+        if (!res.ok) throw new Error(await errorText(res, "Could not start the fixes"));
+        await refresh();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not start the fixes");
+      }
+    },
+    [projectId, refresh],
+  );
+
+  /** Cancels a run in progress; on a finished one, clears its summary. */
+  const stopFixAll = useCallback(async () => {
+    await fetch(`/api/projects/${projectId}/scene-checks/fix-all`, { method: "DELETE" }).catch(() => null);
+    await refresh();
+  }, [projectId, refresh]);
+
+  return { data, error, refresh, run, cancel, accept, fixAll, stopFixAll };
 }
 
 export type SceneChecksApi = ReturnType<typeof useSceneChecks>;

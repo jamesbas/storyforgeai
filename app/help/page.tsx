@@ -2400,6 +2400,18 @@ export default function HelpPage() {
             describe it.
           </p>
           <p className={p}>
+            <strong>Fix issues across scenes</strong>, under <em>Check selected scenes</em>, does
+            the same for every scene at once and without stopping: tick the findings (or{" "}
+            <strong>Select all</strong>, <strong>Errors only</strong>) and press{" "}
+            <strong>Fix N issues and re-render</strong>. Starting it is your approval. Each fix is
+            proposed and applied as above, last scene first so a carried end frame never puts the
+            next scene&apos;s findings out of date; a fix that would add a problem is left out, and a
+            frame whose prompt already asks for the right thing is rendered again on a new seed.
+            Then the changed keyframes are rendered again, with any scene that opens on a changed
+            end frame, and checked again. You can cancel it, and it ends with a summary of what was
+            fixed and why anything was not.
+          </p>
+          <p className={p}>
             Each scene shows <em>Not checked</em>, <em>Passed</em>, <em>Issues</em>,{" "}
             <em>Incomplete</em> (the review did not finish, or the frames could not be looked at) or{" "}
             <em>Out of date</em> — any change to the card, prompts, cast or, for a deep check, the

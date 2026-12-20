@@ -94,6 +94,8 @@ export type TelemetryEvent =
   | "scene_check.held"
   | "scene_check.keyframes"
   | "scene.keyframe_check_failed"
+  | "scene_check.fix_run_started"
+  | "scene_check.fix_run_finished"
   | "scene.keyframe_check_skipped"
   | "scene.keyframe_rerender_failed"
   | "scene.keyframes_rerendered"

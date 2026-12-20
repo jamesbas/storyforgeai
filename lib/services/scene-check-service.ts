@@ -9,7 +9,7 @@ import {
   sceneCheckSources,
   sceneFrames,
 } from "@/lib/agents/scene-check";
-import { proposeFix, type CardFixField, type FixProposal } from "@/lib/agents/scene-check-fix";
+import { proposeFix, type CardFixField, type FixProposal, type FixRefusal } from "@/lib/agents/scene-check-fix";
 import { rebuiltPrompts } from "@/lib/agents/cast-sheet";
 import { wardrobeTimeline } from "@/lib/agents/wardrobe";
 import { storedPromptWarnings, storedSceneImageContext } from "@/lib/agents/prompt-validation";
@@ -602,7 +602,7 @@ export async function previewSceneCheckFix(
   if (check.inputHash !== currentHash && !changedOnlyByFixes(check, currentHash)) {
     throw new ValidationError("The scene has changed since this check, so its findings may no longer apply. Run the check again.");
   }
-  let proposal: FixProposal | { error: string } | undefined;
+  let proposal: FixProposal | FixRefusal | undefined;
   let method: FixPreview["method"] = "model";
   // The identity rule has a mechanical answer; the model is not needed for it.
   if (finding.origin === "rule" && finding.code === "identity_missing" &&
@@ -650,7 +650,9 @@ export async function previewSceneCheckFix(
     provider: getPlanningProvider(),
     sceneId,
   });
-  if ("error" in proposal) throw new ValidationError(proposal.error);
+  if ("error" in proposal) {
+    throw new ValidationError(proposal.error, proposal.reason ? { reason: proposal.reason } : undefined);
+  }
 
   const context = storedSceneImageContext(project, scene, cast, visualBible, scenes, sources.contract);
   const before = new Set(storedPromptWarnings(scene, context));

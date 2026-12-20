@@ -152,6 +152,30 @@ export function changedOnlyByFixes(check: SceneCheck | undefined, currentHash: s
   return Boolean(check && check.inputHash !== currentHash && check.fixedInputHash === currentHash);
 }
 
+/**
+ * The findings of a check that a batch may still fix: open, not already fixed,
+ * from a check that still describes the scene (or that only its own fixes moved).
+ */
+export function findingsToFix(check: SceneCheck | undefined, currentHash: string | undefined): SceneFinding[] {
+  if (!check || !currentHash) return [];
+  if (check.inputHash !== currentHash && !changedOnlyByFixes(check, currentHash)) return [];
+  return openFindings(check).filter((finding) => !finding.fixed);
+}
+
+/** "Fix issues across scenes": the findings picked, and what to do once they are fixed. */
+export const sceneCheckFixRunSchema = z.object({
+  items: z.array(z.object({
+    sceneId: z.string().min(1),
+    depth: sceneCheckDepthSchema,
+    findingId: z.string().min(1),
+  })).min(1).max(1000),
+  /** Render the keyframes again for every scene whose frames the fixes changed. */
+  rerender: z.boolean().default(true),
+  /** Check those keyframes once they render, where the project does not already. */
+  recheck: z.boolean().default(true),
+});
+export type SceneCheckFixRunRequest = z.infer<typeof sceneCheckFixRunSchema>;
+
 /** What the model returns: findings only, each citing where it read them. */
 export const modelFindingSchema = z.object({
   code: z.string().max(60),
