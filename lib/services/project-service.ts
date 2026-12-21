@@ -88,6 +88,7 @@ import { NotFoundError, ValidationError } from "@/lib/errors";
 import { config } from "@/lib/config";
 import { inheritedGeneration } from "@/lib/services/generation-defaults-service";
 import { applyImageStepsPatch } from "@/lib/wangp/steps";
+import { namedNativeSize } from "@/lib/wangp/image-capabilities";
 import { guidanceRangeError } from "@/lib/wangp/settings";
 import { getWangpClient } from "@/lib/wangp/factory";
 import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
@@ -130,6 +131,27 @@ function executionRun() {
   };
 }
 
+/**
+ * A new project's keyframe and clip quality.
+ *
+ * Unless the form chose one, keyframes start at Native where the project's
+ * image model has a known native size at its aspect ratio (FLUX 3 Klein, H3
+ * Image, Qwen 2.1; SPEC-014 Step 8), and at Standard otherwise, as before.
+ * Native keyframes pin clips to Standard, the preset they would otherwise have
+ * followed, since clips never render at Native.
+ */
+function keyframePresetFor(
+  chosen: KeyframeResolutionPreset | undefined,
+  imageModel: string | undefined,
+  aspectRatio: Project["aspectRatio"],
+): Pick<Project, "resolutionPreset" | "videoResolutionPreset"> {
+  const resolutionPreset = chosen ??
+    (imageModel && namedNativeSize(imageModel, aspectRatio) ? "native" : "standard");
+  return resolutionPreset === "native"
+    ? { resolutionPreset, videoResolutionPreset: "standard" }
+    : { resolutionPreset };
+}
+
 export async function createProject(raw: unknown): Promise<Project> {
   const input = createProjectSchema.parse(raw);
   const seg = computeSegmentation(input.requestedDurationSeconds, input.segmentSeconds);
@@ -138,6 +160,7 @@ export async function createProject(raw: unknown): Promise<Project> {
     imageModel: input.imageModel,
     videoModel: input.videoModel,
   });
+  const keyframes = keyframePresetFor(input.resolutionPreset, inherited.imageModel, input.aspectRatio);
   const project: Project = {
     id: randomUUID(),
     title: deriveTitle(input.concept),
@@ -148,7 +171,7 @@ export async function createProject(raw: unknown): Promise<Project> {
     generatedDurationSeconds: seg.generatedDurationSeconds,
     finalTrimSeconds: seg.finalTrimSeconds,
     aspectRatio: input.aspectRatio,
-    resolutionPreset: input.resolutionPreset,
+    ...keyframes,
     style: input.style,
     tone: input.tone,
     audience: input.audience,

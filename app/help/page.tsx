@@ -357,9 +357,12 @@ export default function HelpPage() {
             about 100 seconds. A 16 MP frame is about 5 MB on disk. Keyframe checks and the
             storyboard thumbnails use a 1536-pixel copy, and clips receive a copy of at most 4 MP, so
             neither has to handle the full frame. Clips never render at Native: choosing it for
-            keyframes keeps the clips at the quality they had. A face swap returns a frame of about
-            1 MP at any quality, so a face-swapped Native keyframe is not 16 MP; the frame as
-            rendered is kept beside it.
+            keyframes keeps the clips at the quality they had. A new project left on the New
+            Project form&apos;s <em>automatic</em> quality starts at Native when its image model has
+            a native size for its shape (the default image model, FLUX 3 Klein, does at 16:9 and
+            9:16), with clips at Standard; otherwise it starts at Standard. A face swap returns a
+            frame of about 1 MP at any quality, so a face-swapped Native keyframe is not 16 MP; the
+            frame as rendered is kept beside it.
           </p>
           <p className={p}>
             Keyframes and clips are set separately on the project settings screen. They are different

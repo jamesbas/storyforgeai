@@ -65,7 +65,12 @@ export const createProjectSchema = z.object({
     .max(MAX_SEGMENT_SECONDS)
     .default(SEGMENT_SECONDS),
   aspectRatio: z.enum(ASPECT_RATIOS).default("16:9"),
-  resolutionPreset: z.enum(RESOLUTION_PRESETS).default("standard"),
+  /**
+   * Keyframe quality. Absent lets the project choose: Native where its image
+   * model has a known native size at this aspect ratio, Standard otherwise
+   * (SPEC-014 Step 8). Clips stay at Standard when the keyframes are Native.
+   */
+  resolutionPreset: z.enum(KEYFRAME_RESOLUTION_PRESETS).optional(),
   style: z.string().min(1).default("cinematic"),
   tone: z.string().min(1).default("neutral"),
   audience: z.string().optional(),

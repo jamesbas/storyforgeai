@@ -10,9 +10,10 @@ import {
   MAX_CONCEPT_CHARACTERS,
   MAX_SEGMENT_SECONDS,
   MIN_SEGMENT_SECONDS,
-  RESOLUTION_PRESETS,
+  KEYFRAME_RESOLUTION_PRESETS,
   SEGMENT_SECONDS,
   type DialogueDepth,
+  type KeyframeResolutionPreset,
 } from "@/lib/types";
 import { beatBudget } from "@/lib/agents/beat-budget";
 import { computeSegmentation } from "@/lib/duration";
@@ -108,8 +109,9 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
   const [duration, setDuration] = useState(60);
   const [segmentSeconds, setSegmentSeconds] = useState<number>(SEGMENT_SECONDS);
   const [aspectRatio, setAspectRatio] = useState<(typeof ASPECT_RATIOS)[number]>("16:9");
-  const [resolutionPreset, setResolutionPreset] =
-    useState<(typeof RESOLUTION_PRESETS)[number]>("standard");
+  // Empty lets the project choose: Native where its image model has a native
+  // size, Standard otherwise (SPEC-014 Step 8).
+  const [resolutionPreset, setResolutionPreset] = useState<KeyframeResolutionPreset | "">("");
   const [style, setStyle] = useState("cinematic");
   const [tone, setTone] = useState("inspirational");
   const [audience, setAudience] = useState("general audience");
@@ -239,7 +241,7 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
         requestedDurationSeconds: Number(duration),
         segmentSeconds: Number(segmentSeconds),
         aspectRatio,
-        resolutionPreset,
+        ...(resolutionPreset ? { resolutionPreset } : {}),
         style,
         tone,
         audience: audience || undefined,
@@ -577,12 +579,11 @@ export function NewProjectForm({ onSubmit, submitting = false }: NewProjectFormP
           <select
             id="resolutionPreset"
             value={resolutionPreset}
-            onChange={(e) =>
-              setResolutionPreset(e.target.value as (typeof RESOLUTION_PRESETS)[number])
-            }
+            onChange={(e) => setResolutionPreset(e.target.value as KeyframeResolutionPreset | "")}
             className={`mt-1 w-full ${field}`}
           >
-            {RESOLUTION_PRESETS.map((r) => (
+            <option value="">automatic (native where the image model has one, else standard)</option>
+            {KEYFRAME_RESOLUTION_PRESETS.map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>

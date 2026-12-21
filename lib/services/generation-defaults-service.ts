@@ -90,10 +90,12 @@ export async function inheritedGeneration(explicit: {
   const imageModel = explicit.imageModel ?? defaults.imageModel ?? config.defaults.imageModel ?? undefined;
   const videoModel = explicit.videoModel ?? defaults.videoModel ?? undefined;
 
-  // A legacy count saved without a default model is filed under whatever the
-  // project lands on; one saved with a model stays with that model.
+  // A legacy count saved with a default model stays with that model. One saved
+  // without was chosen for the model new projects landed on at the time, the
+  // pre-3.46 default, so it stays with that model rather than following the
+  // default to FLUX 3 Klein; a model chosen for this project still takes it.
   const steps = foldLegacyImageSteps({
-    imageModel: defaults.imageModel ?? imageModel,
+    imageModel: defaults.imageModel ?? explicit.imageModel ?? config.defaults.legacyStepsImageModel,
     imageSteps: defaults.imageSteps,
     imageStepsByModel: defaults.imageStepsByModel,
   });

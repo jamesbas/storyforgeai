@@ -318,7 +318,8 @@ function StepsField({
 /**
  * Every image step count a new project will inherit, one per model, each
  * removable. A count saved before they were per model, with no model to file
- * it under, is listed as applying to any model.
+ * it under, goes to the model new projects used when it was saved (Krea 2
+ * Turbo Edit before 3.46, or `DEFAULT_IMAGE_MODEL`), not to the new default.
  */
 function RememberedSteps({
   byModel,
@@ -355,7 +356,7 @@ function RememberedSteps({
         ))}
         {legacy !== undefined ? (
           <li className="flex items-center gap-3">
-            <span>older setting: {legacy} for any model</span>
+            <span>older setting: {legacy}, for the image model new projects used before 3.46</span>
             <button type="button" disabled={disabled} onClick={onRemoveLegacy} className={remove}>
               Remove
             </button>

@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.46** | 2026-12-21 | **New projects start on FLUX 3 Klein at its Native size.** The built-in default image model for new projects changes from Krea 2 Turbo Edit to FLUX 3 Klein, with keyframes at Native (2048×1152 at 16:9 or 9:16) and clips at Standard. In side-by-side tests on an RTX 5070 Ti it followed a detailed scene description best of the fast models (9 of 10, with legible shop labels and small props) in about 14 seconds a keyframe, reads long prompts in full, and handled StoryForge's edits of a carried-over frame, moving the camera and the pose while keeping the face. MiniMax H3 Image remains the choice for the most detailed frames, and Krea 2 Turbo Edit is a click away in Project Settings. Existing projects keep their model and quality, and saved **Default models** still win, so nothing changes where one is set. The New Project form's quality list gains **automatic** (Native where the image model has a native size for the project's shape, otherwise Standard) and **native**. A step count saved before 3.42 with no default model stays with Krea 2 Turbo Edit instead of moving to the new default. Krea 2 LoRAs do not load on FLUX 3 Klein. |
 | **3.45** | 2026-12-21 | **New Native keyframe size: MiniMax H3 Image renders at about 16 MP, with smaller copies for checks, thumbnails and clips.** Keyframe quality in Project Settings gains **Native**, the size the rendering image model works best at: 5472×3072 on MiniMax H3 Image, in about 40 seconds text-only on an RTX 5070 Ti (little more than it spends at the smaller sizes, which it renders on a 4 MP canvas anyway), 2752×1536 on Qwen Image 2.1, and 2048×1152 on FLUX 3 Klein. Other models render at High, and the settings screen shows the size and the measured time, or says it falls back to High, before you choose. Keyframe checks, QC and the concept reader now shrink an image larger than 2048 pixels or 6 MB to 1536 pixels instead of skipping it, so 6–8 MB concept uploads are read too; frames at Draft, Standard and High are sent exactly as before. Storyboard thumbnails show a 1536-pixel copy of a Native frame, and clips receive a copy of at most 4 MP. Clips never render at Native: choosing it keeps them at the quality they had. A face swap still returns a frame of about 1 MP, so a face-swapped Native keyframe is not 16 MP. A project set to Native will not open in an earlier version. Also new: a side-by-side image test script for developers, `npm run image:ab`. |
 | **3.44** | 2026-12-21 | **Keyframe prompts are kept within what the rendering model reads.** Only Krea 2 prompts were held to what their model reads, so FLUX.2 Klein, FLUX.1, Z-Image and Ming, which read about 370 words and drop the rest without a word, often lost the end of a long keyframe prompt, where the headcount and the cast and wardrobe lines sit. Every model whose text encoder reads about 512 tokens is now written to 350 words by default, set by **Short-context image models** under Settings → Prompt length limits, which replaces the Krea-only box and keeps its value; Qwen-Image 20B is held to 700 words, and models that read long prompts only by your own limits. Prompts are sized for the model the keyframes will actually render on, including the one used when the pinned model cannot take the project's reference photos, and on a project with a pinned image model they are worded for it too. **prompt_too_long** is checked at render against that model, with the advisory **prompt_long_with_references** where Krea 2 reads past its window because photos are attached. Scenes written for a model that reads longer prompts, such as a storyboard written for Qwen Image 2.1 and rendered on Krea 2, are flagged on the Storyboard with **Rewrite keyframe prompts**, which rewrites only those scenes' image prompts. FLUX 3, Qwen Image 2.1, MiniMax H3 Image, Z-Image, Ideogram and HiDream get prompt guidance of their own, taken from the notes WanGP ships for each, and a FLUX 3 prompt line starting with `#`, which the model would skip, keeps its words. Rewrite a project's keyframe prompts to get the new wording and lengths. |
 | **3.43** | 2026-12-21 | **Things you ask to keep out of a keyframe now reach every image model.** A negative prompt only does anything when a model runs with guidance on, and StoryForge decided from the model's family instead. On Qwen Image 2.1 Turbo and Z-Image Turbo, which run with guidance off, exclusions were sent as a negative prompt that changed nothing; they are now written into the prompt as what to show instead. FLUX.2 Klein Base and FLUX 3 Klein Base, which run with guidance on and act on a negative prompt strongly, now receive one instead of having it reworded into the prompt. On WanGP 21.33 this follows each model's own settings and the Guidance (CFG) the keyframe actually runs at. Standard Qwen Image 2.1 now uses CFG 4, Wan2GP's own recipe, instead of 5. A **Guidance (CFG)** box under **Denoising steps** sets CFG per model where the model has one, within the range it publishes, with **Reset to recommended**; raising it on a model that runs with guidance off also lets its negative prompt work. Every keyframe now logs its CFG and what became of its exclusions. Clips, and older WanGP versions, are handled as before. |
 | **3.42** | 2026-12-21 | **Image models run at their own step count, and a step count you set is remembered per model.** StoryForge used to raise any keyframe model that did not look accelerated by its name to at least 30 denoising steps (18 at Draft, 45 at High), because older WanGP versions reported their last-used settings instead of each model's recipe. WanGP 21.33 reports the recipe, so on it a keyframe now runs the model's own count at every quality: FLUX 3 Klein 16, FLUX.2 Klein 4, MiniMax H3 Image 6, Z-Image 8, Krea 2 RAW Edit 20, Qwen Image 2.1 40. Fast models no longer run extra steps that slowed them down and, on FLUX.2 Klein, made the picture worse; for keyframes, Quality now changes only the frame size. The **Image steps** box under **Denoising steps** names the model that will render, shows what *Auto* resolves to (for example `Auto · 16 (FLUX 3 Klein recipe)`) and remembers a number for that model only: Krea 2 Turbo at 12, switched to Qwen 2.1, renders at 40, and switching back gives 12 again. **Reset to recommended** clears it. **Default models & LoRAs** keeps step counts per model too, listed under **Remembered step counts**. A step count set before this release stays with the model the project was pinned to, shown as carried over. Clips, and WanGP versions older than 21.33, behave as before. |
-| **3.41** | 2026-12-20 | **Keyframes match their prompts more often.** A keyframe check on a freshly generated project found most frames off, and the causes were in how prompts were assembled. A repair step pasted the scene's whole action into a still, camera moves and a second shot size included, so close-ups rendered as wide shots. Long prompts ran past what Krea 2 reads (about 370 words) and lost their ending, often the headcount and the cast and wardrobe lines; the finished prompt is now trimmed to fit, keeping those, and a keyframe still too long is flagged **prompt_too_long**. Features described as missing ("a mask with no eye holes") rendered with that feature; agents now describe what is there, and where the model takes a negative prompt the absence moves there. An item a character keeps on throughout, such as a mask, is now carried into every frame they appear in. Agents are also told to name only what a tight shot can hold. Regenerate a project's keyframe prompts to get the new wording; the absence handling and the length flag apply at once. |
 
 ---
 
@@ -79,7 +79,10 @@ recent updates are kept below — every release ever made is in
   settings screen says which applies before you choose. Keyframe checks and storyboard
   thumbnails use a 1536-pixel copy of a Native frame and clips receive one of at most
   4 MP, while frames at the other qualities are used exactly as before. Clips never
-  render at Native: choosing it keeps them at the quality they had.
+  render at Native: choosing it keeps them at the quality they had. A new project
+  starts at Native when its image model has a native size for its shape (the default,
+  FLUX 3 Klein, does at 16:9 and 9:16), with clips at Standard; the New Project form's
+  **automatic** choice does this, and any other choice is kept as made.
 - **Imported keyframes** — a scene's start or end frame can be supplied as an image
   file instead of rendered, for a picture you already have or a render you edited
   outside the app. The clip, the end-frame reference (when enabled) and the next scene's
@@ -295,7 +298,7 @@ The About page always shows which flags are currently enabled.
 | `npm run test:e2e` | Playwright E2E (boots its own dev server on 3100) |
 | `npm run smoke` | `tsx` full-pipeline smoke (create → storyboard → media → assemble) |
 | `npm run storyboard:health` | Report where a project's prompts came from — model, hybrid or fallback — and which scenes carry gate codes |
-| `npm run image:ab -- <test>` | Developer tool: render side-by-side image comparisons on WanGP (`negative-pairs`, `steps`, `long-prompt`, `bakeoff`, `native`, `reference`) with hand-built settings, appending timings to `<STORYFORGE_DATA_DIR>/image-ab/results.jsonl`. Uses the GPU; refuses to start within 3 minutes of another render. `--help` lists the tests, `--dry-run` shows the settings without rendering |
+| `npm run image:ab -- <test>` | Developer tool: render side-by-side image comparisons on WanGP (`negative-pairs`, `steps`, `long-prompt`, `bakeoff`, `native`, `reference`, `handoff`) with hand-built settings, appending timings to `<STORYFORGE_DATA_DIR>/image-ab/results.jsonl`. `reference` and `handoff` take `--carried`, `--photo` and `--prompt-file` (a stored end-frame edit prompt for `handoff`, which sends each model the frame the way StoryForge does). Uses the GPU; refuses to start within 3 minutes of another render. `--help` lists the tests, `--dry-run` shows the settings without rendering |
 | `npm run docs:screenshots` | Recapture the screenshots in this README and `docs/architecture.md` |
 | `npm run audit:prod` | Dependency audit, runtime only, fails on high/critical |
 | `npm run audit:all` | Dependency audit across the whole graph |
@@ -1143,8 +1146,10 @@ it. A count is remembered for its model only, so a preference such as 12 steps
 on Krea 2 Turbo follows you into new projects without ever reaching Qwen 2.1,
 which keeps its own 40. **Remembered step counts** lists every model with a
 count, each with **Remove**. A single count saved before 3.42 is filed under the
-default image model it was saved with; one saved with no default model is shown
-as an older setting for any model until you remove it. Projects work the same
+default image model it was saved with; one saved with no default model stays with
+the model new projects used when it was saved (Krea 2 Turbo Edit before 3.46, or
+`DEFAULT_IMAGE_MODEL`), so it never reaches the new default, and it is shown as an
+older setting until you remove it. Projects work the same
 way: the **Image steps** box under **Denoising steps** shows what *Auto* resolves
 to for the model that will render (for example `Auto · 16 (FLUX 3 Klein recipe)`)
 and edits that model's count only, with **Reset to recommended** to go back to
@@ -1860,16 +1865,32 @@ selection cannot tell a general text-to-image model from an inpainting, editing,
 or avatar variant. Left to itself it picked an image *editor* for keyframes and a
 lip-sync avatar model for video.
 
-A new project therefore starts pinned to **`krea2_turbo_edit`** for images. On a
-like-for-like comparison — same prompts, same seeds, reference photographs on
-both sides — it rendered multi-person staging more faithfully than the
-alternative and held anatomy together on poses that broke it. That is a starting
-value and nothing more: the project's Settings screen lists every usable model
-and a project keeps whatever you set. Change the default for new projects with
-`DEFAULT_IMAGE_MODEL`, or set it to an empty string to go back to automatic
-selection. MCP v1 identifies missing weights; MCP v2 does not expose installation
-state, so its full catalog remains visible and a selection may download before it
-renders.
+A new project therefore starts pinned to **`flux3_klein_nvfp4`** (FLUX 3 Klein) for
+images, with its keyframes at **Native** (2048×1152 at 16:9; Standard for square
+projects, which have no measured native size) and its clips at Standard. The choice
+comes from side-by-side tests on this machine's RTX 5070 Ti:
+
+| Model | Text-only prompt adherence | Edit of a carried frame (pose and camera) | Time per keyframe |
+|---|---|---|---|
+| **FLUX 3 Klein** at 2048×1152 | 9 of 10 | good on most seeds | about 14 s; about 42 s with a carried frame and a photo |
+| MiniMax H3 Image at 5472×3072 | 8.5 | good on most seeds; the only model that also replaces a mismatched person | about 40 s; 85–100 s with a carried frame and a photo |
+| Krea 2 Turbo Edit (the default before 3.46) | 6.5 at 1280×720 | the best of the five | 10–19 s |
+| Qwen Image 2.1 | 9 | mostly kept the frame as it was | about 34 s at 1280×720 |
+
+FLUX 3 Klein reads long prompts in full and renders legible lettering and small
+props at its native size, at a speed that suits drafting with a character LoRA.
+H3 Image gives the most detailed, photographic frames. That is a starting value and
+nothing more: saved **Default models** win, the project's Settings screen lists every
+usable model, and a project keeps whatever you set. Change the built-in default with
+`DEFAULT_IMAGE_MODEL`, or set it to an empty string to go back to automatic selection.
+MCP v1 identifies missing weights; MCP v2 does not expose installation state, so its
+full catalog remains visible and a selection may download before it renders.
+
+LoRAs belong to one model family, so a change of model leaves them behind: Krea 2
+LoRAs (WanGP's `loras/krea2` folder) do not load on FLUX 3 Klein (`loras/flux3_klein`),
+Qwen Image 2.1 (`loras/qwen21`) or H3 Image (`loras/minimax_h3`, shared with H3 video). A project's
+selection is checked against the model it lands on, and anything the model does not
+have is dropped and logged.
 
 The current default MCP API v2.1 is supported alongside v1 and v2. Its compact
 Gallery-based results are resolved back to final media paths, so a completed

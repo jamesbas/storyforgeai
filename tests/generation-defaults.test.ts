@@ -209,3 +209,52 @@ describe("what a new project inherits", () => {
     expect(project.imageStepsByModel).toBeUndefined();
   });
 });
+
+/**
+ * SPEC-014 Step 8 (D7): new projects start on FLUX 3 Klein at Native, while
+ * saved defaults and existing projects keep what they have.
+ */
+describe("the built-in default image model", () => {
+  it("starts a new project on FLUX 3 Klein at Native, with clips at Standard", async () => {
+    const { projects } = await isolated();
+    const project = await projects.createProject(CONCEPT);
+
+    expect(project.imageModel).toBe("flux3_klein_nvfp4");
+    expect(project.resolutionPreset).toBe("native");
+    expect(project.videoResolutionPreset).toBe("standard");
+  });
+
+  it("keeps Standard where the model has no native size for the shape", async () => {
+    const { projects } = await isolated();
+    // FLUX 3 Klein has no measured square size (Q3).
+    const square = await projects.createProject({ ...CONCEPT, aspectRatio: "1:1" });
+    expect(square.resolutionPreset).toBe("standard");
+    expect(square.videoResolutionPreset).toBeUndefined();
+  });
+
+  it("leaves saved defaults and a chosen quality as they are", async () => {
+    const { defaults, projects } = await isolated();
+    await defaults.saveGenerationDefaults({ imageModel: "krea2_turbo" });
+
+    const saved = await projects.createProject(CONCEPT);
+    expect(saved.imageModel).toBe("krea2_turbo");
+    expect(saved.resolutionPreset).toBe("standard");
+    expect(saved.videoResolutionPreset).toBeUndefined();
+
+    const chosen = await projects.createProject({ ...CONCEPT, imageModel: "flux3_klein_nvfp4", resolutionPreset: "high" });
+    expect(chosen.resolutionPreset).toBe("high");
+    expect(chosen.videoResolutionPreset).toBeUndefined();
+  });
+
+  /** A pre-3.42 count saved with no model was chosen for Krea 2 Turbo Edit, the default then. */
+  it("does not hand an unpinned legacy step count to the new default", async () => {
+    const { defaults, projects } = await isolated();
+    await defaults.saveGenerationDefaults({ imageSteps: 12 });
+
+    const project = await projects.createProject(CONCEPT);
+
+    expect(project.imageModel).toBe("flux3_klein_nvfp4");
+    expect(project.imageStepsByModel).toEqual({ krea2_turbo_edit: 12 });
+    expect(project.imageSteps).toBeUndefined();
+  });
+});

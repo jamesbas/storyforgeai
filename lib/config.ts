@@ -62,17 +62,26 @@ export const config = {
      * The image model a new project starts pinned to.
      *
      * Automatic selection cannot rank ~200 published models, and the one it
-     * lands on is rarely the one you want. Compared on equal terms — same
-     * prompts, same seeds, references on both sides — Krea 2 Turbo Identity
-     * Edit rendered multi-person staging more faithfully than the alternative
-     * and held anatomy together on poses that broke it.
+     * lands on is rarely the one you want. FLUX 3 Klein (NVFP4) since 3.46
+     * (SPEC-014 D7): at its Native 2048x1152 it scored 9.0 of 10 on the
+     * text-only adherence test in about 14 s, read long prompts in full, and
+     * handled StoryForge's carried-frame edits (report §7, §7.1). Krea 2 Turbo
+     * Identity Edit, the default before, is a click away and remains the face
+     * swap engine.
      *
-     * Only a starting value: the Settings screen lists everything installed and
-     * a project keeps whatever it is set to. A pin that turns out not to be
-     * installed falls back to automatic selection and says so in the log, so
-     * this cannot strand a machine that lacks it.
+     * Only a starting value: saved Default models win, the Settings screen
+     * lists everything installed and a project keeps whatever it is set to. A
+     * pin that turns out not to be installed falls back to automatic selection
+     * and says so in the log, so this cannot strand a machine that lacks it.
      */
-    imageModel: str(process.env.DEFAULT_IMAGE_MODEL, "krea2_turbo_edit"),
+    imageModel: str(process.env.DEFAULT_IMAGE_MODEL, "flux3_klein_nvfp4"),
+    /**
+     * Where a pre-3.42 step count saved with no default image model belongs:
+     * the model new projects landed on when it was saved (Krea 2 Turbo Edit
+     * until 3.46, or whatever `DEFAULT_IMAGE_MODEL` named), so the new default
+     * does not inherit a count chosen for another model.
+     */
+    legacyStepsImageModel: str(process.env.DEFAULT_IMAGE_MODEL, "krea2_turbo_edit"),
   },
   flags: {
     aiPlanning: bool(process.env.AI_PLANNING_ENABLED, false),

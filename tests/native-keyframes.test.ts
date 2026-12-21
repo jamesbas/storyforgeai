@@ -114,6 +114,18 @@ describe("clips never render at Native", () => {
     expect((await sceneResolutions(id, sceneId)).clip).toBe("1920x1088");
     expect(logged("wangp.resolution.native_video")).not.toHaveLength(0);
   });
+
+  /** SPEC-014 Step 8: the default model starts new projects at Native, never their clips. */
+  it("keeps a new project's clips at 1280x720 when it starts at Native", async () => {
+    const created = await createProject({
+      concept: "A ferry pilot waits out the fog at a quiet harbour.",
+      requestedDurationSeconds: 20,
+    });
+    expect(created.resolutionPreset).toBe("native");
+    const record = await generateStoryboard(created.id);
+
+    expect((await sceneResolutions(created.id, record.storyboard!.scenes[0]!.id)).clip).toBe("1280x720");
+  });
 });
 
 describe("stored projects", () => {

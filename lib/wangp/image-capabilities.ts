@@ -425,6 +425,21 @@ function nativeFor(
 }
 
 /**
+ * The Native size a model would render at this aspect ratio, from its name
+ * alone, for decisions made before WanGP is asked anything (a new project's
+ * default keyframe quality). The render still resolves Native from the
+ * rendering profile, which on MCP v1 has none.
+ */
+export function namedNativeSize(
+  modelType: string,
+  aspectRatio: string,
+  baseModelType?: string,
+): string | undefined {
+  const native = nativeFor(imagePromptFamilyOf(modelType, baseModelType), { modelType, baseModelType });
+  return native?.sizes[aspectRatio as NativeAspect];
+}
+
+/**
  * Profile one image model from its normalised schema and, when known, its
  * catalogue entry (for the base model type and family).
  */
