@@ -343,8 +343,7 @@ export default function HelpPage() {
 
           <h3 className={h3}>Resolution</h3>
           <p className={p}>
-            Quality, which sets both the frame size and the floor on denoising steps. At 16:9 that
-            is 848×480, 1280×720 and 1920×1088; the step floor scales with it.
+            Quality sets the frame size. At 16:9 that is 848×480, 1280×720 and 1920×1088.
           </p>
           <p className={p}>
             Keyframes and clips are set separately on the project settings screen. They are different
@@ -357,13 +356,17 @@ export default function HelpPage() {
             1920×1088 at 16:9), and is much slower at the larger two.
           </p>
           <p className={p}>
-            The floor exists because WanGP reports whatever was last set in its own UI as a
-            model&apos;s defaults. A model last used with a Lightning accelerator LoRA comes back
-            asking for 4 steps — and since StoryForgeAI writes the LoRA stack on every job, that
-            would strip the accelerator and keep its step count, which renders a smear. The floor
-            only applies when nothing is accelerating the model: a step count named in an
-            accelerator LoRA&apos;s filename (<code>Lightning-8steps</code> → 8) wins, and a
-            distilled model keeps its own count. Override either on the project settings screen.
+            <strong>Denoising steps</strong> are set per model on the project settings screen. Left
+            blank, a keyframe runs the step count WanGP publishes as the rendering model&apos;s
+            recipe, at every quality: a distilled model such as FLUX.2 Klein keeps its 4 steps,
+            which is faster and looks better than forcing 30. A number you type is remembered for
+            that model only, so switching to another model uses its own recipe and switching back
+            brings your number back; <strong>Reset to recommended</strong> removes it. A step count
+            named in an accelerator LoRA&apos;s filename (<code>Lightning-8steps</code> → 8) still
+            wins. Clips, and keyframes on a WanGP older than 21.33 (which may report its saved UI
+            settings rather than the recipe), are decided from the model and its LoRAs with a floor
+            that scales with quality. A step count you set before 3.42 is kept for the model it was
+            pinned to, and shown as carried over.
           </p>
           <p className={p}>
             <strong>Video speed-ups</strong>, also on the project settings screen, appear only when

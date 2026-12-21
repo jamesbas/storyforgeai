@@ -87,6 +87,7 @@ import { planOn, planSpecFor } from "@/lib/agents/plan-fields";
 import { NotFoundError, ValidationError } from "@/lib/errors";
 import { config } from "@/lib/config";
 import { inheritedGeneration } from "@/lib/services/generation-defaults-service";
+import { applyImageStepsPatch } from "@/lib/wangp/steps";
 import { logEvent } from "@/lib/telemetry";
 
 /**
@@ -161,6 +162,7 @@ export async function createProject(raw: unknown): Promise<Project> {
     imageModel: inherited.imageModel,
     videoModel: inherited.videoModel,
     ...(inherited.imageSteps ? { imageSteps: inherited.imageSteps } : {}),
+    ...(inherited.imageStepsByModel ? { imageStepsByModel: inherited.imageStepsByModel } : {}),
     ...(inherited.videoSteps ? { videoSteps: inherited.videoSteps } : {}),
     ...(inherited.loras?.image.length || inherited.loras?.video.length
       ? { loras: inherited.loras }
@@ -291,7 +293,10 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       ...record.project,
       imageModel,
       videoModel,
-      imageSteps: resolveSteps(patch.imageSteps, record.project.imageSteps),
+      // Counts are per model (SPEC-014 D1): a legacy single value is filed under
+      // the pin it was set for on every write, so changing the pin never hands
+      // it to the new model.
+      ...applyImageStepsPatch(record.project, patch, imageModel),
       videoSteps: resolveSteps(patch.videoSteps, record.project.videoSteps),
       // A profile belongs to the model it was listed for, so a new video pin
       // drops it unless this same patch chooses one.

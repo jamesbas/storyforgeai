@@ -117,6 +117,10 @@ export function resolveResolution(args: {
  * stays meaningful as the standard-quality baseline. Only the floor moves — a
  * step count named by an accelerator LoRA is a hard requirement of that LoRA
  * and is not something a quality preset gets to overrule.
+ *
+ * Every video job uses it. An image job reaches it only without a trusted
+ * recipe (MCP v1, or a server older than 1.30.0): with one, the recipe is the
+ * count at every preset and quality changes the frame size alone (SPEC-014 D2).
  */
 export function stepFloorFor(preset: ResolutionPreset, floor: number): number {
   return Math.max(1, Math.round(floor * STEP_SCALE[preset]));

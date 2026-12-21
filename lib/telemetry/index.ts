@@ -75,6 +75,8 @@ export type TelemetryEvent =
   | "wangp.ref2va.voice_skipped"
   | "wangp.ref2va.short_prompt"
   | "wangp.steps.resolved"
+  /** A stored per-model step count outside 1–200, skipped rather than sent. */
+  | "wangp.steps.override_ignored"
   | "wangp.accelerator_profile.applied"
   | "wangp.accelerator_profile.loras_replaced"
   | "wangp.reference_compression.applied"

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loraSelectionSetSchema } from "@/lib/schemas/lora";
+import { imageStepsForSchema } from "@/lib/schemas/project";
 
 /**
  * App-wide starting point for a new project's generation settings.
@@ -18,7 +19,13 @@ export const generationDefaultsSchema = z.object({
   /** Empty means "no default": the project falls back to the env pin, then automatic. */
   imageModel: z.string().optional(),
   videoModel: z.string().optional(),
+  /**
+   * Legacy (before 3.42): one image step count for any model. Saving the
+   * defaults files it under `imageModel` when one is chosen.
+   */
   imageSteps: z.number().int().min(1).max(200).optional(),
+  /** Image step counts per WanGP model type, copied onto every new project. Structural. */
+  imageStepsByModel: z.record(z.string(), z.number()).optional(),
   videoSteps: z.number().int().min(1).max(200).optional(),
   /**
    * Only meaningful against the models above, since a catalogue is per model
@@ -45,10 +52,15 @@ export const updateGenerationDefaultsSchema = generationDefaultsSchema
   .pick({
     imageModel: true,
     videoModel: true,
-    imageSteps: true,
     videoSteps: true,
     loras: true,
   })
-  .partial();
+  .partial()
+  .extend({
+    /** One model's image step count; `steps: null` removes it. */
+    imageStepsFor: imageStepsForSchema.optional(),
+    /** Legacy single count: a number is filed under the default image model; null clears it. */
+    imageSteps: z.number().int().min(1).max(200).nullable().optional(),
+  });
 
 export type UpdateGenerationDefaultsInput = z.infer<typeof updateGenerationDefaultsSchema>;

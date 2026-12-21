@@ -348,11 +348,11 @@ export const ASPECT_RATIO_DOCS: Readonly<Record<string, string>> = {
 
 export const RESOLUTION_DOCS: Readonly<Record<string, string>> = {
   draft:
-    "Smallest frame and the fewest steps — 848×480 at 16:9, with the step floor scaled down. The fastest way to check story and motion before committing.",
+    "Smallest frame — 848×480 at 16:9. Clips also run fewer automatic steps. The fastest way to check story and motion before committing.",
   standard:
     "Balanced quality and render time — 1280×720 at 16:9. The default for review cuts.",
   high:
-    "Largest frame and the most steps — 1920×1088 at 16:9. Slowest and most VRAM-hungry; use for final renders only.",
+    "Largest frame — 1920×1088 at 16:9; clips also run more automatic steps. Slowest and most VRAM-hungry; use for final renders only.",
 };
 
 export const CREATIVE_MODE_DOCS: Readonly<Record<string, string>> = {

@@ -37,7 +37,9 @@ import {
   type H3ReferenceSubject,
 } from "@/lib/agents/h3-reference-prompt";
 import { clipLengthGuidance } from "@/lib/wangp/clip-length";
-import { resolveSteps } from "@/lib/wangp/steps";
+import { acceleratorStepHint, imageStepOverride, resolveSteps } from "@/lib/wangp/steps";
+import type { ImageStepOverride, ImageStepSettings, StepResolution } from "@/lib/wangp/steps";
+import { imageModelProfile, type ImageModelProfile } from "@/lib/wangp/image-capabilities";
 import {
   parseAcceleratorProfile,
   profileName,
@@ -897,7 +899,7 @@ function resolutionFor(
  *
  * Logged because a step count that changes underneath you is invisible: the job
  * succeeds, the image is just wrong, and nothing in the output points at the
- * cause.
+ * cause. This is the video path; image jobs go through `previewImageSteps`.
  */
 function stepsFor(
   modelType: string,
@@ -926,6 +928,132 @@ function stepsFor(
     modelDefault: raw,
   });
   return resolution.steps;
+}
+
+/** An image job's step count, why, and what it was decided from. */
+export type ImageStepDecision = StepResolution & {
+  profile: ImageModelProfile;
+  override?: ImageStepOverride;
+  /** The accelerator LoRA whose filename named the count, for `lora_step_hint`. */
+  lora?: string;
+};
+
+/**
+ * How many steps an image job on this model runs, and why.
+ *
+ * The single answer for the render and the settings screen, so the two cannot
+ * disagree. A trusted recipe (SPEC-014 Q1) is the count at every preset; without
+ * one — MCP v1, a server older than 1.30.0, the mock client — the job resolves
+ * exactly as before, with the preset-scaled floor.
+ *
+ * `absolute` is an explicit count from a caller that has already decided
+ * (scripts); otherwise the override is the user's count for this model.
+ */
+export function previewImageSteps(
+  model: Pick<WangpModel, "modelType" | "metadata">,
+  schema: WangpModelSchema,
+  loras: readonly LoraSelection[],
+  overrides: ImageStepSettings,
+  preset: ResolutionPreset,
+  absolute?: number,
+): ImageStepDecision | undefined {
+  const profile = imageModelProfile(schema, model);
+  const override: ImageStepOverride | undefined = absolute !== undefined
+    ? { steps: absolute, reason: "project_override" }
+    : imageStepOverride(overrides, model.modelType);
+  const raw = schema.defaultSettings.num_inference_steps;
+  // Fibo's name rule reads the base model type; nothing else ever has.
+  const baseModelType = isFiboFamily(familyOfModel(model)) ? model.metadata.baseModelType : undefined;
+  const resolution = resolveSteps({
+    modelType: `${model.modelType} ${baseModelType ?? ""}`,
+    modelDefault: typeof raw === "number" ? raw : undefined,
+    loras,
+    override: override?.steps,
+    overrideReason: override?.reason,
+    floor: stepFloorFor(preset, config.wangp.minImageSteps),
+    profile: profile.recipe.trusted ? profile : undefined,
+  });
+  if (!resolution) return undefined;
+  const hint = resolution.reason === "lora_step_hint" ? acceleratorStepHint(loras) : undefined;
+  return { ...resolution, profile, ...(override ? { override } : {}), ...(hint ? { lora: hint.lora } : {}) };
+}
+
+/** `previewImageSteps` for a render, logged with what the count was decided from. */
+function imageStepsFor(
+  model: Pick<WangpModel, "modelType" | "metadata">,
+  schema: WangpModelSchema,
+  loras: readonly ResolvedLora[],
+  overrides: ImageStepSettings,
+  preset: ResolutionPreset,
+  absolute: number | undefined,
+  context: { sceneId: string; purpose: WangpPurpose },
+): number | undefined {
+  const decision = previewImageSteps(model, schema, loras, overrides, preset, absolute);
+  if (!decision) return undefined;
+
+  const { profile } = decision;
+  logEvent("wangp.steps.resolved", {
+    ...context,
+    modelType: model.modelType,
+    steps: decision.steps,
+    reason: decision.reason,
+    modelDefault: schema.defaultSettings.num_inference_steps,
+    recipe: profile.recipe.steps ?? null,
+    recipeTrusted: profile.recipe.trusted,
+    distilledBy: profile.distilledBy,
+    profileSource: profile.source,
+    overrideMigrated: decision.override?.migrated ?? false,
+  });
+  return decision.steps;
+}
+
+/** What the settings screen shows for a project's image step count. */
+export type ImageStepsChoice = {
+  value: number;
+  reason: StepResolution["reason"];
+  /** The model's own count, when WanGP's recipe is trusted. */
+  recipe?: number;
+  /** The accelerator LoRA whose filename named the count. */
+  lora?: string;
+  /** The user's count for this model; `migrated` when read from the legacy single value. */
+  override?: { steps: number; migrated?: true };
+};
+
+/**
+ * The image step count the settings screen shows for a project, or undefined
+ * when the model's schema cannot be read. Project-level LoRAs only: a scene's
+ * own LoRA stack can change its count.
+ */
+export async function projectImageSteps(
+  project: Pick<
+    import("@/lib/schemas/project").Project,
+    "imageModel" | "imageSteps" | "imageStepsByModel" | "loras" | "resolutionPreset"
+  >,
+  model: WangpModel,
+): Promise<ImageStepsChoice | undefined> {
+  let schema: WangpModelSchema;
+  try {
+    schema = await getWangpClient().getModelSchema(model.modelType);
+  } catch {
+    return undefined;
+  }
+  const decision = previewImageSteps(model, schema, project.loras?.image ?? [], project, project.resolutionPreset);
+  if (!decision) return undefined;
+  const { recipe } = decision.profile;
+  return {
+    value: decision.steps,
+    reason: decision.reason,
+    ...(recipe.trusted && recipe.steps !== undefined ? { recipe: recipe.steps } : {}),
+    ...(decision.lora ? { lora: decision.lora } : {}),
+    ...(decision.override
+      ? {
+          override: {
+            steps: decision.override.steps,
+            ...(decision.override.migrated ? { migrated: true as const } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** The accelerator profiles WanGP offers for a model; none on servers that publish none. */
@@ -1161,8 +1289,16 @@ export async function buildImageManifest(args: {
   loras?: LoraSelection[];
   /** Pinned seed, so a preview and the real render sample identically. */
   seed?: number;
-  /** Per-project step override. Undefined lets `resolveSteps` decide. */
+  /**
+   * An absolute step count, for callers that have already decided (scripts).
+   * Outranks `stepOverrides`; undefined lets `previewImageSteps` decide.
+   */
   steps?: number;
+  /**
+   * The project's step settings, resolved against the model that renders —
+   * after any substitution — so a count set for one model never reaches another.
+   */
+  stepOverrides?: ImageStepSettings;
   /** Project aspect ratio and quality preset. */
   frame?: FrameOptions;
 }): Promise<WangpGenerationSettings> {
@@ -1279,14 +1415,14 @@ export async function buildImageManifest(args: {
     guidanceScale: fibo ? (family === "fibo_turbo" ? 1 : 5) : qwen21.guidanceScale,
     sampleSolver: qwen21.sampleSolver,
     customSettings: qwen21.customSettings,
-    steps: stepsFor(
-      model.modelType,
+    steps: imageStepsFor(
+      model,
       schema,
       loras,
+      args.stepOverrides ?? {},
+      args.frame?.resolutionPreset ?? "standard",
       args.steps,
-      stepFloorFor(args.frame?.resolutionPreset ?? "standard", config.wangp.minImageSteps),
       { sceneId: args.sceneId, purpose: args.purpose },
-      fibo ? model.metadata.baseModelType : undefined,
     ),
   });
   if (fibo) {

@@ -123,6 +123,16 @@ describe("copying", () => {
     expect(copied.storyboard?.scenes).toHaveLength(source.storyboard!.scenes.length);
   });
 
+  /** A copy re-runs the same story, so the per-model step counts come too. */
+  it("keeps the image step count remembered for each model", async () => {
+    const source = await seeded();
+    await updateProjectModels(source.project.id, { imageStepsFor: { modelType: "krea2_turbo", steps: 12 } });
+
+    const copy = await duplicateProject(source.project.id);
+
+    expect(copy.imageStepsByModel).toEqual({ krea2_turbo: 12 });
+  });
+
   /** The whole point: a copy starts unrendered. */
   it("does not carry generated media across", async () => {
     const source = await seeded();

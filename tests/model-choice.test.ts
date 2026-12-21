@@ -2,12 +2,17 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { MockWangpClient } from "@/lib/wangp/mock-client";
 import { setWangpClient } from "@/lib/wangp/factory";
 import { sendsFrameReferences } from "@/lib/services/media-service";
+import { createProject, getProjectRecord, updateProjectModels } from "@/lib/services/project-service";
+import { repository } from "@/lib/db/store";
+import { GET as modelChoice } from "@/app/api/projects/[projectId]/model-choice/route";
 import type { Project } from "@/lib/schemas/project";
+import type { WangpModel, WangpModelSchema } from "@/lib/schemas/wangp";
 import {
   buildImageManifest,
   buildVideoManifest,
   previewModelChoice,
 } from "@/lib/services/wangp-service";
+import { catalogueEntry, v2Schema, type FixtureModelType } from "@/tests/fixtures/wangp-image-models";
 
 /**
  * What the settings screen promises "Automatic" will do.
@@ -115,5 +120,100 @@ describe("previewModelChoice", () => {
       videoModel: "no_such_model",
     });
     expect(unknown.pinMissing.video).toBe(true);
+  });
+});
+
+/** Krea 2 Turbo and Qwen 2.1 as a Wan2GP 21.33 server describes them. */
+class RecipeClient extends MockWangpClient {
+  static readonly MODELS: FixtureModelType[] = ["krea2_turbo", "qwen_image_21_7B"];
+
+  async listModels(output?: "image" | "video" | "audio"): Promise<WangpModel[]> {
+    if (output && output !== "image") return super.listModels(output);
+    const images = RecipeClient.MODELS.map((modelType): WangpModel => {
+      const entry = catalogueEntry(modelType);
+      return {
+        modelType,
+        name: modelType === "krea2_turbo" ? "Krea 2 Turbo" : "Qwen Image 2.1",
+        metadata: { ...entry.metadata, mediaInputs: { image: { reference: true, multipleReferences: true } } },
+      };
+    });
+    return output ? images : [...images, ...await super.listModels()];
+  }
+
+  async getModelSchema(modelType: string): Promise<WangpModelSchema> {
+    if (!RecipeClient.MODELS.includes(modelType as FixtureModelType)) return super.getModelSchema(modelType);
+    const schema = v2Schema(modelType as FixtureModelType);
+    // The fixture keeps only the profile's keys; a manifest also needs these.
+    return {
+      ...schema,
+      defaultSettings: { ...schema.defaultSettings, prompt: "", resolution: "1280x720" },
+      fields: [...schema.fields, { name: "prompt", type: "string" }, { name: "resolution", type: "string" }],
+    };
+  }
+}
+
+describe("image steps on the settings screen", () => {
+  const stepsShown = async (projectId: string) => {
+    const response = await modelChoice(new Request("http://localhost/"), { params: Promise.resolve({ projectId }) });
+    return ((await response.json()) as { image: { steps?: Record<string, unknown> } }).image.steps;
+  };
+
+  /** The report's switch: a count is remembered for one model and comes back with it. */
+  it("follows the model, remembering a count per model", async () => {
+    setWangpClient(new RecipeClient());
+    const { id } = await createProject({
+      concept: "Two climbers wait out a storm in a bothy.",
+      requestedDurationSeconds: 40,
+      imageModel: "krea2_turbo",
+    });
+
+    await updateProjectModels(id, { imageStepsFor: { modelType: "krea2_turbo", steps: 12 } });
+    expect(await stepsShown(id)).toEqual({
+      value: 12, reason: "project_override", recipe: 8, override: { steps: 12 },
+    });
+
+    await updateProjectModels(id, { imageModel: "qwen_image_21_7B" });
+    expect(await stepsShown(id)).toEqual({ value: 40, reason: "recipe", recipe: 40 });
+
+    await updateProjectModels(id, { imageModel: "krea2_turbo" });
+    expect(await stepsShown(id)).toMatchObject({ value: 12, reason: "project_override" });
+
+    // The keyframe render reads the same answer.
+    const { project } = await getProjectRecord(id);
+    const manifest = await buildImageManifest({
+      sceneId: "s1",
+      purpose: "start_frame",
+      prompt: "An empty bothy at dawn.",
+      modelStrategy: project.modelStrategy,
+      modelType: project.imageModel,
+      stepOverrides: project,
+      frame: { aspectRatio: project.aspectRatio, resolutionPreset: project.resolutionPreset },
+    });
+    expect(manifest.settings.num_inference_steps).toBe(12);
+
+    await updateProjectModels(id, { imageStepsFor: { modelType: "krea2_turbo", steps: null } });
+    expect(await stepsShown(id)).toEqual({ value: 8, reason: "accelerated", recipe: 8 });
+  });
+
+  it("shows a pre-3.42 count as carried over, and Reset removes it", async () => {
+    setWangpClient(new RecipeClient());
+    const { id } = await createProject({
+      concept: "Two climbers wait out a storm in a bothy.",
+      requestedDurationSeconds: 40,
+      imageModel: "qwen_image_21_7B",
+    });
+    // As an older build saved it: one count, no per-model map.
+    const record = await getProjectRecord(id);
+    await repository.update(id, { ...record, project: { ...record.project, imageSteps: 12 } });
+
+    expect(await stepsShown(id)).toEqual({
+      value: 12, reason: "project_override", recipe: 40, override: { steps: 12, migrated: true },
+    });
+
+    await updateProjectModels(id, { imageStepsFor: { modelType: "qwen_image_21_7B", steps: null } });
+    expect(await stepsShown(id)).toEqual({ value: 40, reason: "recipe", recipe: 40 });
+    const { project } = await getProjectRecord(id);
+    expect(project.imageSteps).toBeUndefined();
+    expect(project.imageStepsByModel).toBeUndefined();
   });
 });

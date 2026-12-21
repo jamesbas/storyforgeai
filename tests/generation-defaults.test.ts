@@ -64,7 +64,7 @@ describe("saving the defaults", () => {
     await defaults.saveGenerationDefaults({
       imageModel: "krea2_turbo_edit",
       videoModel: "ltxv_13B",
-      imageSteps: 8,
+      imageStepsFor: { modelType: "krea2_turbo_edit", steps: 12 },
       videoSteps: 30,
       loras: { image: [{ name: "look.safetensors", strength: 0.8 }], video: [] },
     });
@@ -72,9 +72,28 @@ describe("saving the defaults", () => {
     const saved = await defaults.getGenerationDefaults();
     expect(saved.imageModel).toBe("krea2_turbo_edit");
     expect(saved.videoModel).toBe("ltxv_13B");
-    expect(saved.imageSteps).toBe(8);
+    expect(saved.imageStepsByModel).toEqual({ krea2_turbo_edit: 12 });
     expect(saved.videoSteps).toBe(30);
     expect(saved.loras.image[0]?.name).toBe("look.safetensors");
+  });
+
+  /** Counts are per model, so a single legacy count belongs to the model it was saved with. */
+  it("files a single image step count under the default image model", async () => {
+    const { defaults } = await isolated();
+    await defaults.saveGenerationDefaults({ imageModel: "krea2_turbo_edit", imageSteps: 8 });
+
+    const saved = await defaults.getGenerationDefaults();
+    expect(saved.imageSteps).toBeUndefined();
+    expect(saved.imageStepsByModel).toEqual({ krea2_turbo_edit: 8 });
+  });
+
+  it("removes one model's count and keeps the rest", async () => {
+    const { defaults } = await isolated();
+    await defaults.saveGenerationDefaults({ imageStepsFor: { modelType: "krea2_turbo", steps: 12 } });
+    await defaults.saveGenerationDefaults({ imageStepsFor: { modelType: "qwen_image_21_7B", steps: 30 } });
+    await defaults.saveGenerationDefaults({ imageStepsFor: { modelType: "krea2_turbo", steps: null } });
+
+    expect((await defaults.getGenerationDefaults()).imageStepsByModel).toEqual({ qwen_image_21_7B: 30 });
   });
 
   /** An empty box is how a pin is cleared, and must not read as "unchanged". */
@@ -88,12 +107,15 @@ describe("saving the defaults", () => {
 
   it("leaves untouched fields alone", async () => {
     const { defaults } = await isolated();
-    await defaults.saveGenerationDefaults({ imageModel: "krea2_turbo_edit", imageSteps: 8 });
+    await defaults.saveGenerationDefaults({
+      imageModel: "krea2_turbo_edit",
+      imageStepsFor: { modelType: "krea2_turbo_edit", steps: 8 },
+    });
     await defaults.saveGenerationDefaults({ videoModel: "ltxv_13B" });
 
     const saved = await defaults.getGenerationDefaults();
     expect(saved.imageModel).toBe("krea2_turbo_edit");
-    expect(saved.imageSteps).toBe(8);
+    expect(saved.imageStepsByModel).toEqual({ krea2_turbo_edit: 8 });
     expect(saved.videoModel).toBe("ltxv_13B");
   });
 
@@ -101,6 +123,9 @@ describe("saving the defaults", () => {
     const { defaults } = await isolated();
     await expect(defaults.saveGenerationDefaults({ imageSteps: 0 })).rejects.toThrow();
     await expect(defaults.saveGenerationDefaults({ imageSteps: 500 })).rejects.toThrow();
+    await expect(
+      defaults.saveGenerationDefaults({ imageStepsFor: { modelType: "krea2_turbo", steps: 201 } }),
+    ).rejects.toThrow();
   });
 
   /** A bare filename, never a path: it is resolved inside WanGP's lora folder. */
@@ -119,15 +144,32 @@ describe("what a new project inherits", () => {
     const { defaults, projects } = await isolated();
     await defaults.saveGenerationDefaults({
       imageModel: "krea2_turbo_edit",
-      imageSteps: 8,
+      imageStepsFor: { modelType: "krea2_turbo_edit", steps: 12 },
       videoSteps: 30,
     });
+    await defaults.saveGenerationDefaults({ imageStepsFor: { modelType: "qwen_image_21_7B", steps: 30 } });
 
     const project = await projects.createProject(CONCEPT);
 
     expect(project.imageModel).toBe("krea2_turbo_edit");
-    expect(project.imageSteps).toBe(8);
+    expect(project.imageStepsByModel).toEqual({ krea2_turbo_edit: 12, qwen_image_21_7B: 30 });
+    expect(project.imageSteps).toBeUndefined();
     expect(project.videoSteps).toBe(30);
+  });
+
+  /**
+   * A count saved before they were per model, with no default model to file it
+   * under, goes with whatever model the new project lands on.
+   */
+  it("files an unpinned legacy count under the project's model", async () => {
+    const { defaults, projects } = await isolated();
+    await defaults.saveGenerationDefaults({ imageSteps: 12 });
+    expect((await defaults.getGenerationDefaults()).imageSteps).toBe(12);
+
+    const project = await projects.createProject({ ...CONCEPT, imageModel: "flux_krea" });
+
+    expect(project.imageStepsByModel).toEqual({ flux_krea: 12 });
+    expect(project.imageSteps).toBeUndefined();
   });
 
   /** A choice about this project outranks a standing preference. */
@@ -155,6 +197,7 @@ describe("what a new project inherits", () => {
     const reloaded = (await projects.getProjectRecord(project.id)).project;
     expect(reloaded.imageModel).toBe("krea2_turbo_edit");
     expect(reloaded.imageSteps).toBeUndefined();
+    expect(reloaded.imageStepsByModel).toBeUndefined();
   });
 
   it("leaves a project unpinned when nothing is configured", async () => {
@@ -163,5 +206,6 @@ describe("what a new project inherits", () => {
 
     expect(project.loras).toBeUndefined();
     expect(project.imageSteps).toBeUndefined();
+    expect(project.imageStepsByModel).toBeUndefined();
   });
 });

@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.42** | 2026-12-21 | **Image models run at their own step count, and a step count you set is remembered per model.** StoryForge used to raise any keyframe model that did not look accelerated by its name to at least 30 denoising steps (18 at Draft, 45 at High), because older WanGP versions reported their last-used settings instead of each model's recipe. WanGP 21.33 reports the recipe, so on it a keyframe now runs the model's own count at every quality: FLUX 3 Klein 16, FLUX.2 Klein 4, MiniMax H3 Image 6, Z-Image 8, Krea 2 RAW Edit 20, Qwen Image 2.1 40. Fast models no longer run extra steps that slowed them down and, on FLUX.2 Klein, made the picture worse; for keyframes, Quality now changes only the frame size. The **Image steps** box under **Denoising steps** names the model that will render, shows what *Auto* resolves to (for example `Auto · 16 (FLUX 3 Klein recipe)`) and remembers a number for that model only: Krea 2 Turbo at 12, switched to Qwen 2.1, renders at 40, and switching back gives 12 again. **Reset to recommended** clears it. **Default models & LoRAs** keeps step counts per model too, listed under **Remembered step counts**. A step count set before this release stays with the model the project was pinned to, shown as carried over. Clips, and WanGP versions older than 21.33, behave as before. |
 | **3.41** | 2026-12-20 | **Keyframes match their prompts more often.** A keyframe check on a freshly generated project found most frames off, and the causes were in how prompts were assembled. A repair step pasted the scene's whole action into a still, camera moves and a second shot size included, so close-ups rendered as wide shots. Long prompts ran past what Krea 2 reads (about 370 words) and lost their ending, often the headcount and the cast and wardrobe lines; the finished prompt is now trimmed to fit, keeping those, and a keyframe still too long is flagged **prompt_too_long**. Features described as missing ("a mask with no eye holes") rendered with that feature; agents now describe what is there, and where the model takes a negative prompt the absence moves there. An item a character keeps on throughout, such as a mask, is now carried into every frame they appear in. Agents are also told to name only what a tight shot can hold. Regenerate a project's keyframe prompts to get the new wording; the absence handling and the length flag apply at once. |
 | **3.40** | 2026-12-20 | **Fix every scene check finding in one step.** After a keyframe or prompt check, fixing meant opening each scene, previewing one fix, applying it, and repeating for every finding. **Fix issues across scenes**, under **Check selected scenes** on the Storyboard, lists every open finding grouped by scene: tick them (**Select all**, **Errors only**, or scene by scene) and press **Fix N issues and re-render**. Each fix is made as an applied **Preview fix** would be, without stopping to show it, and one that would add a new problem is left out. A frame whose prompt already asks for the right thing gets a new seed instead. Then the keyframes of every changed scene, and of any scene that opens on a changed end frame, are rendered again and checked again. It can be cancelled, and ends with a summary of what was fixed and why anything was not. |
 | **3.39** | 2026-12-19 | **Cancelling a keyframe run no longer leaves the GPU busy.** With **Check keyframes after they render** on, which it is by default for a project with approved concept requirements, cancelling a keyframe run still checked every scene it had already rendered: the vision model loaded and kept the GPU working for minutes after the cancel. On WanGP's engine it then held about 15 GB of graphics memory for another 20 minutes. Now a cancelled run checks nothing, cancelling during the checks or the re-renders of **Check and re-render once** stops them and puts back any frame not yet checked, and WanGP's engine is ended once a render's checks are done unless planning work still needs it. **Check keyframes** still runs them by hand. |
 | **3.38** | 2026-12-19 | **Each planning stage can have its own thinking budget on WanGP's engine.** One thinking setting applied to every call, and prompt writing, which makes two calls per scene, is where it costs most: at 4,096 tokens each prompt took about 30 seconds instead of 5 to 10. Under **Thinking (WanGP engine)** in **Settings, AI planning models**, **Story and storyboard thinking**, **Creative plans thinking** and **Prompt writing thinking** now set a budget per stage, Off or 1,024 to 8,192 tokens, or follow the setting above, so the story can think while prompts stay quick. Applies from the next call. |
-| **3.37** | 2026-12-19 | **A render no longer leaves WanGP's engine stuck and a storyboard waiting for an hour.** When a render started while a storyboard was being written on WanGP's engine, the engine was stopped in the middle of an answer. It could not finish exiting: it kept the GPU busy and its memory full, and every planning call after it waited ten minutes before giving up, so the storyboard sat on *Waiting for the model…*. Now a render waits for the planning call in progress to finish, the engine ends any answer cleanly before it exits, an engine that still will not exit is stopped by force, and a stuck one is replaced at once instead of waited on. The README explains how to restart the engine by hand. |
 
 ---
 
@@ -1075,6 +1075,21 @@ Each project can still be set differently under **Project → Settings**, exactl
 as before. The New Project form says in one line what the project will start
 with, so it is not a surprise discovered later.
 
+**Step counts are per model.** The image steps box applies to the default image
+model chosen above; leave it empty to use that model's recipe as WanGP publishes
+it. A count is remembered for its model only, so a preference such as 12 steps
+on Krea 2 Turbo follows you into new projects without ever reaching Qwen 2.1,
+which keeps its own 40. **Remembered step counts** lists every model with a
+count, each with **Remove**. A single count saved before 3.42 is filed under the
+default image model it was saved with; one saved with no default model is shown
+as an older setting for any model until you remove it. Projects work the same
+way: the **Image steps** box under **Denoising steps** shows what *Auto* resolves
+to for the model that will render (for example `Auto · 16 (FLUX 3 Klein recipe)`)
+and edits that model's count only, with **Reset to recommended** to go back to
+the recipe. On a WanGP older than 21.33, whose defaults may be saved UI state
+rather than the recipe, keyframes keep the earlier rule: the model's count when
+something is accelerating it, otherwise a floor that scales with quality.
+
 ## Concept requirements
 
 The facts your film must keep — who is in it, where it happens, which objects
@@ -1856,10 +1871,11 @@ Sidecars come from whichever tool downloaded the LoRA, so some have none. Those
 LoRAs still work; they simply show their filename and contribute no trigger words.
 
 **Reproducibility note.** `activated_loras` is written on every job, including as
-an empty list. WanGP's published default settings are its own saved UI state, so a
-client that copies them — which a complete settings payload requires — otherwise
-inherits whichever LoRAs were last selected in the WanGP window, and the same
-project renders differently for no visible reason.
+an empty list. WanGP's published default settings were its own saved UI state
+before 21.33 (current versions publish the model's pristine recipe), so a client
+that copies them — which a complete settings payload requires — could otherwise
+inherit whichever LoRAs were last selected in the WanGP window, and the same
+project would render differently for no visible reason.
 
 ## Video speed-ups
 

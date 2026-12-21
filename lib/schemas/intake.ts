@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { loraSelectionSetSchema, sceneLoraMapSchema } from "@/lib/schemas/lora";
 import { MAX_REFERENCE_IMAGES } from "@/lib/schemas/character";
+import { imageStepsForSchema } from "@/lib/schemas/project";
 import { REFERENCE_COMPRESSION_LEVELS } from "@/lib/wangp/reference-compression";
 import {
   ASPECT_RATIOS,
@@ -141,10 +142,17 @@ export const updateProjectModelsSchema = z.object({
    */
   generationMode: z.enum(GENERATION_MODES).optional(),
   /**
-   * Denoising steps, per pinned model. Undefined means "decide from the model
-   * and its LoRA stack" — see `resolveSteps`.
+   * Image denoising steps for one model: `{ modelType, steps }` sets it,
+   * `steps: null` removes it. Undefined leaves every model's count alone.
+   */
+  imageStepsFor: imageStepsForSchema.optional(),
+  /**
+   * Legacy single image step count, kept for one release. A number is filed
+   * under the pinned model (or kept for any model when nothing is pinned);
+   * null clears the legacy value.
    */
   imageSteps: z.number().int().min(1).max(200).nullable().optional(),
+  /** Video denoising steps. Undefined means "decide from the model and its LoRA stack". */
   videoSteps: z.number().int().min(1).max(200).nullable().optional(),
   /** WanGP accelerator profile id for the video model; null clears it. */
   videoAcceleratorProfile: z.string().min(1).nullable().optional(),

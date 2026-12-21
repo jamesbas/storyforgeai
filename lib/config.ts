@@ -142,11 +142,13 @@ export const config = {
     /**
      * Fewest denoising steps to run when nothing is accelerating the model.
      *
-     * WanGP reports saved UI state as a model's defaults, so a model last used
-     * with a Lightning LoRA comes back asking for four steps. StoryForge writes
-     * `activated_loras` on every job, which removes the accelerator but not its
-     * step count — and four unaccelerated steps produce a smeared frame. These
-     * only apply when no accelerator LoRA and no distilled model is in play.
+     * Older WanGP servers report saved UI state as a model's defaults, so a
+     * model last used with a Lightning LoRA comes back asking for four steps.
+     * StoryForge writes `activated_loras` on every job, which removes the
+     * accelerator but not its step count — and four unaccelerated steps produce
+     * a smeared frame. These only apply when no accelerator LoRA and no
+     * distilled model is in play, and for images only when WanGP's recipe is
+     * not trusted (MCP v1, or a server older than 1.30.0).
      */
     minImageSteps: int(process.env.WANGP_MIN_IMAGE_STEPS, 30),
     minVideoSteps: int(process.env.WANGP_MIN_VIDEO_STEPS, 30),

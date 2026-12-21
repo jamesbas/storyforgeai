@@ -27,6 +27,8 @@ import {
 } from "@/lib/wangp/render-estimate";
 import { familyOf, isMinimaxFamily, type ModelFamily } from "@/lib/wangp/family";
 import { isStandardQwen21Model } from "@/lib/wangp/qwen21";
+import { imageStepOverride, type ImageStepOverride } from "@/lib/wangp/steps";
+import type { ImageStepsChoice } from "@/lib/services/wangp-service";
 
 type ModelsResponse = { models: WangpModel[]; total: number; availabilityKnown: boolean };
 
@@ -44,7 +46,7 @@ type ModelChoice = {
   refsNeededFor?: { characters: boolean; carriedFrames: boolean };
   /** Pins WanGP has never heard of, as opposed to pins it overrode for a reason. */
   pinMissing?: { image: boolean; video: boolean };
-  image: { modelType: string; name: string } | null;
+  image: { modelType: string; name: string; steps?: ImageStepsChoice } | null;
   video: { modelType: string; name: string } | null;
 };
 
@@ -160,6 +162,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       videoModel?: string;
       videoTier?: "fl2va" | "ref2va";
       imageSteps?: number | null;
+      imageStepsFor?: { modelType: string; steps: number | null };
       videoSteps?: number | null;
       videoAcceleratorProfile?: string | null;
       referenceCompression?: ReferenceCompression;
@@ -708,7 +711,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
         <div className="space-y-3 border-t border-white/10 pt-4">
           <h3 className="text-sm font-semibold">Resolution</h3>
           <p className="text-xs text-slate-500">
-            Sets the frame size and the floor on automatic steps. The shape comes from the
+            Sets the frame size. The shape comes from the
             project&apos;s {project.aspectRatio} aspect ratio, so only the quality changes here.
             Keyframes and clips are set separately because a heavy video model can make a large
             clip impractical without there being any reason to render the keyframes small — and the
@@ -858,40 +861,40 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
         <div className="space-y-2 border-t border-white/10 pt-4">
           <h3 className="text-sm font-semibold">Denoising steps</h3>
           <p className="text-xs text-slate-500">
-            Leave blank to decide automatically. WanGP reports whatever was last set in its own UI
-            as a model&apos;s default, so a model last used with a Lightning LoRA comes back asking
-            for 4 steps — and StoryForgeAI replaces the LoRA stack on every job, which would strip
-            the accelerator but keep its step count. Automatic reads the step count from an
-            accelerator LoRA&apos;s name when it has one (<code>Lightning-8steps</code> → 8), leaves
-            a distilled model&apos;s own count alone, and otherwise holds a floor so an
-            unaccelerated model is never run at a Lightning step count.
+            Leave blank to use the model&apos;s own count. For keyframes that is the recipe WanGP
+            publishes for the model that renders them, at every quality: a distilled model keeps
+            its few steps, which is both faster and better than forcing more. A number you type is
+            remembered for that model only, so switching models never carries it across, and
+            switching back brings it back. A step count in an accelerator LoRA&apos;s name
+            (<code>Lightning-8steps</code> → 8) still wins. Clips, and keyframes on a WanGP older
+            than 21.33, decide automatically from the model and its LoRAs and hold a floor that
+            scales with quality.
           </p>
           <div className="flex flex-wrap gap-4">
-            {(
-              [
-                ["Image steps", project.imageSteps, (v: number | null) => save({ imageSteps: v })],
-                ["Video steps", project.videoSteps, (v: number | null) => save({ videoSteps: v })],
-              ] as const
-            ).map(([label, value, onSave]) => (
-              <label key={label} className="text-xs text-slate-400">
-                <span className="block">{label}</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  defaultValue={value ?? ""}
-                  placeholder="auto"
-                  disabled={busy}
-                  onBlur={(e) => {
-                    const raw = e.target.value.trim();
-                    const next = raw === "" ? null : Number(raw);
-                    if (next !== null && (!Number.isInteger(next) || next < 1 || next > 200)) return;
-                    if ((value ?? null) !== next) void onSave(next);
-                  }}
-                  className="mt-1 w-28 rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent"
-                />
-              </label>
-            ))}
+            <ImageStepsField
+              project={project}
+              image={choice?.image ?? null}
+              busy={busy}
+              onSave={(patch) => void save(patch)}
+            />
+            <label className="text-xs text-slate-400">
+              <span className="block">Video steps</span>
+              <input
+                type="number"
+                min={1}
+                max={200}
+                defaultValue={project.videoSteps ?? ""}
+                placeholder="auto"
+                disabled={busy}
+                onBlur={(e) => {
+                  const raw = e.target.value.trim();
+                  const next = raw === "" ? null : Number(raw);
+                  if (next !== null && (!Number.isInteger(next) || next < 1 || next > 200)) return;
+                  if ((project.videoSteps ?? null) !== next) void save({ videoSteps: next });
+                }}
+                className="mt-1 w-28 rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent"
+              />
+            </label>
           </div>
         </div>
 
@@ -1146,6 +1149,128 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             Save wardrobe
           </button>
         </section>
+      ) : null}
+    </div>
+  );
+}
+
+/** "Lightning-8steps" rather than a full filename. */
+function loraLabel(name: string): string {
+  return name.replace(/\.(safetensors|ckpt|pt|bin)$/i, "");
+}
+
+/** Why the automatic count is what it is, as the placeholder says it. */
+function autoStepsLabel(steps: ImageStepsChoice, modelName: string): string {
+  switch (steps.reason) {
+    case "recipe":
+    case "model_guidance":
+      return `${modelName} recipe`;
+    case "accelerated":
+      return steps.recipe !== undefined ? `${modelName} recipe` : `${modelName} default`;
+    case "lora_step_hint":
+      return steps.lora ? `from ${loraLabel(steps.lora)} LoRA` : "from an accelerator LoRA";
+    case "model_default":
+      return `${modelName} default`;
+    case "floor":
+      return "no recipe from WanGP";
+    default:
+      return modelName;
+  }
+}
+
+/**
+ * The image step count for the model that will render.
+ *
+ * A count belongs to one model, so the box is labelled with it and edits only
+ * its entry. With WanGP unreachable it still edits the pinned model's entry
+ * from the stored settings; with no pin there is no model to key it to.
+ */
+function ImageStepsField({
+  project,
+  image,
+  busy,
+  onSave,
+}: {
+  project: ProjectRecord["project"];
+  image: { modelType: string; name: string; steps?: ImageStepsChoice } | null;
+  busy: boolean;
+  onSave: (patch: { imageStepsFor?: { modelType: string; steps: number | null }; imageSteps?: null }) => void;
+}) {
+  const modelType = image?.modelType ?? project.imageModel;
+  if (!modelType) {
+    return (
+      <label className="text-xs text-slate-400">
+        <span className="block">Image steps</span>
+        <input
+          type="number"
+          disabled
+          placeholder="auto"
+          className="mt-1 w-28 rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm opacity-60"
+        />
+        <span className="mt-1 block text-slate-500">Connect WanGP to set image steps per model</span>
+      </label>
+    );
+  }
+
+  const name = image?.name ?? modelType;
+  const steps = image?.modelType === modelType ? image.steps : undefined;
+  // Without WanGP's answer, read the same rule the render uses from the stored settings.
+  const override: Pick<ImageStepOverride, "steps" | "migrated"> & { legacy?: boolean } | undefined = steps
+    ? steps.override && { ...steps.override, legacy: steps.reason === "legacy_override" }
+    : (() => {
+        const local = imageStepOverride(project, modelType);
+        return local && { ...local, legacy: local.reason === "legacy_override" };
+      })();
+
+  const reset = () =>
+    onSave(override?.legacy ? { imageSteps: null } : { imageStepsFor: { modelType, steps: null } });
+  const caption = !override
+    ? undefined
+    : override.legacy
+      ? "your earlier step setting, still used for any model"
+      : override.migrated
+        ? `carried over from your earlier step setting${steps?.recipe !== undefined ? `; recipe is ${steps.recipe}` : ""}`
+        : `your setting for ${name}`;
+
+  return (
+    <div className="text-xs text-slate-400" data-testid="image-steps">
+      <label>
+        <span className="block">Image steps · {name}</span>
+        <input
+          key={`${modelType}:${override?.steps ?? ""}`}
+          type="number"
+          min={1}
+          max={200}
+          defaultValue={override?.steps ?? ""}
+          placeholder={steps && !override ? `Auto · ${steps.value} (${autoStepsLabel(steps, name)})` : "auto"}
+          disabled={busy}
+          onBlur={(e) => {
+            const raw = e.target.value.trim();
+            if (raw === "") {
+              if (override) reset();
+              return;
+            }
+            const next = Number(raw);
+            if (!Number.isInteger(next) || next < 1 || next > 200) return;
+            if (next !== override?.steps || override?.legacy) {
+              onSave({ imageStepsFor: { modelType, steps: next } });
+            }
+          }}
+          className="mt-1 w-72 max-w-full rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent"
+        />
+      </label>
+      {caption ? (
+        <span className="mt-1 flex flex-wrap items-center gap-2 text-slate-500">
+          {caption}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={reset}
+            className="rounded border border-white/10 px-2 py-0.5 text-slate-300 hover:border-accent disabled:opacity-50"
+          >
+            Reset to recommended
+          </button>
+        </span>
       ) : null}
     </div>
   );

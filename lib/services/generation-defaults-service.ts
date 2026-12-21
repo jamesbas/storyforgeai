@@ -8,6 +8,7 @@ import {
 } from "@/lib/schemas/generation-defaults";
 import type { LoraSelectionSet } from "@/lib/schemas/lora";
 import { logEvent } from "@/lib/telemetry";
+import { applyImageStepsPatch, foldLegacyImageSteps } from "@/lib/wangp/steps";
 
 /** The saved defaults, or empty ones on a fresh install. */
 export async function getGenerationDefaults(): Promise<GenerationDefaults> {
@@ -26,14 +27,17 @@ export async function getGenerationDefaults(): Promise<GenerationDefaults> {
 export async function saveGenerationDefaults(raw: unknown): Promise<GenerationDefaults> {
   const patch = updateGenerationDefaultsSchema.parse(raw);
   const current = await generationDefaultsStore.get();
+  // Empty string clears a pin; undefined leaves it alone.
+  const imageModel = "imageModel" in patch ? patch.imageModel || undefined : current.imageModel;
 
   const next = generationDefaultsSchema.parse({
     ...current,
     version: 1,
-    // Empty string clears a pin; undefined leaves it alone.
-    ...("imageModel" in patch ? { imageModel: patch.imageModel || undefined } : {}),
+    imageModel,
     ...("videoModel" in patch ? { videoModel: patch.videoModel || undefined } : {}),
-    ...("imageSteps" in patch ? { imageSteps: patch.imageSteps || undefined } : {}),
+    // Per model, like a project's: a legacy single count is filed under the
+    // default image model it was chosen with.
+    ...applyImageStepsPatch(current, patch, imageModel),
     ...("videoSteps" in patch ? { videoSteps: patch.videoSteps || undefined } : {}),
     ...(patch.loras ? { loras: patch.loras } : {}),
     updatedAt: new Date().toISOString(),
@@ -45,6 +49,7 @@ export async function saveGenerationDefaults(raw: unknown): Promise<GenerationDe
     videoModel: saved.videoModel ?? null,
     imageLoras: saved.loras.image.length,
     videoLoras: saved.loras.video.length,
+    imageStepModels: Object.keys(saved.imageStepsByModel ?? {}).length,
   });
   return saved;
 }
@@ -53,7 +58,9 @@ export async function saveGenerationDefaults(raw: unknown): Promise<GenerationDe
 export type InheritedGeneration = {
   imageModel?: string;
   videoModel?: string;
+  /** Legacy single count, only when there was no model to file it under. */
   imageSteps?: number;
+  imageStepsByModel?: Record<string, number>;
   videoSteps?: number;
   loras?: LoraSelectionSet;
 };
@@ -83,10 +90,20 @@ export async function inheritedGeneration(explicit: {
   const imageModel = explicit.imageModel ?? defaults.imageModel ?? config.defaults.imageModel ?? undefined;
   const videoModel = explicit.videoModel ?? defaults.videoModel ?? undefined;
 
+  // A legacy count saved without a default model is filed under whatever the
+  // project lands on; one saved with a model stays with that model.
+  const steps = foldLegacyImageSteps({
+    imageModel: defaults.imageModel ?? imageModel,
+    imageSteps: defaults.imageSteps,
+    imageStepsByModel: defaults.imageStepsByModel,
+  });
   const inherited: InheritedGeneration = {
     imageModel,
     videoModel,
-    imageSteps: defaults.imageSteps,
+    imageSteps: steps.imageSteps,
+    ...(steps.imageStepsByModel && Object.keys(steps.imageStepsByModel).length
+      ? { imageStepsByModel: { ...steps.imageStepsByModel } }
+      : {}),
     videoSteps: defaults.videoSteps,
   };
 

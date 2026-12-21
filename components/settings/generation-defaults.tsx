@@ -5,9 +5,10 @@ import { LoraSelector } from "@/components/settings/lora-selector";
 import { AsyncStatus } from "@/components/shared/async-status";
 import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import { useLoadEffect } from "@/components/shared/use-load-effect";
-import type { GenerationDefaults } from "@/lib/schemas/generation-defaults";
+import type { GenerationDefaults, UpdateGenerationDefaultsInput } from "@/lib/schemas/generation-defaults";
 import type { LoraSelectionSet } from "@/lib/schemas/lora";
 import type { WangpModel } from "@/lib/schemas/wangp";
+import { foldLegacyImageSteps } from "@/lib/wangp/steps";
 
 type ModelsResponse = { models: WangpModel[]; total: number; availabilityKnown: boolean };
 
@@ -77,7 +78,7 @@ export function GenerationDefaults() {
   useLoadEffect(load);
 
   const save = useCallback(
-    async (patch: Partial<GenerationDefaults>) => {
+    async (patch: UpdateGenerationDefaultsInput) => {
       setBusy(true);
       setFailed(false);
       setStatus("Saving\u2026");
@@ -112,6 +113,12 @@ export function GenerationDefaults() {
       </CollapsibleSection>
     );
   }
+
+  // Read the way the server does: a single count saved with a default model
+  // belongs to that model, and is filed under it by the next save.
+  const steps = foldLegacyImageSteps(defaults);
+  const imageModel = defaults.imageModel;
+  const imageModelSteps = imageModel ? steps.imageStepsByModel?.[imageModel] : undefined;
 
   return (
     <CollapsibleSection
@@ -163,11 +170,16 @@ export function GenerationDefaults() {
           onChange={(next) => void save({ videoModel: next })}
         />
         <StepsField
+          key={`image-steps:${imageModel ?? ""}:${imageModelSteps ?? ""}`}
           id="default-image-steps"
-          title="Image steps"
-          value={defaults.imageSteps}
-          disabled={busy}
-          onChange={(next) => void save({ imageSteps: next })}
+          title={imageModel ? `Image steps · ${imageModel}` : "Image steps"}
+          value={imageModelSteps}
+          disabled={busy || !imageModel}
+          placeholder={imageModel ? "Model's recipe" : "Choose an image model first"}
+          onChange={(next) => {
+            if (!imageModel || (next ?? undefined) === imageModelSteps) return;
+            void save({ imageStepsFor: { modelType: imageModel, steps: next ?? null } });
+          }}
         />
         <StepsField
           id="default-video-steps"
@@ -177,6 +189,14 @@ export function GenerationDefaults() {
           onChange={(next) => void save({ videoSteps: next })}
         />
       </div>
+
+      <RememberedSteps
+        byModel={steps.imageStepsByModel}
+        legacy={steps.imageSteps}
+        disabled={busy}
+        onRemove={(modelType) => void save({ imageStepsFor: { modelType, steps: null } })}
+        onRemoveLegacy={() => void save({ imageSteps: null })}
+      />
 
       <div className="space-y-4 border-t border-white/10 pt-4">
         <p className="text-xs text-slate-500">
@@ -262,12 +282,14 @@ function StepsField({
   title,
   value,
   disabled,
+  placeholder = "Model default",
   onChange,
 }: {
   id: string;
   title: string;
   value?: number;
   disabled: boolean;
+  placeholder?: string;
   onChange: (next: number | undefined) => void;
 }) {
   const [draft, setDraft] = useState(value ? String(value) : "");
@@ -284,11 +306,62 @@ function StepsField({
         max={200}
         value={draft}
         disabled={disabled}
-        placeholder="Model default"
+        placeholder={placeholder}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => onChange(Number(draft) || undefined)}
         className={`mt-1 ${field}`}
       />
+    </div>
+  );
+}
+
+/**
+ * Every image step count a new project will inherit, one per model, each
+ * removable. A count saved before they were per model, with no model to file
+ * it under, is listed as applying to any model.
+ */
+function RememberedSteps({
+  byModel,
+  legacy,
+  disabled,
+  onRemove,
+  onRemoveLegacy,
+}: {
+  byModel?: Record<string, number>;
+  legacy?: number;
+  disabled: boolean;
+  onRemove: (modelType: string) => void;
+  onRemoveLegacy: () => void;
+}) {
+  const entries = Object.entries(byModel ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  if (!entries.length && legacy === undefined) return null;
+  const remove = "rounded border border-white/10 px-2 py-0.5 text-xs text-slate-300 hover:border-accent disabled:opacity-50";
+  return (
+    <div className="space-y-2" data-testid="remembered-steps">
+      <span className={label}>Remembered step counts</span>
+      <p className="text-xs text-slate-500">
+        Image step counts new projects start with, each used only when that model renders.
+      </p>
+      <ul className="space-y-1 text-sm text-slate-300">
+        {entries.map(([modelType, steps]) => (
+          <li key={modelType} className="flex items-center gap-3">
+            <span>
+              <code>{modelType}</code>: {steps}
+            </span>
+            <button type="button" disabled={disabled} onClick={() => onRemove(modelType)} className={remove}>
+              Remove
+            </button>
+          </li>
+        ))}
+        {legacy !== undefined ? (
+          <li className="flex items-center gap-3">
+            <span>older setting: {legacy} for any model</span>
+            <button type="button" disabled={disabled} onClick={onRemoveLegacy} className={remove}>
+              Remove
+            </button>
+          </li>
+        ) : null}
+      </ul>
     </div>
   );
 }

@@ -23,6 +23,16 @@ import {
 export const projectStatusSchema = z.enum(PROJECT_STATUSES);
 
 /**
+ * A settings write for one model's image step count: a number sets it, null
+ * removes it ("Reset to recommended"). Bounded here rather than on the stored
+ * record, which stays structural.
+ */
+export const imageStepsForSchema = z.object({
+  modelType: z.string().min(1),
+  steps: z.number().int().min(1).max(200).nullable(),
+});
+
+/**
  * Where a concept image came from, which decides what it is allowed to do.
  *
  * A reference is aspiration: something from outside the project whose look we
@@ -105,12 +115,24 @@ export const projectSchema = z.object({
    */
   videoTier: z.enum(["fl2va", "ref2va"]).optional(),
   /**
-   * Denoising steps per pinned model. Absent means the count is derived from
-   * the model and its LoRA stack — see `resolveSteps`. Set one only to overrule
-   * that, because a wrong step count is the difference between a clean frame
-   * and a smear.
+   * Legacy (before 3.42): one image step count for whatever model renders.
+   * Read for one release as the entry for the pinned model, or for any model
+   * when nothing is pinned, and folded into `imageStepsByModel` on the next
+   * settings write. Never written for new projects.
    */
   imageSteps: z.number().int().min(1).max(200).optional(),
+  /**
+   * Image denoising steps per WanGP model type. Absent means the count comes
+   * from the rendering model's recipe and LoRA stack — see `resolveSteps`. Set
+   * one only to overrule that; it applies to that model alone. Structural, so a
+   * hand-edited value cannot stop a project loading: 1–200 is enforced on the
+   * PATCH, and an out-of-range stored value is ignored at render.
+   */
+  imageStepsByModel: z.record(z.string(), z.number()).optional(),
+  /**
+   * Video denoising steps. Absent means the count is derived from the model and
+   * its LoRA stack — see `resolveSteps`.
+   */
   videoSteps: z.number().int().min(1).max(200).optional(),
   /**
    * A WanGP accelerator profile id for the pinned video model (WanGP's own
