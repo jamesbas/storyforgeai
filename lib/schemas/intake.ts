@@ -157,12 +157,6 @@ export const updateProjectModelsSchema = z.object({
    * `guidance: null` removes it. Undefined leaves every model's value alone.
    */
   imageGuidanceFor: imageGuidanceForSchema.optional(),
-  /**
-   * Legacy single image step count, kept for one release. A number is filed
-   * under the pinned model (or kept for any model when nothing is pinned);
-   * null clears the legacy value.
-   */
-  imageSteps: z.number().int().min(1).max(200).nullable().optional(),
   /** Video denoising steps. Undefined means "decide from the model and its LoRA stack". */
   videoSteps: z.number().int().min(1).max(200).nullable().optional(),
   /** WanGP accelerator profile id for the video model; null clears it. */

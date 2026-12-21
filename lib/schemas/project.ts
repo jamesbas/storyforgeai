@@ -128,10 +128,10 @@ export const projectSchema = z.object({
    */
   videoTier: z.enum(["fl2va", "ref2va"]).optional(),
   /**
-   * Legacy (before 3.42): one image step count for whatever model renders.
-   * Read for one release as the entry for the pinned model, or for any model
-   * when nothing is pinned, and folded into `imageStepsByModel` on the next
-   * settings write. Never written for new projects.
+   * Legacy (before 3.42): one image step count for whatever model rendered.
+   * Kept so an old record or export still loads; folded into
+   * `imageStepsByModel` under the pinned model as it does, and dropped when
+   * nothing was pinned (lib/db/project-normalise.ts). Never written.
    */
   imageSteps: z.number().int().min(1).max(200).optional(),
   /**

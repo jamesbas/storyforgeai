@@ -3,6 +3,7 @@ import path from "node:path";
 import { config } from "@/lib/config";
 import { projectRecordSchema, type ProjectRecord } from "@/lib/schemas/storyboard";
 import type { ProjectRepository } from "@/lib/db/repository";
+import { normaliseLoadedRecord } from "@/lib/db/project-normalise";
 import { logEvent } from "@/lib/telemetry";
 
 /**
@@ -73,7 +74,7 @@ export class FileProjectRepository implements ProjectRepository {
     try {
       const raw = await fs.readFile(projectFile(id), "utf8");
       const parsed = projectRecordSchema.safeParse(JSON.parse(raw));
-      if (parsed.success) return parsed.data;
+      if (parsed.success) return normaliseLoadedRecord(parsed.data);
       // A record written by an older schema should not take the app down; it is
       // skipped and reported instead — with the fields that failed, because a
       // project that silently vanishes from the list is otherwise undiagnosable.

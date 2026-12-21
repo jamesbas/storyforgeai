@@ -1096,7 +1096,6 @@ export function previewImageSteps(
     modelDefault: typeof raw === "number" ? raw : undefined,
     loras,
     override: override?.steps,
-    overrideReason: override?.reason,
     floor: stepFloorFor(preset, config.wangp.minImageSteps),
     profile: profile.recipe.trusted ? profile : undefined,
   });
@@ -1129,7 +1128,6 @@ function imageStepsFor(
     recipeTrusted: profile.recipe.trusted,
     distilledBy: profile.distilledBy,
     profileSource: profile.source,
-    overrideMigrated: decision.override?.migrated ?? false,
   });
   return decision.steps;
 }
@@ -1142,8 +1140,8 @@ export type ImageStepsChoice = {
   recipe?: number;
   /** The accelerator LoRA whose filename named the count. */
   lora?: string;
-  /** The user's count for this model; `migrated` when read from the legacy single value. */
-  override?: { steps: number; migrated?: true };
+  /** The user's count for this model. */
+  override?: { steps: number };
 };
 
 /** The CFG an image job runs at, where it came from, and what is written. */
@@ -1253,7 +1251,7 @@ function nativeChoice(
 export async function projectImageSettings(
   project: Pick<
     import("@/lib/schemas/project").Project,
-    | "imageModel" | "imageSteps" | "imageStepsByModel" | "imageGuidanceByModel" | "loras"
+    | "imageModel" | "imageStepsByModel" | "imageGuidanceByModel" | "loras"
     | "resolutionPreset" | "aspectRatio"
   >,
   model: WangpModel,
@@ -1281,14 +1279,7 @@ export async function projectImageSettings(
             reason: decision.reason,
             ...(recipe.trusted && recipe.steps !== undefined ? { recipe: recipe.steps } : {}),
             ...(decision.lora ? { lora: decision.lora } : {}),
-            ...(decision.override
-              ? {
-                  override: {
-                    steps: decision.override.steps,
-                    ...(decision.override.migrated ? { migrated: true as const } : {}),
-                  },
-                }
-              : {}),
+            ...(decision.override ? { override: { steps: decision.override.steps } } : {}),
           },
         }
       : {}),

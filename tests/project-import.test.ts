@@ -128,6 +128,26 @@ describe("importing a storyboard export", () => {
       "Art Director",
     ]);
   });
+
+  /** SPEC-014 §10.2 "Removal": an export from before 3.42 still imports, with its count per model. */
+  it("files an old export's single step count under its pinned model, and drops an unpinned one", async () => {
+    const source = await seeded("A signalman waves a train through fog.");
+    const exported = buildStoryboardExport(source);
+
+    const pinned = await importProject({
+      ...exported,
+      project: { ...exported.project, imageModel: "krea2_turbo", imageSteps: 12, imageStepsByModel: undefined },
+    });
+    expect(pinned.project.imageSteps).toBeUndefined();
+    expect(pinned.project.imageStepsByModel).toEqual({ krea2_turbo: 12 });
+
+    const unpinned = await importProject({
+      ...exported,
+      project: { ...exported.project, imageModel: undefined, imageSteps: 12, imageStepsByModel: undefined },
+    });
+    expect(unpinned.project.imageSteps).toBeUndefined();
+    expect(unpinned.project.imageStepsByModel).toBeUndefined();
+  });
 });
 
 describe("refusing what is not a project file", () => {

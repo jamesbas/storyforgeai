@@ -76,10 +76,11 @@ export const config = {
      */
     imageModel: str(process.env.DEFAULT_IMAGE_MODEL, "flux3_klein_nvfp4"),
     /**
-     * Where a pre-3.42 step count saved with no default image model belongs:
-     * the model new projects landed on when it was saved (Krea 2 Turbo Edit
-     * until 3.46, or whatever `DEFAULT_IMAGE_MODEL` named), so the new default
-     * does not inherit a count chosen for another model.
+     * Where a pre-3.42 step count saved in the app-wide defaults with no
+     * default image model is filed as the defaults load: the model new projects
+     * landed on when it was saved (Krea 2 Turbo Edit until 3.46, or whatever
+     * `DEFAULT_IMAGE_MODEL` named), so the new default does not inherit a count
+     * chosen for another model.
      */
     legacyStepsImageModel: str(process.env.DEFAULT_IMAGE_MODEL, "krea2_turbo_edit"),
   },

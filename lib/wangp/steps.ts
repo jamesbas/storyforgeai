@@ -57,7 +57,6 @@ export type StepResolution = {
   /** Why, for logging — a silent change to step count is impossible to debug. */
   reason:
     | "project_override"
-    | "legacy_override"
     | "lora_step_hint"
     | "accelerated"
     | "recipe"
@@ -109,12 +108,8 @@ export function resolveSteps(args: {
    * its recipe nor its definition flags are evidence.
    */
   profile?: ImageModelProfile;
-  /** How the override is reported; a pre-3.42 value that follows any model is "legacy_override". */
-  overrideReason?: "project_override" | "legacy_override";
 }): StepResolution | undefined {
-  if (args.override !== undefined) {
-    return { steps: args.override, reason: args.overrideReason ?? "project_override" };
-  }
+  if (args.override !== undefined) return { steps: args.override, reason: "project_override" };
   if (familyOf(args.modelType) === "fibo_turbo") {
     return { steps: 4, reason: "model_guidance" };
   }
@@ -145,20 +140,14 @@ export function resolveSteps(args: {
     : { steps: args.modelDefault, reason: "model_default" };
 }
 
-/** The step settings a project, or the app-wide defaults, can hold for image jobs. */
+/** The step settings a project, or the app-wide defaults, hold for image jobs: a count per WanGP model type. */
 export type ImageStepSettings = {
-  imageModel?: string;
-  /** Legacy (before 3.42): one count for whatever image model renders. */
-  imageSteps?: number;
-  /** Counts per WanGP model type. */
   imageStepsByModel?: Record<string, number>;
 };
 
 export type ImageStepOverride = {
   steps: number;
-  reason: "project_override" | "legacy_override";
-  /** Read from the legacy single value, for the model it was pinned to. */
-  migrated?: true;
+  reason: "project_override";
 };
 
 const MIN_STEPS = 1;
@@ -172,10 +161,7 @@ function storableSteps(value: unknown): value is number {
  * The step count the user set for the model that actually renders, if any.
  *
  * A count is remembered per model (D1), so one typed for Krea 2 Turbo never
- * reaches Qwen 2.1. A legacy single value applies only to the model it was
- * pinned to — a substituted model no longer inherits it, which is the
- * carry-over this fixes — or, on an unpinned project, to whatever renders, as
- * before, for one release.
+ * reaches Qwen 2.1, and a substituted model never inherits the pin's count.
  */
 export function imageStepOverride(
   settings: ImageStepSettings,
@@ -186,73 +172,55 @@ export function imageStepOverride(
   if (entry !== undefined) {
     logEvent("wangp.steps.override_ignored", { modelType: renderingModelType, value: entry });
   }
-
-  const legacy = settings.imageSteps;
-  if (legacy === undefined) return undefined;
-  if (!settings.imageModel) return { steps: legacy, reason: "legacy_override" };
-  return settings.imageModel === renderingModelType
-    ? { steps: legacy, reason: "project_override", migrated: true }
-    : undefined;
+  return undefined;
 }
 
-/**
- * File a legacy single count under the model it was set for. Pure and
- * idempotent; an entry already in the map wins. Unpinned values stay legacy,
- * since there is no model to file them under.
- */
-export function foldLegacyImageSteps<T extends ImageStepSettings>(settings: T): T {
-  if (settings.imageSteps === undefined || !settings.imageModel) return settings;
-  return {
-    ...settings,
-    imageStepsByModel: { [settings.imageModel]: settings.imageSteps, ...settings.imageStepsByModel },
-    imageSteps: undefined,
-  };
-}
-
-/** A settings write's step fields: `imageStepsFor` per model, or the legacy single value. */
-export type ImageStepsPatch = {
-  imageSteps?: number | null;
-  imageStepsFor?: { modelType: string; steps: number | null };
+/** What a record saved before 3.42 may still hold: one count for whatever model rendered. */
+export type LegacyImageStepSettings = ImageStepSettings & {
+  imageModel?: string;
+  imageSteps?: number;
 };
 
 /**
- * The step fields after a settings write.
+ * Fold a pre-3.42 single step count into the per-model map, for a record being
+ * loaded (SPEC-014 §10.2 "Removal").
  *
- * The stored legacy value is folded under the pin it was set for *before* the
- * patch applies, so a pin change files it under the old model, and a
- * `{ steps: null }` reset for that model removes it rather than letting the
- * fold put it straight back. A legacy number in the patch is for the model the
- * patch leaves pinned; `imageSteps: null` clears a legacy value.
+ * A pinned count is filed under its pin; an entry already in the map wins. An
+ * unpinned one followed whatever model rendered, and there is no longer a path
+ * for that, so it is filed under `fallbackModel` when the caller has one (the
+ * app-wide defaults do) and otherwise dropped and returned as `discarded` for
+ * the caller to log. Pure and idempotent.
  */
+export function foldLegacyImageSteps<T extends LegacyImageStepSettings>(
+  settings: T,
+  fallbackModel?: string,
+): { settings: T; discarded?: number } {
+  const legacy = settings.imageSteps;
+  if (legacy === undefined) return { settings };
+  const rest: T = { ...settings };
+  delete rest.imageSteps;
+  const model = settings.imageModel || fallbackModel;
+  if (!model) return { settings: rest, discarded: legacy };
+  return {
+    settings: { ...rest, imageStepsByModel: { [model]: legacy, ...settings.imageStepsByModel } },
+  };
+}
+
+/** A settings write's step field: one model's count, or `steps: null` to remove it. */
+export type ImageStepsPatch = {
+  imageStepsFor?: { modelType: string; steps: number | null };
+};
+
+/** The per-model map after a settings write. An empty map is stored as absent. */
 export function applyImageStepsPatch(
   current: ImageStepSettings,
   patch: ImageStepsPatch,
-  nextImageModel: string | undefined,
-): Pick<ImageStepSettings, "imageSteps" | "imageStepsByModel"> {
-  const folded = foldLegacyImageSteps({
-    imageModel: current.imageModel,
-    imageSteps: patch.imageSteps === null ? undefined : current.imageSteps,
-    imageStepsByModel: current.imageStepsByModel,
-  });
-  const byModel = { ...folded.imageStepsByModel };
-  let legacy = folded.imageSteps;
-
-  if (typeof patch.imageSteps === "number") {
-    if (nextImageModel) {
-      byModel[nextImageModel] = patch.imageSteps;
-      legacy = undefined;
-    } else {
-      legacy = patch.imageSteps;
-    }
-  }
+): Pick<ImageStepSettings, "imageStepsByModel"> {
+  const byModel = { ...current.imageStepsByModel };
   if (patch.imageStepsFor) {
     const { modelType, steps } = patch.imageStepsFor;
     if (steps === null) delete byModel[modelType];
     else byModel[modelType] = steps;
   }
-
-  return {
-    imageSteps: legacy,
-    imageStepsByModel: Object.keys(byModel).length ? byModel : undefined,
-  };
+  return { imageStepsByModel: Object.keys(byModel).length ? byModel : undefined };
 }

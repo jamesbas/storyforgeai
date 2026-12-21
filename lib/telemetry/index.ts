@@ -88,6 +88,7 @@ export type TelemetryEvent =
   | "wangp.resolution.resolved"
   | "wangp.resolution.clamped"
   | "wangp.resolution.native_video"
+  | "wangp.steps.legacy_discarded"
   | "media.derivative_written"
   | "media.derivative_failed"
   | "scene.qc"

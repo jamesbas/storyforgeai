@@ -49,6 +49,14 @@ afterEach(async () => {
 
 const CONCEPT = { concept: "A courier crosses a flooded city.", requestedDurationSeconds: 60 };
 
+/** The defaults file as an older build wrote it, in the current test's data directory. */
+const defaultsFile = () => path.join(process.env.STORYFORGE_DATA_DIR!, "library", "generation-defaults.json");
+
+async function writeDefaultsFile(contents: Record<string, unknown>): Promise<void> {
+  await fs.mkdir(path.dirname(defaultsFile()), { recursive: true });
+  await fs.writeFile(defaultsFile(), JSON.stringify(contents), "utf8");
+}
+
 describe("saving the defaults", () => {
   it("starts empty on a fresh install", async () => {
     const { defaults } = await isolated();
@@ -77,14 +85,31 @@ describe("saving the defaults", () => {
     expect(saved.loras.image[0]?.name).toBe("look.safetensors");
   });
 
-  /** Counts are per model, so a single legacy count belongs to the model it was saved with. */
-  it("files a single image step count under the default image model", async () => {
+  /**
+   * SPEC-014 §10.2 "Removal": a single count from before 3.42 is folded in as
+   * the file loads, under the model it was saved with, and the next save
+   * writes it that way.
+   */
+  it("folds a single image step count into the map as the defaults load", async () => {
     const { defaults } = await isolated();
-    await defaults.saveGenerationDefaults({ imageModel: "krea2_turbo_edit", imageSteps: 8 });
+    await writeDefaultsFile({ version: 1, imageModel: "krea2_turbo", imageSteps: 12, loras: { image: [], video: [] }, updatedAt: "2026-12-10T18:22:52.094Z" });
 
-    const saved = await defaults.getGenerationDefaults();
-    expect(saved.imageSteps).toBeUndefined();
-    expect(saved.imageStepsByModel).toEqual({ krea2_turbo_edit: 8 });
+    const loaded = await defaults.getGenerationDefaults();
+    expect(loaded.imageSteps).toBeUndefined();
+    expect(loaded.imageStepsByModel).toEqual({ krea2_turbo: 12 });
+
+    await defaults.saveGenerationDefaults({ videoSteps: 8 });
+    const onDisk = JSON.parse(await fs.readFile(defaultsFile(), "utf8")) as Record<string, unknown>;
+    expect(onDisk.imageSteps).toBeUndefined();
+    expect(onDisk.imageStepsByModel).toEqual({ krea2_turbo: 12 });
+  });
+
+  /** One saved with no default model was chosen for Krea 2 Turbo Edit, the default then. */
+  it("files an unpinned single count under the pre-3.46 default model", async () => {
+    const { defaults } = await isolated();
+    await writeDefaultsFile({ version: 1, imageSteps: 12, loras: { image: [], video: [] }, updatedAt: "2026-12-10T18:22:52.094Z" });
+
+    expect((await defaults.getGenerationDefaults()).imageStepsByModel).toEqual({ krea2_turbo_edit: 12 });
   });
 
   it("removes one model's count and keeps the rest", async () => {
@@ -121,8 +146,9 @@ describe("saving the defaults", () => {
 
   it("refuses a step count outside the range a model accepts", async () => {
     const { defaults } = await isolated();
-    await expect(defaults.saveGenerationDefaults({ imageSteps: 0 })).rejects.toThrow();
-    await expect(defaults.saveGenerationDefaults({ imageSteps: 500 })).rejects.toThrow();
+    await expect(
+      defaults.saveGenerationDefaults({ imageStepsFor: { modelType: "krea2_turbo", steps: 0 } }),
+    ).rejects.toThrow();
     await expect(
       defaults.saveGenerationDefaults({ imageStepsFor: { modelType: "krea2_turbo", steps: 201 } }),
     ).rejects.toThrow();
@@ -157,20 +183,7 @@ describe("what a new project inherits", () => {
     expect(project.videoSteps).toBe(30);
   });
 
-  /**
-   * A count saved before they were per model, with no default model to file it
-   * under, goes with whatever model the new project lands on.
-   */
-  it("files an unpinned legacy count under the project's model", async () => {
-    const { defaults, projects } = await isolated();
-    await defaults.saveGenerationDefaults({ imageSteps: 12 });
-    expect((await defaults.getGenerationDefaults()).imageSteps).toBe(12);
 
-    const project = await projects.createProject({ ...CONCEPT, imageModel: "flux_krea" });
-
-    expect(project.imageStepsByModel).toEqual({ flux_krea: 12 });
-    expect(project.imageSteps).toBeUndefined();
-  });
 
   /** A choice about this project outranks a standing preference. */
   it("lets an explicit choice win", async () => {
@@ -192,7 +205,7 @@ describe("what a new project inherits", () => {
     await defaults.saveGenerationDefaults({ imageModel: "krea2_turbo_edit" });
     const project = await projects.createProject(CONCEPT);
 
-    await defaults.saveGenerationDefaults({ imageModel: "flux_krea", imageSteps: 44 });
+    await defaults.saveGenerationDefaults({ imageModel: "flux_krea", imageStepsFor: { modelType: "flux_krea", steps: 44 } });
 
     const reloaded = (await projects.getProjectRecord(project.id)).project;
     expect(reloaded.imageModel).toBe("krea2_turbo_edit");
@@ -248,8 +261,8 @@ describe("the built-in default image model", () => {
 
   /** A pre-3.42 count saved with no model was chosen for Krea 2 Turbo Edit, the default then. */
   it("does not hand an unpinned legacy step count to the new default", async () => {
-    const { defaults, projects } = await isolated();
-    await defaults.saveGenerationDefaults({ imageSteps: 12 });
+    const { projects } = await isolated();
+    await writeDefaultsFile({ version: 1, imageSteps: 12, loras: { image: [], video: [] }, updatedAt: "2026-12-10T18:22:52.094Z" });
 
     const project = await projects.createProject(CONCEPT);
 

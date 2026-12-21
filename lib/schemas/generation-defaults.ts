@@ -20,8 +20,9 @@ export const generationDefaultsSchema = z.object({
   imageModel: z.string().optional(),
   videoModel: z.string().optional(),
   /**
-   * Legacy (before 3.42): one image step count for any model. Saving the
-   * defaults files it under `imageModel` when one is chosen.
+   * Legacy (before 3.42): one image step count for any model. Kept so an old
+   * file still loads; folded into `imageStepsByModel` as it does
+   * (generation-defaults-store) and never written since 3.47.
    */
   imageSteps: z.number().int().min(1).max(200).optional(),
   /** Image step counts per WanGP model type, copied onto every new project. Structural. */
@@ -59,8 +60,6 @@ export const updateGenerationDefaultsSchema = generationDefaultsSchema
   .extend({
     /** One model's image step count; `steps: null` removes it. */
     imageStepsFor: imageStepsForSchema.optional(),
-    /** Legacy single count: a number is filed under the default image model; null clears it. */
-    imageSteps: z.number().int().min(1).max(200).nullable().optional(),
   });
 
 export type UpdateGenerationDefaultsInput = z.infer<typeof updateGenerationDefaultsSchema>;

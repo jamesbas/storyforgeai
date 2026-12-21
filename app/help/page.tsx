@@ -384,8 +384,10 @@ export default function HelpPage() {
             named in an accelerator LoRA&apos;s filename (<code>Lightning-8steps</code> → 8) still
             wins. Clips, and keyframes on a WanGP older than 21.33 (which may report its saved UI
             settings rather than the recipe), are decided from the model and its LoRAs with a floor
-            that scales with quality. A step count you set before 3.42 is kept for the model it was
-            pinned to, and shown as carried over. Below the step boxes,{" "}
+            that scales with quality. A step count you set before 3.42 becomes that model&apos;s own
+            setting when the project loads, for the model the project was pinned to; one set on a
+            project with no pinned model applied to whatever rendered, and is dropped. Below the
+            step boxes,{" "}
             <strong>Guidance (CFG)</strong> appears when the rendering model has a CFG setting: blank
             uses StoryForge&apos;s value for that model (standard Qwen 2.1 4, Fibo 5) or else
             WanGP&apos;s own, and a number is remembered for that model only, within the range the

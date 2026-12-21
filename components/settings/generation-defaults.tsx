@@ -8,7 +8,6 @@ import { useLoadEffect } from "@/components/shared/use-load-effect";
 import type { GenerationDefaults, UpdateGenerationDefaultsInput } from "@/lib/schemas/generation-defaults";
 import type { LoraSelectionSet } from "@/lib/schemas/lora";
 import type { WangpModel } from "@/lib/schemas/wangp";
-import { foldLegacyImageSteps } from "@/lib/wangp/steps";
 
 type ModelsResponse = { models: WangpModel[]; total: number; availabilityKnown: boolean };
 
@@ -114,11 +113,8 @@ export function GenerationDefaults() {
     );
   }
 
-  // Read the way the server does: a single count saved with a default model
-  // belongs to that model, and is filed under it by the next save.
-  const steps = foldLegacyImageSteps(defaults);
   const imageModel = defaults.imageModel;
-  const imageModelSteps = imageModel ? steps.imageStepsByModel?.[imageModel] : undefined;
+  const imageModelSteps = imageModel ? defaults.imageStepsByModel?.[imageModel] : undefined;
 
   return (
     <CollapsibleSection
@@ -191,11 +187,9 @@ export function GenerationDefaults() {
       </div>
 
       <RememberedSteps
-        byModel={steps.imageStepsByModel}
-        legacy={steps.imageSteps}
+        byModel={defaults.imageStepsByModel}
         disabled={busy}
         onRemove={(modelType) => void save({ imageStepsFor: { modelType, steps: null } })}
-        onRemoveLegacy={() => void save({ imageSteps: null })}
       />
 
       <div className="space-y-4 border-t border-white/10 pt-4">
@@ -317,25 +311,20 @@ function StepsField({
 
 /**
  * Every image step count a new project will inherit, one per model, each
- * removable. A count saved before they were per model, with no model to file
- * it under, goes to the model new projects used when it was saved (Krea 2
- * Turbo Edit before 3.46, or `DEFAULT_IMAGE_MODEL`), not to the new default.
+ * removable. A single count saved before 3.42 arrives here as an entry for the
+ * model it was saved with: the server folds it in as the defaults load.
  */
 function RememberedSteps({
   byModel,
-  legacy,
   disabled,
   onRemove,
-  onRemoveLegacy,
 }: {
   byModel?: Record<string, number>;
-  legacy?: number;
   disabled: boolean;
   onRemove: (modelType: string) => void;
-  onRemoveLegacy: () => void;
 }) {
   const entries = Object.entries(byModel ?? {}).sort(([a], [b]) => a.localeCompare(b));
-  if (!entries.length && legacy === undefined) return null;
+  if (!entries.length) return null;
   const remove = "rounded border border-white/10 px-2 py-0.5 text-xs text-slate-300 hover:border-accent disabled:opacity-50";
   return (
     <div className="space-y-2" data-testid="remembered-steps">
@@ -354,14 +343,7 @@ function RememberedSteps({
             </button>
           </li>
         ))}
-        {legacy !== undefined ? (
-          <li className="flex items-center gap-3">
-            <span>older setting: {legacy}, for the image model new projects used before 3.46</span>
-            <button type="button" disabled={disabled} onClick={onRemoveLegacy} className={remove}>
-              Remove
-            </button>
-          </li>
-        ) : null}
+
       </ul>
     </div>
   );

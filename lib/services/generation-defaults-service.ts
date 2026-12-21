@@ -8,7 +8,7 @@ import {
 } from "@/lib/schemas/generation-defaults";
 import type { LoraSelectionSet } from "@/lib/schemas/lora";
 import { logEvent } from "@/lib/telemetry";
-import { applyImageStepsPatch, foldLegacyImageSteps } from "@/lib/wangp/steps";
+import { applyImageStepsPatch } from "@/lib/wangp/steps";
 
 /** The saved defaults, or empty ones on a fresh install. */
 export async function getGenerationDefaults(): Promise<GenerationDefaults> {
@@ -35,9 +35,8 @@ export async function saveGenerationDefaults(raw: unknown): Promise<GenerationDe
     version: 1,
     imageModel,
     ...("videoModel" in patch ? { videoModel: patch.videoModel || undefined } : {}),
-    // Per model, like a project's: a legacy single count is filed under the
-    // default image model it was chosen with.
-    ...applyImageStepsPatch(current, patch, imageModel),
+    // Per model, like a project's (SPEC-014 D1).
+    ...applyImageStepsPatch(current, patch),
     ...("videoSteps" in patch ? { videoSteps: patch.videoSteps || undefined } : {}),
     ...(patch.loras ? { loras: patch.loras } : {}),
     updatedAt: new Date().toISOString(),
@@ -58,8 +57,6 @@ export async function saveGenerationDefaults(raw: unknown): Promise<GenerationDe
 export type InheritedGeneration = {
   imageModel?: string;
   videoModel?: string;
-  /** Legacy single count, only when there was no model to file it under. */
-  imageSteps?: number;
   imageStepsByModel?: Record<string, number>;
   videoSteps?: number;
   loras?: LoraSelectionSet;
@@ -90,21 +87,13 @@ export async function inheritedGeneration(explicit: {
   const imageModel = explicit.imageModel ?? defaults.imageModel ?? config.defaults.imageModel ?? undefined;
   const videoModel = explicit.videoModel ?? defaults.videoModel ?? undefined;
 
-  // A legacy count saved with a default model stays with that model. One saved
-  // without was chosen for the model new projects landed on at the time, the
-  // pre-3.46 default, so it stays with that model rather than following the
-  // default to FLUX 3 Klein; a model chosen for this project still takes it.
-  const steps = foldLegacyImageSteps({
-    imageModel: defaults.imageModel ?? explicit.imageModel ?? config.defaults.legacyStepsImageModel,
-    imageSteps: defaults.imageSteps,
-    imageStepsByModel: defaults.imageStepsByModel,
-  });
+  // Counts are per model; a pre-3.42 single count was folded into the map as
+  // the defaults loaded (generation-defaults-store).
   const inherited: InheritedGeneration = {
     imageModel,
     videoModel,
-    imageSteps: steps.imageSteps,
-    ...(steps.imageStepsByModel && Object.keys(steps.imageStepsByModel).length
-      ? { imageStepsByModel: { ...steps.imageStepsByModel } }
+    ...(defaults.imageStepsByModel && Object.keys(defaults.imageStepsByModel).length
+      ? { imageStepsByModel: { ...defaults.imageStepsByModel } }
       : {}),
     videoSteps: defaults.videoSteps,
   };

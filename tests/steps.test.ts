@@ -301,15 +301,9 @@ describe("image steps on a trusted recipe", () => {
   });
 
   /** The two projects in the render history that ran a count set for another model. */
-  it("keeps a legacy count on the model it was pinned to, as carried over", () => {
+  it("does not hand one model's count to another", () => {
     expect(imageSteps("qwen_image_21_7B", v2Schema("qwen_image_21_7B"), "standard", {
-      imageModel: "qwen_image_21_7B", imageSteps: 12,
-    })).toMatchObject({ steps: 12, reason: "project_override", override: { migrated: true } });
-  });
-
-  it("does not hand a legacy count to a substituted model", () => {
-    expect(imageSteps("qwen_image_21_7B", v2Schema("qwen_image_21_7B"), "standard", {
-      imageModel: "krea2_turbo", imageSteps: 12,
+      imageStepsByModel: { krea2_turbo: 12 },
     })).toMatchObject({ steps: 40, reason: "recipe" });
   });
 
@@ -342,20 +336,16 @@ describe("video steps", () => {
 describe("imageStepOverride", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("prefers the rendering model's own entry", () => {
-    expect(imageStepOverride(
-      { imageModel: "krea2_turbo", imageSteps: 20, imageStepsByModel: { krea2_turbo: 12 } },
-      "krea2_turbo",
-    )).toEqual({ steps: 12, reason: "project_override" });
+  it("reads only the rendering model's own entry", () => {
+    const settings = { imageStepsByModel: { krea2_turbo: 12 } };
+    expect(imageStepOverride(settings, "krea2_turbo")).toEqual({ steps: 12, reason: "project_override" });
+    expect(imageStepOverride(settings, "qwen_image_21_7B")).toBeUndefined();
   });
 
-  it("reads a legacy count only for its pin, or for anything when unpinned", () => {
-    expect(imageStepOverride({ imageModel: "krea2_turbo", imageSteps: 12 }, "krea2_turbo"))
-      .toEqual({ steps: 12, reason: "project_override", migrated: true });
-    expect(imageStepOverride({ imageModel: "krea2_turbo", imageSteps: 12 }, "qwen_image_21_7B"))
-      .toBeUndefined();
-    expect(imageStepOverride({ imageSteps: 12 }, "qwen_image_21_7B"))
-      .toEqual({ steps: 12, reason: "legacy_override" });
+  /** SPEC-014 §10.2 "Removal": nothing reads a single count for any model any more. */
+  it("ignores a legacy single count that was never folded", () => {
+    const legacy = { imageModel: "krea2_turbo", imageSteps: 12 } as Parameters<typeof imageStepOverride>[0];
+    expect(imageStepOverride(legacy, "krea2_turbo")).toBeUndefined();
   });
 
   it.each([0, 201, 7.5])("ignores and logs a stored %s", (value) => {
@@ -366,37 +356,34 @@ describe("imageStepOverride", () => {
   });
 });
 
-describe("folding the legacy count", () => {
+describe("folding the legacy count as a record loads", () => {
   it("files it under its pin once, leaving an existing entry alone", () => {
     const once = foldLegacyImageSteps({
       imageModel: "krea2_turbo", imageSteps: 12, imageStepsByModel: { qwen_image_21_7B: 40 },
     });
-    expect(once).toMatchObject({ imageSteps: undefined, imageStepsByModel: { krea2_turbo: 12, qwen_image_21_7B: 40 } });
-    expect(foldLegacyImageSteps(once)).toEqual(once);
+    expect(once).toEqual({
+      settings: { imageModel: "krea2_turbo", imageStepsByModel: { krea2_turbo: 12, qwen_image_21_7B: 40 } },
+    });
+    expect(foldLegacyImageSteps(once.settings)).toEqual(once);
 
     expect(foldLegacyImageSteps({ imageModel: "krea2_turbo", imageSteps: 12, imageStepsByModel: { krea2_turbo: 9 } })
-      .imageStepsByModel).toEqual({ krea2_turbo: 9 });
-    expect(foldLegacyImageSteps({ imageSteps: 12 })).toEqual({ imageSteps: 12 });
+      .settings.imageStepsByModel).toEqual({ krea2_turbo: 9 });
   });
 
-  it("files it under the old pin when the same write changes the pin", () => {
-    expect(applyImageStepsPatch({ imageModel: "krea2_turbo", imageSteps: 12 }, {}, "qwen_image_21_7B"))
-      .toEqual({ imageSteps: undefined, imageStepsByModel: { krea2_turbo: 12 } });
+  it("drops an unpinned count and says so, unless the caller names a model for it", () => {
+    expect(foldLegacyImageSteps({ imageSteps: 12 })).toEqual({ settings: {}, discarded: 12 });
+    expect(foldLegacyImageSteps({ imageSteps: 12 }, "krea2_turbo_edit"))
+      .toEqual({ settings: { imageStepsByModel: { krea2_turbo_edit: 12 } } });
   });
+});
 
-  /** Reset on a carried-over count has to remove it, not let the fold put it back. */
-  it("lets a reset remove a carried-over count", () => {
-    expect(applyImageStepsPatch(
-      { imageModel: "qwen_image_21_7B", imageSteps: 12 },
-      { imageStepsFor: { modelType: "qwen_image_21_7B", steps: null } },
-      "qwen_image_21_7B",
-    )).toEqual({ imageSteps: undefined, imageStepsByModel: undefined });
-  });
-
-  it("treats the legacy field as a count for the pin, and null as clearing it", () => {
-    expect(applyImageStepsPatch({ imageModel: "krea2_turbo" }, { imageSteps: 14 }, "krea2_turbo"))
-      .toEqual({ imageSteps: undefined, imageStepsByModel: { krea2_turbo: 14 } });
-    expect(applyImageStepsPatch({ imageSteps: 14 }, { imageSteps: null }, undefined))
-      .toEqual({ imageSteps: undefined, imageStepsByModel: undefined });
+describe("a step count write", () => {
+  it("sets one model's entry, and a reset removes it", () => {
+    expect(applyImageStepsPatch({ imageStepsByModel: { krea2_turbo: 12 } }, {
+      imageStepsFor: { modelType: "qwen_image_21_7B", steps: 30 },
+    })).toEqual({ imageStepsByModel: { krea2_turbo: 12, qwen_image_21_7B: 30 } });
+    expect(applyImageStepsPatch({ imageStepsByModel: { krea2_turbo: 12 } }, {
+      imageStepsFor: { modelType: "krea2_turbo", steps: null },
+    })).toEqual({ imageStepsByModel: undefined });
   });
 });

@@ -168,7 +168,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       imageModel?: string;
       videoModel?: string;
       videoTier?: "fl2va" | "ref2va";
-      imageSteps?: number | null;
+
       imageStepsFor?: { modelType: string; steps: number | null };
       imageGuidanceFor?: { modelType: string; guidance: number | null };
       videoSteps?: number | null;
@@ -1311,7 +1311,7 @@ function ImageStepsField({
   project: ProjectRecord["project"];
   image: { modelType: string; name: string; steps?: ImageStepsChoice } | null;
   busy: boolean;
-  onSave: (patch: { imageStepsFor?: { modelType: string; steps: number | null }; imageSteps?: null }) => void;
+  onSave: (patch: { imageStepsFor?: { modelType: string; steps: number | null } }) => void;
 }) {
   const modelType = image?.modelType ?? project.imageModel;
   if (!modelType) {
@@ -1332,22 +1332,12 @@ function ImageStepsField({
   const name = image?.name ?? modelType;
   const steps = image?.modelType === modelType ? image.steps : undefined;
   // Without WanGP's answer, read the same rule the render uses from the stored settings.
-  const override: Pick<ImageStepOverride, "steps" | "migrated"> & { legacy?: boolean } | undefined = steps
-    ? steps.override && { ...steps.override, legacy: steps.reason === "legacy_override" }
-    : (() => {
-        const local = imageStepOverride(project, modelType);
-        return local && { ...local, legacy: local.reason === "legacy_override" };
-      })();
+  const override: Pick<ImageStepOverride, "steps"> | undefined = steps
+    ? steps.override
+    : imageStepOverride(project, modelType);
 
-  const reset = () =>
-    onSave(override?.legacy ? { imageSteps: null } : { imageStepsFor: { modelType, steps: null } });
-  const caption = !override
-    ? undefined
-    : override.legacy
-      ? "your earlier step setting, still used for any model"
-      : override.migrated
-        ? `carried over from your earlier step setting${steps?.recipe !== undefined ? `; recipe is ${steps.recipe}` : ""}`
-        : `your setting for ${name}`;
+  const reset = () => onSave({ imageStepsFor: { modelType, steps: null } });
+  const caption = override ? `your setting for ${name}` : undefined;
 
   return (
     <div className="text-xs text-slate-400" data-testid="image-steps">
@@ -1369,7 +1359,7 @@ function ImageStepsField({
             }
             const next = Number(raw);
             if (!Number.isInteger(next) || next < 1 || next > 200) return;
-            if (next !== override?.steps || override?.legacy) {
+            if (next !== override?.steps) {
               onSave({ imageStepsFor: { modelType, steps: next } });
             }
           }}

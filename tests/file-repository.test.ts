@@ -163,3 +163,52 @@ describe("file-backed project repository", () => {
     expect(listed.map((r) => r.project.id)).toEqual(["proj-good"]);
   });
 });
+
+/**
+ * SPEC-014 §10.2 "Removal": a record saved before 3.42 holds one image step
+ * count for whatever model rendered. It loads with that count filed under the
+ * pinned model; with no pin there is nothing to file it under, so it is dropped
+ * and the drop is logged once.
+ */
+describe("a record saved before 3.42", () => {
+  async function writeOld(dir: string, id: string, project: Record<string, unknown>) {
+    const old = record(id, "Old project");
+    await fs.mkdir(path.join(dir, id), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, id, "project.json"),
+      JSON.stringify({ ...old, project: { ...old.project, ...project } }),
+      "utf8",
+    );
+  }
+
+  it("loads with its single step count under the pinned model, and saves it that way", async () => {
+    const { dir, make } = await repositoryInTempDir();
+    await writeOld(dir, "proj-old", { imageModel: "krea2_turbo", imageSteps: 12 });
+
+    const repo = make();
+    const loaded = await repo.get("proj-old");
+    expect(loaded?.project.imageSteps).toBeUndefined();
+    expect(loaded?.project.imageStepsByModel).toEqual({ krea2_turbo: 12 });
+
+    await repo.update("proj-old", loaded!);
+    const onDisk = JSON.parse(await fs.readFile(path.join(dir, "proj-old", "project.json"), "utf8"));
+    expect(onDisk.project.imageSteps).toBeUndefined();
+    expect(onDisk.project.imageStepsByModel).toEqual({ krea2_turbo: 12 });
+  });
+
+  it("drops an unpinned count and logs it once per project", async () => {
+    const { dir, make } = await repositoryInTempDir();
+    await writeOld(dir, "proj-unpinned", { imageSteps: 12 });
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    const loaded = await make().get("proj-unpinned");
+    await make().get("proj-unpinned");
+
+    expect(loaded?.project.imageSteps).toBeUndefined();
+    expect(loaded?.project.imageStepsByModel).toBeUndefined();
+    const discards = log.mock.calls.filter(([line]) => String(line).includes("wangp.steps.legacy_discarded"));
+    expect(discards).toHaveLength(1);
+    expect(String(discards[0]![0])).toContain("proj-unpinned");
+    log.mockRestore();
+  });
+});

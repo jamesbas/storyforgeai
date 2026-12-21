@@ -195,7 +195,11 @@ describe("image steps on the settings screen", () => {
     expect(await stepsShown(id)).toEqual({ value: 8, reason: "accelerated", recipe: 8 });
   });
 
-  it("shows a pre-3.42 count as carried over, and Reset removes it", async () => {
+  /**
+   * SPEC-014 §10.2 "Removal": a pre-3.42 count is folded under the pin as the
+   * record loads, so the screen shows it as that model's own setting.
+   */
+  it("shows a pre-3.42 count as the pinned model's setting, and Reset removes it", async () => {
     setWangpClient(new RecipeClient());
     const { id } = await createProject({
       concept: "Two climbers wait out a storm in a bothy.",
@@ -207,7 +211,7 @@ describe("image steps on the settings screen", () => {
     await repository.update(id, { ...record, project: { ...record.project, imageSteps: 12 } });
 
     expect(await stepsShown(id)).toEqual({
-      value: 12, reason: "project_override", recipe: 40, override: { steps: 12, migrated: true },
+      value: 12, reason: "project_override", recipe: 40, override: { steps: 12 },
     });
 
     await updateProjectModels(id, { imageStepsFor: { modelType: "qwen_image_21_7B", steps: null } });

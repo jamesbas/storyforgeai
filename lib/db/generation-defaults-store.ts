@@ -1,6 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { libraryDir } from "@/lib/db/character-store";
+import { config } from "@/lib/config";
+import { logEvent } from "@/lib/telemetry";
+import { foldLegacyImageSteps } from "@/lib/wangp/steps";
 import {
   emptyGenerationDefaults,
   generationDefaultsSchema,
@@ -19,6 +22,24 @@ import {
 const FILENAME = "generation-defaults.json";
 
 const defaultsFile = () => path.join(libraryDir(), FILENAME);
+
+let discardReported = false;
+
+/**
+ * Fold a single image step count saved before 3.42 into the per-model map as
+ * the defaults load (SPEC-014 §10.2 "Removal"): under the default image model
+ * it was saved with, or, with none, under the model new projects used when it
+ * was saved (Krea 2 Turbo Edit before 3.46, or `DEFAULT_IMAGE_MODEL`). The
+ * next save writes the result.
+ */
+function normaliseDefaults(defaults: GenerationDefaults): GenerationDefaults {
+  const { settings, discarded } = foldLegacyImageSteps(defaults, config.defaults.legacyStepsImageModel);
+  if (discarded !== undefined && !discardReported) {
+    discardReported = true;
+    logEvent("wangp.steps.legacy_discarded", { steps: discarded, scope: "defaults" });
+  }
+  return settings;
+}
 
 /**
  * Serialises writes. Route handlers run concurrently in one process, so two
@@ -44,7 +65,7 @@ export const generationDefaultsStore = {
     try {
       const raw = await fs.readFile(defaultsFile(), "utf8");
       const parsed = generationDefaultsSchema.safeParse(JSON.parse(raw));
-      return parsed.success ? parsed.data : emptyGenerationDefaults();
+      return parsed.success ? normaliseDefaults(parsed.data) : emptyGenerationDefaults();
     } catch {
       return emptyGenerationDefaults();
     }

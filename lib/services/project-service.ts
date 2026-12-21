@@ -48,6 +48,7 @@ import type {
   WorldBible,
 } from "@/lib/schemas/canvas";
 import { repository } from "@/lib/db/store";
+import { normaliseLoadedProject, normaliseLoadedRecord } from "@/lib/db/project-normalise";
 import {
   copyConceptImages,
   deleteConceptImages,
@@ -188,7 +189,6 @@ export async function createProject(raw: unknown): Promise<Project> {
     // moved, so changing them cannot reach back into work already under way.
     imageModel: inherited.imageModel,
     videoModel: inherited.videoModel,
-    ...(inherited.imageSteps ? { imageSteps: inherited.imageSteps } : {}),
     ...(inherited.imageStepsByModel ? { imageStepsByModel: inherited.imageStepsByModel } : {}),
     ...(inherited.videoSteps ? { videoSteps: inherited.videoSteps } : {}),
     ...(inherited.loras?.image.length || inherited.loras?.video.length
@@ -371,10 +371,9 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       ...record.project,
       imageModel,
       videoModel,
-      // Counts are per model (SPEC-014 D1): a legacy single value is filed under
-      // the pin it was set for on every write, so changing the pin never hands
-      // it to the new model.
-      ...applyImageStepsPatch(record.project, patch, imageModel),
+      // Counts are per model (SPEC-014 D1); a pre-3.42 single count was folded
+      // into the map when the record loaded.
+      ...applyImageStepsPatch(record.project, patch),
       imageGuidanceByModel: await applyImageGuidancePatch(
         record.project.imageGuidanceByModel,
         patch.imageGuidanceFor,
@@ -623,7 +622,8 @@ export async function importProject(raw: unknown): Promise<ImportOutcome> {
   const { sceneIdMap, remap } = sceneIdRemapper(source, newId);
   const taken = new Set((await repository.list()).map((r) => r.project.title));
   const project: Project = {
-    ...source.project,
+    // An export from before 3.42 may carry one step count for any model.
+    ...normaliseLoadedProject(source.project, newId),
     id: newId,
     title: restoredTitle(source.project.title, taken),
     // An export carries JSON, not image bytes, so the concept images cannot come
@@ -772,7 +772,8 @@ export async function listProjects(): Promise<Project[]> {
 export async function getProjectRecord(id: string): Promise<ProjectRecord> {
   const record = await repository.get(id);
   if (!record) throw new NotFoundError(`Project ${id} not found`);
-  return record;
+  // The file store normalises as it reads; the in-memory one never reads a file.
+  return normaliseLoadedRecord(record);
 }
 
 export async function generateStoryboard(
