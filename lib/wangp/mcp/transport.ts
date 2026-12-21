@@ -149,6 +149,8 @@ export class WangpMcpTransport {
   private connecting?: Promise<McpClient>;
   private toolNames?: Set<string>;
   private toolSchemas = new Map<string, Record<string, unknown>>();
+  /** The connected server's version; cleared with the client it came from. */
+  private version?: { value: string | undefined };
 
   constructor(private readonly endpoint: string) {}
 
@@ -184,6 +186,7 @@ export class WangpMcpTransport {
     const dead = this.client;
     this.client = undefined;
     this.toolNames = undefined;
+    this.version = undefined;
     void dead?.close().catch(() => undefined);
   }
 
@@ -192,6 +195,25 @@ export class WangpMcpTransport {
       const client = await this.connect();
       await this.refreshToolNames();
       return { connected: true, version: client.getServerVersion()?.version };
+    } catch (err) {
+      if (isTransportFailure(err)) this.discard();
+      throw err;
+    }
+  }
+
+  /**
+   * The version the server reported when it connected, read once per
+   * connection. A reconnect reads it again, since WanGP may have been upgraded
+   * in between.
+   */
+  async serverVersion(): Promise<string | undefined> {
+    if (this.version) return this.version.value;
+    try {
+      const client = await this.connect();
+      const value = client.getServerVersion()?.version;
+      // Only cache against the client it came from; a discard in between wins.
+      if (this.client === client) this.version = { value };
+      return value;
     } catch (err) {
       if (isTransportFailure(err)) this.discard();
       throw err;
@@ -286,5 +308,6 @@ export class WangpMcpTransport {
     await this.client?.close();
     this.client = undefined;
     this.toolNames = undefined;
+    this.version = undefined;
   }
 }

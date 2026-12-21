@@ -89,6 +89,31 @@ export const wangpFieldSchema = z.object({
   maxItems: z.number().int().nonnegative().optional(),
 });
 
+/**
+ * Flags WanGP's contract-v2 model definition publishes about how a checkpoint
+ * samples. Read by `lib/wangp/image-capabilities.ts`.
+ *
+ * Present only on v2 schemas whose definition declares at least one of
+ * `accelerated`, `guidance_max_phases`, `no_negative_prompt` or `NAG`. Held in
+ * the live client's memory cache and never written to a project record.
+ */
+export const wangpModelCapabilitiesSchema = z.object({
+  /** "native" for a distilled checkpoint. */
+  accelerated: z.string().optional(),
+  /** 0 = guidance-free. */
+  guidanceMaxPhases: z.number().optional(),
+  noNegativePrompt: z.boolean().optional(),
+  /** Present iff the definition enables NAG; the range is its `NAG_scale` slider. */
+  nag: z.object({ min: z.number(), max: z.number() }).optional(),
+  /** The definition's architecture, else the base model type. */
+  architecture: z.string().optional(),
+  /** e.g. "4480x4480". */
+  resolutionBudget: z.string().optional(),
+  /** MCP server version from the initialize handshake, e.g. "1.30.0". */
+  serverVersion: z.string().optional(),
+});
+export type WangpModelCapabilities = z.infer<typeof wangpModelCapabilitiesSchema>;
+
 export const wangpModelSchemaSchema = z.object({
   modelType: z.string(),
   defaultSettings: z.record(z.unknown()),
@@ -99,6 +124,7 @@ export const wangpModelSchemaSchema = z.object({
     label: z.string().optional(),
     allowed: z.array(z.string()),
   })).optional(),
+  capabilities: wangpModelCapabilitiesSchema.optional(),
 });
 export type WangpModelSchema = z.infer<typeof wangpModelSchemaSchema>;
 

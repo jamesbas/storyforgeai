@@ -186,4 +186,31 @@ describe("recovering a dropped connection", () => {
     );
     expect(dialled()).toBe(1);
   });
+
+  /** WanGP may be upgraded while StoryForge runs; the new version arrives with the new connection. */
+  it("reads the server version once per connection", async () => {
+    const versioned = (version: string, reads: { count: number }) => ({
+      ...fakeClient({ failCalls: 0 }),
+      getServerVersion() {
+        reads.count += 1;
+        return { version };
+      },
+    });
+    const oldReads = { count: 0 };
+    const newReads = { count: 0 };
+    const dead = { ...versioned("1.29.9", oldReads), async callTool() { throw new Error("fetch failed"); } };
+    const { transport } = transportWith([
+      dead as unknown as ReturnType<typeof fakeClient>,
+      versioned("1.30.0", newReads) as unknown as ReturnType<typeof fakeClient>,
+    ]);
+
+    await expect(transport.serverVersion()).resolves.toBe("1.29.9");
+    await expect(transport.serverVersion()).resolves.toBe("1.29.9");
+    expect(oldReads.count).toBe(1);
+
+    await transport.call("wangp_get_job", { job_id: "j1" });
+
+    await expect(transport.serverVersion()).resolves.toBe("1.30.0");
+    expect(newReads.count).toBe(1);
+  });
 });

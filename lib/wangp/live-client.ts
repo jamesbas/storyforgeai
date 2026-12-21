@@ -463,12 +463,27 @@ export class LiveWangpClient implements WangpClient {
     }
   }
 
+  /**
+   * The server's version, or undefined when it cannot be read.
+   *
+   * It only ever decides whether a recipe is trusted (SPEC-014 Q1), and a
+   * version nobody could read is an untrusted one; it must never fail the
+   * schema read it accompanies.
+   */
+  private async serverVersion(): Promise<string | undefined> {
+    try {
+      return await this.transport.serverVersion();
+    } catch {
+      return undefined;
+    }
+  }
+
   private async resolveSchema(modelType: string) {
     const cached = this.schemaCache.get(modelType);
     if (cached) return cached;
 
     if ((await this.getContractVersion()) === 2) {
-      const [rawCapabilities, rawDefinition, rawDefaults] = await Promise.all([
+      const [rawCapabilities, rawDefinition, rawDefaults, serverVersion] = await Promise.all([
         this.transport.call("wangp_model", {
           model_type: modelType,
           action: "capabilities",
@@ -484,6 +499,7 @@ export class LiveWangpClient implements WangpClient {
           action: "defaults",
           arguments: {},
         }),
+        this.serverVersion(),
       ]);
       const metadata = nestedRecord(rawCapabilities, ["metadata"]);
       const definition = nestedRecord(rawDefinition, ["definition"]);
@@ -493,7 +509,7 @@ export class LiveWangpClient implements WangpClient {
         metadata: { ...(asRecord(definition.metadata) ?? {}), ...metadata },
       };
       this.metadataCache.set(modelType, metadata);
-      const normalized = normalizeModelSchema(modelType, schemaRecord, defaults);
+      const normalized = normalizeModelSchema(modelType, schemaRecord, defaults, { serverVersion });
       this.schemaCache.set(modelType, normalized);
       return normalized;
     }

@@ -416,6 +416,62 @@ function fieldTypeFor(canonical: string, defaultValue: unknown): string {
 
 export type NormalizedSchema = { schema: WangpModelSchema; fieldMap: FieldMap };
 
+/** What a contract-v2 server supplies alongside its model definition. */
+export type DefinitionContext = {
+  /** The MCP server version from the initialize handshake, when it reported one. */
+  serverVersion?: string;
+};
+
+/** Any one of these marks a definition that says how its model samples. */
+const DEFINITION_FLAGS = ["accelerated", "guidance_max_phases", "no_negative_prompt", "NAG"] as const;
+
+/**
+ * WanGP's `NAG_scale` slider bounds, used when a definition enables NAG without
+ * narrowing them (`shared/extra_settings.py:566`). FLUX.2 Klein does this.
+ */
+const NAG_DEFAULT_RANGE = { min: 1, max: 20 } as const;
+
+/**
+ * The sampling flags a v2 definition publishes, or undefined when it publishes
+ * none of them.
+ *
+ * WanGP 21.33 moves `architecture` into `other_declarations` when it serves a
+ * definition, so the base model type from the capabilities metadata (merged
+ * into `metadata` by the live client) stands in for it.
+ */
+function definitionCapabilities(
+  definition: Record<string, unknown>,
+  metadata: Record<string, unknown> | undefined,
+  context: DefinitionContext,
+): WangpModelSchema["capabilities"] {
+  if (!DEFINITION_FLAGS.some((flag) => definition[flag] !== undefined)) return undefined;
+
+  const guidanceMaxPhases = finite(definition.guidance_max_phases);
+  const nagRange = asRecord(definition.NAG_scale);
+  const architecture = [definition.architecture, metadata?.base_model_type, metadata?.baseModelType]
+    .find((value): value is string => typeof value === "string" && value.length > 0);
+  return {
+    ...(typeof definition.accelerated === "string" ? { accelerated: definition.accelerated } : {}),
+    ...(guidanceMaxPhases === undefined ? {} : { guidanceMaxPhases }),
+    ...(typeof definition.no_negative_prompt === "boolean"
+      ? { noNegativePrompt: definition.no_negative_prompt }
+      : {}),
+    ...(definition.NAG === true
+      ? {
+          nag: {
+            min: finite(nagRange?.min) ?? NAG_DEFAULT_RANGE.min,
+            max: finite(nagRange?.max) ?? NAG_DEFAULT_RANGE.max,
+          },
+        }
+      : {}),
+    ...(architecture ? { architecture } : {}),
+    ...(typeof definition.resolution_budget === "string"
+      ? { resolutionBudget: definition.resolution_budget }
+      : {}),
+    ...(context.serverVersion ? { serverVersion: context.serverVersion } : {}),
+  };
+}
+
 /**
  * Fold `wangp_get_model_schema` + `wangp_get_default_settings` into the app's
  * `WangpModelSchema`, renaming every discovered alias to its canonical name.
@@ -423,11 +479,16 @@ export type NormalizedSchema = { schema: WangpModelSchema; fieldMap: FieldMap };
  * `defaultSettings` keeps *all* model defaults (not just canonical ones) because
  * WanGP expects a complete settings payload; the live client renames the
  * canonical subset back before submitting.
+ *
+ * `v2` is passed only for a contract-v2 definition. It is what lets the
+ * definition's sampling flags become `capabilities`: a v1 schema never carries
+ * them, whatever its payload happens to contain.
  */
 export function normalizeModelSchema(
   modelType: string,
   rawSchema: Record<string, unknown>,
   defaults: Record<string, unknown>,
+  v2?: DefinitionContext,
 ): NormalizedSchema {
   const keys = knownKeys(rawSchema, defaults);
   const fieldMap = resolveFieldMap(keys);
@@ -492,8 +553,15 @@ export function normalizeModelSchema(
         }];
       })
     : [];
+  const capabilities = v2 ? definitionCapabilities(definition, metadata, v2) : undefined;
   return {
-    schema: { modelType, defaultSettings, fields, ...(customSettings.length ? { customSettings } : {}) },
+    schema: {
+      modelType,
+      defaultSettings,
+      fields,
+      ...(customSettings.length ? { customSettings } : {}),
+      ...(capabilities ? { capabilities } : {}),
+    },
     fieldMap,
   };
 }

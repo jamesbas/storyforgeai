@@ -684,6 +684,71 @@ describe("normalizeModelSchema", () => {
     expect(payload.image_end).toBe("C:/wangp/outputs/end.png");
     expect(payload.embedded_guidance_scale).toBe(6);
   });
+
+  /** As the live client merges a v2 `definition` and its `capabilities` metadata. */
+  const krea2TurboDefinition = {
+    model_type: "krea2_turbo_edit",
+    accelerated: "native",
+    guidance_max_phases: 0,
+    no_negative_prompt: false,
+    NAG: true,
+    NAG_scale: { min: 1, max: 1.5, step: 0.01 },
+    resolution_budget: "2048x2048",
+    other_declarations: ["architecture", "path"],
+    metadata: { main_output: "image", family: "krea2", base_model_type: "krea2_turbo_edit" },
+  };
+  const krea2TurboDefaults = { prompt: "", num_inference_steps: 8, NAG_scale: 1, negative_prompt: "" };
+
+  it("keeps a v2 definition's sampling flags as capabilities", () => {
+    const { schema } = normalizeModelSchema(
+      "krea2_turbo_edit", krea2TurboDefinition, krea2TurboDefaults, { serverVersion: "1.30.0" },
+    );
+
+    expect(schema.capabilities).toEqual({
+      accelerated: "native",
+      guidanceMaxPhases: 0,
+      noNegativePrompt: false,
+      nag: { min: 1, max: 1.5 },
+      // WanGP withholds `architecture`, so the base model type stands in.
+      architecture: "krea2_turbo_edit",
+      resolutionBudget: "2048x2048",
+      serverVersion: "1.30.0",
+    });
+  });
+
+  it("uses WanGP's NAG range when a definition enables NAG without one", () => {
+    const { schema } = normalizeModelSchema(
+      "flux2_klein_9b", { accelerated: "native", NAG: true, architecture: "flux2" }, {}, {},
+    );
+
+    expect(schema.capabilities).toEqual({ accelerated: "native", nag: { min: 1, max: 20 }, architecture: "flux2" });
+  });
+
+  it("emits no capabilities for a v2 definition without sampling flags", () => {
+    const { schema } = normalizeModelSchema(
+      "custom_image", { resolution_budget: "2048x2048" }, { num_inference_steps: 20 }, { serverVersion: "1.30.0" },
+    );
+
+    expect(schema.capabilities).toBeUndefined();
+  });
+
+  it("gives a v1 schema no capabilities, whatever its payload carries", () => {
+    const v1 = { model_def: krea2TurboDefinition, metadata: krea2TurboDefinition.metadata };
+
+    expect(normalizeModelSchema("krea2_turbo_edit", v1, krea2TurboDefaults).schema.capabilities).toBeUndefined();
+  });
+
+  it("changes nothing else in the normalised schema", () => {
+    const v2 = normalizeModelSchema(
+      "krea2_turbo_edit", krea2TurboDefinition, krea2TurboDefaults, { serverVersion: "1.30.0" },
+    );
+    const plain = normalizeModelSchema("krea2_turbo_edit", krea2TurboDefinition, krea2TurboDefaults);
+    const { capabilities, ...rest } = v2.schema;
+
+    expect(capabilities).toBeDefined();
+    expect(rest).toEqual(plain.schema);
+    expect(v2.fieldMap).toEqual(plain.fieldMap);
+  });
 });
 
 describe("normalizeJob", () => {
