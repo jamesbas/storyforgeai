@@ -18,8 +18,12 @@ import {
   splitSentences,
   visualWordCount,
   wordBudget,
+  imageEncoderWords,
+  KREA_ENCODER_WORDS,
+  KREA_PROMPT_WORDS,
   type MediaPromptSpec,
 } from "@/lib/agents/media-prompt-spec";
+import { textEncoderFor } from "@/lib/wangp/image-capabilities";
 
 function spec(overrides: Partial<MediaPromptSpec> = {}): MediaPromptSpec {
   return {
@@ -278,6 +282,25 @@ describe("family word budgets", () => {
 
   it("does not pace image families by duration", () => {
     expect(wordBudget("flux", "image", 5)).toBe(wordBudget("flux", "image", 20));
+  });
+
+  // SPEC-014 M4: the cap is the rendering model's encoder ceiling, not the family name.
+  it("caps an image prompt at the encoder ceiling it is given, whatever the family", () => {
+    const roomy = { version: 1 as const, imageWords: 300, wordsPerExtraPerson: 75, imageMaxWords: 600, videoWords: null };
+    expect(wordBudget("flux", "image", 0, { settings: roomy, people: 3, ceilingWords: 350 })).toBe(350);
+    expect(wordBudget("krea", "image", 0, { settings: roomy, people: 3 })).toBe(450);
+    expect(wordBudget("qwen", "image", 0, { settings: roomy, people: 5, ceilingWords: 700 })).toBe(600);
+    expect(wordBudget("flux", "image", 0, { settings: roomy, people: 1, ceilingWords: 350 })).toBe(300);
+  });
+
+  it("reads where an encoder stops from its window, keeping the Krea names", () => {
+    expect(KREA_PROMPT_WORDS).toBe(350);
+    expect(KREA_ENCODER_WORDS).toBe(370);
+    expect(imageEncoderWords(textEncoderFor("krea2_turbo"))).toBe(370);
+    expect(imageEncoderWords(textEncoderFor("z_image"))).toBe(370);
+    expect(imageEncoderWords(textEncoderFor("qwen_image_edit_plus_20B"))).toBe(740);
+    expect(imageEncoderWords(textEncoderFor("qwen_image_21_7B"))).toBeUndefined();
+    expect(imageEncoderWords(textEncoderFor("flux3_klein_nvfp4"))).toBeUndefined();
   });
 });
 

@@ -61,7 +61,11 @@ export const PROMPT_VERSIONS = {
   // the prompt is held under what Krea reads.
   // v18: a frame names only what its shot size can hold, and describes
   // garments and features by what is there rather than as absences.
-  imagePrompt: "image-prompt-v18",
+  // v19: written for the model the keyframes render on, not the pin by name
+  // (SPEC-014 M4): a directive each for FLUX 3, Qwen Image 2.1, MiniMax H3
+  // Image, Z-Image, Ideogram and HiDream, FLUX's "no negative prompt" becomes
+  // "may not receive one", and every 512-token model is held under what it reads.
+  imagePrompt: "image-prompt-v19",
   // v4: a scene continuing from the one before it is handed its actual opening
   // frame in the payload, not just told about it in the system prompt.
   // v8: story characters are named in the cast line, and Ref2VA binds each

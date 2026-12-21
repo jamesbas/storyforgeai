@@ -86,6 +86,18 @@ export const scenePromptsSchema = z.object({
    * absent stamp claims nothing rather than claiming a mismatch.
    */
   videoPromptFamily: maybe(z.string()),
+  /**
+   * The image prompt family (`ImagePromptFamily`) the keyframe prompts were
+   * written for. Absent for an unpinned project, whose prompts are written for
+   * no family, and on storyboards written before SPEC-014 M4.
+   */
+  imagePromptFamily: maybe(z.string()),
+  /**
+   * The rendering model's word ceiling the keyframe prompts were sized under.
+   * Absent where the model set none, and on older storyboards; either way a
+   * prompt longer than a later model reads is caught by its length.
+   */
+  imagePromptCeiling: maybe(z.number()),
   /** Advisory review notes; defaulted for the same reason as continuityNotes. */
   promptQualityChecklist: z.array(z.string()).default([]),
   /** Advisory findings on the final composed text; never prevent generation. */

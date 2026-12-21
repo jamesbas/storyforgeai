@@ -2,10 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   guidanceActive,
   imageModelProfile,
+  imagePromptFamilyLabel,
   imagePromptFamilyOf,
+  imageRenderTarget,
+  namedImageRenderTarget,
   negativeReach,
   negativeReaches,
   textEncoderFor,
+  wordCeilingFor,
+  writingFamily,
   type ImageModelProfile,
   type ImagePromptFamily,
   type NegativeFoldReason,
@@ -282,5 +287,65 @@ describe("recipe trust follows the server version (Q1)", () => {
 
     expect(schema.capabilities?.accelerated).toBe("native");
     expect(imageModelProfile(schema).recipe.trusted).toBe(false);
+  });
+});
+
+/** SPEC-014 M4: word ceilings from the encoder window, and the render target built on them. */
+describe("word ceilings by text encoder", () => {
+  it("gives a 512-token model the short-context ceiling, the 1,024 class 700/740, and long ones none", () => {
+    expect(wordCeilingFor(textEncoderFor("krea2_turbo_edit"))).toEqual({ budgetWords: 350, warnWords: 370 });
+    for (const model of ["flux2_klein_9b", "flux_krea", "z_image", "ming_image_0_2_design"]) {
+      expect(wordCeilingFor(textEncoderFor(model))).toEqual({ budgetWords: 350, warnWords: 370 });
+    }
+    expect(wordCeilingFor(textEncoderFor("qwen_image_edit_plus_20B"))).toEqual({ budgetWords: 700, warnWords: 740 });
+    for (const model of ["flux3_klein_nvfp4", "fibo2_dev", "ideogram4_turbotime", "qwen_image_21_7B", "minimax_h3_image", "hidream_o1_dev"]) {
+      expect(wordCeilingFor(textEncoderFor(model))).toEqual({});
+    }
+  });
+
+  it("moves only the agent's target with the short-context setting, then the older Krea one", () => {
+    const encoder = textEncoderFor("flux2_klein_9b");
+    expect(wordCeilingFor(encoder, { shortEncoderMaxWords: 500 })).toEqual({ budgetWords: 500, warnWords: 370 });
+    expect(wordCeilingFor(encoder, { kreaMaxWords: 450 })).toEqual({ budgetWords: 450, warnWords: 370 });
+    expect(wordCeilingFor(encoder, { shortEncoderMaxWords: 200, kreaMaxWords: 450 }).budgetWords).toBe(200);
+    expect(wordCeilingFor(encoder, { shortEncoderMaxWords: null, kreaMaxWords: null }).budgetWords).toBe(350);
+    expect(wordCeilingFor(textEncoderFor("qwen_image_edit_plus_20B"), { shortEncoderMaxWords: 200 }).budgetWords).toBe(700);
+  });
+});
+
+describe("the image render target", () => {
+  it("carries the rendering model's family, ceilings and encoder", () => {
+    const target = imageRenderTarget({
+      modelType: "krea2_turbo_general_edit_v2", source: "model_choice", pinned: true,
+    });
+    expect(target).toMatchObject({
+      modelType: "krea2_turbo_general_edit_v2", source: "model_choice", pinned: true,
+      promptFamily: "krea", budgetWords: 350, warnWords: 370, truncatesWithImages: false,
+    });
+    expect(writingFamily(target)).toBe("krea");
+  });
+
+  it("writes for no family when the project is unpinned, but keeps the ceiling", () => {
+    const target = imageRenderTarget({ modelType: "z_image", source: "model_choice", pinned: false });
+    expect(target.promptFamily).toBe("z_image");
+    expect(target.budgetWords).toBe(350);
+    expect(writingFamily(target)).toBe("unknown");
+  });
+
+  it("falls back from the pin to the env pin to nothing, by name", () => {
+    expect(namedImageRenderTarget({ pin: "qwen_image_21_7B", envPin: "krea2_turbo" }))
+      .toMatchObject({ modelType: "qwen_image_21_7B", source: "pin", pinned: true, promptFamily: "qwen21" });
+    expect(namedImageRenderTarget({ envPin: "krea2_turbo" }))
+      .toMatchObject({ modelType: "krea2_turbo", source: "env", pinned: true, budgetWords: 350 });
+    const none = namedImageRenderTarget({});
+    expect(none).toMatchObject({ source: "none", pinned: false, promptFamily: "unknown" });
+    expect(none.budgetWords).toBeUndefined();
+    expect(none.warnWords).toBeUndefined();
+  });
+
+  it("names a stamped family for the user", () => {
+    expect(imagePromptFamilyLabel("qwen21")).toBe("Qwen Image 2.1");
+    expect(imagePromptFamilyLabel("h3_image")).toBe("MiniMax H3 Image");
+    expect(imagePromptFamilyLabel("not_a_family")).toBe("an unrecognised model");
   });
 });

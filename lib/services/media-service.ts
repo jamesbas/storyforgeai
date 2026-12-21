@@ -1,7 +1,6 @@
 import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
-import type { Project } from "@/lib/schemas/project";
 import type { SceneAttempt } from "@/lib/schemas/generation";
 import { repository } from "@/lib/db/store";
 import { getProjectRecord } from "@/lib/services/project-service";
@@ -377,23 +376,11 @@ function referencesStartFrame(
     editsEndFrame(record.project, scene.id);
 }
 
-/**
- * Whether this project will hand a rendered frame back to the image model as a
- * reference, independently of the character library.
- *
- * Turning character reference photographs off does not make a project
- * reference-free: under `reuse_end_frame` every scene from the second onward
- * renders its end frame against the frame it inherited, and that is a reference
- * image like any other. A model that accepts none — Krea 2 Turbo, Z-Image —
- * therefore renders scene 1 on the pin and is substituted for every scene after
- * it, taking its family's LoRAs with it. Asked at the project level because
- * that is the question the settings screen has to answer before anything runs.
- */
-export function sendsFrameReferences(project: Project): boolean {
-  if (project.endFrameReferences === false) return false;
-  const mode = project.sceneContinuity ?? DEFAULT_SCENE_CONTINUITY;
-  return mode === "reuse_end_frame" && config.media.endFrameReferencesStartFrame;
-}
+export {
+  projectNeedsReferenceImages,
+  sendsCharacterReferences,
+  sendsFrameReferences,
+} from "@/lib/services/reference-needs";
 
 /**
  * Does this scene's end frame hold more people than its start frame?

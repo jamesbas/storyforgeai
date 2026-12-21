@@ -11,6 +11,7 @@ import { hasCreativePlans } from "@/lib/agents/creative-context";
 import { applyVariantToBrief } from "@/lib/agents/variant-set";
 import { foldWardrobeChanges, inferUndressChanges } from "@/lib/agents/wardrobe";
 import { ensureRequirementBinding } from "@/lib/agents/requirement-binding";
+import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 import type { AgentContext, OrchestratorDeps } from "@/lib/agents/types";
 import { logEvent } from "@/lib/telemetry";
 import { config } from "@/lib/config";
@@ -97,6 +98,7 @@ export async function runStoryboardOrchestrator(
     onExecution: ctx.onExecution,
     onProgress: deps.onProgress,
     correlationId: ctx.correlationId,
+    imageTarget: await resolveImageRenderTarget({ project: withWardrobe }),
   });
 
   const snapshot = storyboardSnapshotSchema.parse({

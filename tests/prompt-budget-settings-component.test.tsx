@@ -43,11 +43,25 @@ describe("PromptBudgetSettingsForm", () => {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        imageWords: 140, wordsPerExtraPerson: 30, imageMaxWords: 200, videoWords: null, kreaMaxWords: null,
+        imageWords: 140, wordsPerExtraPerson: 30, imageMaxWords: 200, videoWords: null,
+        shortEncoderMaxWords: null, kreaMaxWords: null,
       }),
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
     expect(screen.getByLabelText("Image words, one person")).toHaveValue(140);
+  });
+
+  it("shows an older Krea limit in the short-context box and saves it under the new name", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ settings: { ...settings, kreaMaxWords: 480 } }))
+      .mockResolvedValueOnce(response({ settings: { ...settings, shortEncoderMaxWords: 480, kreaMaxWords: null } }));
+    await openForm();
+    const box = screen.getByLabelText("Short-context image models (Krea 2, FLUX.2, FLUX.1, Z-Image, Ming)");
+    expect(box).toHaveValue(480);
+    await userEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1]![1]!.body))).toMatchObject({
+      shortEncoderMaxWords: 480, kreaMaxWords: null,
+    });
   });
 
   it("reports a rejected save and keeps what was typed", async () => {

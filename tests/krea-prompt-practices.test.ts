@@ -1,16 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { imagePromptDirective } from "@/lib/agents/model-directives";
 import { lookPromptSuffix, placeLook } from "@/lib/agents/look";
 import { positiveConstraintClause, unfoldableTerms, withNegatedTraits } from "@/lib/agents/negative-prompt";
 import { KREA_ENCODER_WORDS } from "@/lib/agents/media-prompt-spec";
 import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import { SIMPLIFY_PROMPT_SYSTEM } from "@/lib/agents/prompt-simplifier";
+import { PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
+import { STORYBOARD_SYSTEM, storyboardSystem } from "@/lib/agents/storyboard-agent";
 import { isKreaGuided, negativePromptReaches } from "@/lib/wangp/family";
-import { buildImageManifest } from "@/lib/services/wangp-service";
+import { buildImageManifest, resolveImageRenderTarget, withoutHashLines } from "@/lib/services/wangp-service";
 import { setWangpClient } from "@/lib/wangp/factory";
 import { LiveWangpClient } from "@/lib/wangp/live-client";
 import { WangpMcpTransport } from "@/lib/wangp/mcp/transport";
+import { config } from "@/lib/config";
 import type { Project } from "@/lib/schemas/project";
+import { FixtureWangpClient, type FixtureModelType } from "@/tests/fixtures/wangp-image-models";
 
 /**
  * Krea 2 prompts judged against Krea's published prompting guide and the
@@ -265,5 +270,203 @@ describe("the simplifier's view of Krea 2", () => {
   it("strips borrowed syntax but keeps trigger words and quoted lettering", () => {
     expect(SIMPLIFY_PROMPT_SYSTEM).toMatch(/keep plain trigger words/);
     expect(SIMPLIFY_PROMPT_SYSTEM).toMatch(/quoted lettering exactly/);
+  });
+});
+
+/**
+ * SPEC-014 M4 at render: a keyframe's length is checked against the model that
+ * actually renders it, read from that model's text encoder (report §4.3).
+ */
+describe("keyframe length at render, against the model that renders it", () => {
+  afterEach(() => {
+    setWangpClient(undefined);
+    vi.restoreAllMocks();
+  });
+
+  const words = (count: number) =>
+    `Medium shot, eye level. A white duck ${Array.from({ length: count - 10 }, (_, i) => `ripple${i}`).join(" ")} on still water.`;
+  const validation = { frame: "start" as const, context: { scene: {} as never, participants: [], explicit: false } };
+  const render = (modelType: string, prompt: string, extra: Record<string, unknown> = {}) =>
+    buildImageManifest({
+      sceneId: "s1", purpose: "start_frame", modelStrategy: "auto", modelType, prompt, validation, ...extra,
+    });
+  const warnings = async (models: FixtureModelType[], modelType: string, prompt: string, extra = {}) => {
+    setWangpClient(new FixtureWangpClient(models));
+    return (await render(modelType, prompt, extra)).promptWarnings ?? [];
+  };
+
+  it("flags the 551-word duck prompt on Krea 2 text-only", async () => {
+    const found = await warnings(["krea2_turbo_edit"], "krea2_turbo_edit", words(551));
+    expect(found).toContain("start: prompt_too_long");
+  });
+
+  it("only advises on the same prompt with a reference, which Krea reads past", async () => {
+    const found = await warnings(["krea2_turbo_edit"], "krea2_turbo_edit", words(551), {
+      imageRefs: ["C:/refs/duck.png"],
+    });
+    expect(found).toContain("start: prompt_long_with_references");
+    expect(found).not.toContain("start: prompt_too_long");
+  });
+
+  it.each(["z_image", "flux2_klein_9b"] as const)("flags it on %s, which cuts it", async (model) => {
+    expect(await warnings([model], model, words(551))).toContain("start: prompt_too_long");
+  });
+
+  it.each(["minimax_h3_image", "flux3_klein_nvfp4"] as const)("says nothing on %s, which reads it all", async (model) => {
+    const found = await warnings([model], model, words(551));
+    expect(found.filter((warning) => /prompt_(too_long|long_with_references)/.test(warning))).toEqual([]);
+  });
+
+  it("draws the line at 370 words on a 512-token model", async () => {
+    expect(await warnings(["flux2_klein_9b"], "flux2_klein_9b", words(371))).toContain("start: prompt_too_long");
+    expect(await warnings(["flux2_klein_9b"], "flux2_klein_9b", words(369))).not.toContain("start: prompt_too_long");
+  });
+
+  it("catches a 750-word hand edit on the 1,024-token Qwen-Image", async () => {
+    const found = await warnings(["qwen_image_edit_plus_20B"], "qwen_image_edit_plus_20B", words(750));
+    expect(found).toContain("start: prompt_too_long");
+  });
+
+  /** The 22-of-34 case: written under a Qwen 2.1 pin, rendered on Krea. */
+  it("follows the model that renders, not the pin", async () => {
+    // The pin is not installed, so the router renders on Krea instead.
+    const found = await warnings(["krea2_turbo_edit"], "qwen_image_21_7B", words(416));
+    expect(found).toContain("start: prompt_too_long");
+    // On the pin itself the same prompt is fine.
+    expect(await warnings(["qwen_image_21_7B"], "qwen_image_21_7B", words(416))).not.toContain("start: prompt_too_long");
+  });
+});
+
+describe("the FLUX 3 # guard", () => {
+  afterEach(() => {
+    setWangpClient(undefined);
+    vi.restoreAllMocks();
+  });
+
+  const render = (model: FixtureModelType) => {
+    setWangpClient(new FixtureWangpClient([model]));
+    return buildImageManifest({
+      sceneId: "s1", purpose: "start_frame", modelStrategy: "auto", modelType: model, prompt: "# Title\nA scene",
+    });
+  };
+
+  it("keeps a heading's words on FLUX 3, whose encoder drops the line", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect((await render("flux3_klein_nvfp4")).settings.prompt).toBe("Title\nA scene");
+    const line = log.mock.calls.map(([entry]) => String(entry))
+      .find((entry) => entry.includes("wangp.prompt.hash_lines_stripped"));
+    expect(JSON.parse(line!)).toMatchObject({ modelType: "flux3_klein_nvfp4", lines: 1 });
+  });
+
+  it("leaves every other model's prompt alone", async () => {
+    expect((await render("krea2_turbo_edit")).settings.prompt).toBe("# Title\nA scene");
+  });
+
+  it("strips only the leading marker run, keeping the line's indentation", () => {
+    expect(withoutHashLines("  ## Two\nplain # inside\n#")).toEqual({ text: "  Two\nplain # inside\n", lines: 2 });
+  });
+});
+
+describe("the model a project's keyframe prompts are written for", () => {
+  afterEach(() => {
+    setWangpClient(undefined);
+    vi.restoreAllMocks();
+  });
+
+  /** Qwen 2.1 here takes no references, so a project that sends them is moved off it. */
+  class NoQwenReferences extends FixtureWangpClient {
+    async listModels(output?: "image" | "video" | "audio") {
+      return (await super.listModels(output)).map((model) => model.modelType === "qwen_image_21_7B"
+        ? { ...model, metadata: { ...model.metadata, mediaInputs: {} } }
+        : model);
+    }
+  }
+
+  it("asks WanGP, substituting the pin when the project sends references it cannot take", async () => {
+    setWangpClient(new NoQwenReferences(["qwen_image_21_7B", "krea2_turbo_edit"]));
+    const sending = project({ imageModel: "qwen_image_21_7B", useCharacterLibrary: true, characterIds: ["c1"] });
+    expect(await resolveImageRenderTarget({ project: sending }, { settings: {} as never })).toMatchObject({
+      modelType: "krea2_turbo_edit", source: "model_choice", pinned: true, promptFamily: "krea", budgetWords: 350,
+    });
+    const textOnly = project({ imageModel: "qwen_image_21_7B", sceneContinuity: "cut" });
+    expect(await resolveImageRenderTarget({ project: textOnly }, { settings: {} as never })).toMatchObject({
+      modelType: "qwen_image_21_7B", source: "model_choice", promptFamily: "qwen21",
+    });
+  });
+
+  it("falls back to the pin by name, then the env pin, then nothing, when WanGP is down", async () => {
+    class Down extends FixtureWangpClient {
+      async listModels(): Promise<never> {
+        throw new Error("connect ECONNREFUSED");
+      }
+    }
+    setWangpClient(new Down([]));
+    const settings = {} as never;
+    expect(await resolveImageRenderTarget({ project: project({ imageModel: "z_image" }) }, { settings }))
+      .toMatchObject({ modelType: "z_image", source: "pin", pinned: true, budgetWords: 350 });
+    const before = config.wangp.imageModel;
+    try {
+      Object.assign(config.wangp, { imageModel: "flux3_klein_nvfp4" });
+      const target = await resolveImageRenderTarget({ project: project() }, { settings });
+      expect(target).toMatchObject({ modelType: "flux3_klein_nvfp4", source: "env", pinned: true });
+      expect(target.budgetWords).toBeUndefined();
+      Object.assign(config.wangp, { imageModel: "" });
+      expect(await resolveImageRenderTarget({ project: project() }, { settings }))
+        .toMatchObject({ source: "none", pinned: false, promptFamily: "unknown" });
+    } finally {
+      Object.assign(config.wangp, { imageModel: before });
+    }
+  });
+
+  it("logs what it resolved", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    setWangpClient(new FixtureWangpClient(["z_image"]));
+    await resolveImageRenderTarget({ project: project() }, { settings: {} as never });
+    const line = log.mock.calls.map(([entry]) => String(entry))
+      .find((entry) => entry.includes("prompt.image_target.resolved"));
+    expect(JSON.parse(line!)).toMatchObject({
+      projectId: "p1", modelType: "z_image", source: "model_choice", pinned: false, budgetWords: 350, warnWords: 370,
+    });
+  });
+});
+
+/** SPEC-014 §9: one directive per finer image family, from WanGP's own guidance. */
+describe("image prompt directives for the finer families", () => {
+  const families = ["flux3", "qwen21", "h3_image", "z_image", "ideogram", "hidream"] as const;
+
+  it.each(families)("gives %s a short directive of its own", (family) => {
+    const directive = imagePromptDirective(family);
+    expect(directive).toMatch(/^ This scene renders on /);
+    // About 80 words at most (SPEC-014 §9).
+    expect(directive.trim().split(/\s+/).length).toBeLessThanOrEqual(85);
+  });
+
+  it("words each from the model's guidance", () => {
+    expect(imagePromptDirective("flux3")).toMatch(/complete scene caption/);
+    expect(imagePromptDirective("flux3")).toMatch(/Never begin a line with #/);
+    expect(imagePromptDirective("qwen21")).toMatch(/Keep quoted text short/);
+    expect(imagePromptDirective("qwen21")).toContain("Order the prompt as format, then subject, then layout, then lighting and finish.");
+    expect(imagePromptDirective("h3_image")).toMatch(/The image is a medium shot at eye level/);
+    expect(imagePromptDirective("h3_image")).toMatch(/reads a long prompt to its end/);
+    expect(imagePromptDirective("z_image")).toMatch(/512 tokens/);
+    expect(imagePromptDirective("ideogram")).toMatch(/never JSON/);
+    expect(imagePromptDirective("hidream")).toMatch(/most important requirements first/);
+  });
+
+  it("keeps every directive free of reference tokens, which only the render can number (Q2)", () => {
+    for (const family of [...families, "krea", "flux", "qwen", "fibo"] as const) {
+      expect(imagePromptDirective(family)).not.toMatch(/<image\d|<ref_image|<Picture/);
+    }
+  });
+
+  it("records the new wording as image-prompt-v19", () => {
+    expect(PROMPT_VERSIONS.imagePrompt).toBe("image-prompt-v19");
+  });
+
+  /** Storyboard batches share one system prompt for prefix caching; M4 must not touch it. */
+  it("leaves the storyboard system prompt byte for byte as it was", () => {
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+    expect(sha(STORYBOARD_SYSTEM)).toBe("9d27c4efd8dc32b8ebf01074b8732081932cba4adcda9973d25449ff2a7f424f");
+    expect(sha(storyboardSystem(8, false))).toBe("86da82e4df3213dfe53d8a5d395d0c7a6eb1fbbdb5f2c697d285034330d7e38e");
   });
 });

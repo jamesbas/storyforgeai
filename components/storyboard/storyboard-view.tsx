@@ -45,7 +45,9 @@ import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { Character } from "@/lib/schemas/character";
 import { handEditedSinceGeneration } from "@/lib/history";
 import { familyLabel, familyOf } from "@/lib/wangp/family";
-import { checkPromptFamily, promptsPredateGuidance } from "@/lib/agents/prompt-family";
+import { checkImagePromptFit, checkPromptFamily, promptsPredateGuidance } from "@/lib/agents/prompt-family";
+import { imagePromptFamilyLabel, imageRenderTarget, namedImageRenderTarget } from "@/lib/wangp/image-capabilities";
+import type { PromptBudgetSettings } from "@/lib/schemas/prompt-budget-settings";
 import type { PromptPass } from "@/lib/agents/prompt-agents";
 import { PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
 import type { MediaDescriptor } from "@/lib/media/refs";
@@ -139,6 +141,43 @@ export function StoryboardView({ projectId }: { projectId: string }) {
     () => rewritePrompts([], ["image"]),
     [rewritePrompts],
   );
+
+  /**
+   * What the keyframes will render on, for the prompt-fit banner: the model
+   * the settings screen shows as chosen, and the saved short-context limit.
+   * Advisory, so a failure leaves the banner off rather than the page broken.
+   */
+  const [imageTargetSource, setImageTargetSource] = useState<{
+    choice: { modelType: string; name?: string } | null;
+    settings?: PromptBudgetSettings;
+  } | null>(null);
+  const loadImageTarget = useCallback(
+    async (isCurrent: () => boolean = () => true) => {
+      try {
+        const [choiceRes, budgetRes] = await Promise.all([
+          fetch(`/api/projects/${projectId}/model-choice`),
+          fetch("/api/settings/prompt-budgets", { cache: "no-store" }),
+        ]);
+        const choice = choiceRes.ok
+          ? ((await choiceRes.json()) as { image?: { modelType?: string; name?: string } | null })
+          : null;
+        const budgets = budgetRes.ok
+          ? ((await budgetRes.json()) as { settings?: PromptBudgetSettings })
+          : null;
+        if (!isCurrent()) return;
+        setImageTargetSource({
+          choice: choice?.image?.modelType
+            ? { modelType: choice.image.modelType, name: choice.image.name }
+            : null,
+          settings: budgets?.settings,
+        });
+      } catch {
+        if (isCurrent()) setImageTargetSource(null);
+      }
+    },
+    [projectId],
+  );
+  useLoadEffect(loadImageTarget);
 
   const loadMedia = useCallback(async () => {
     const res = await fetch(`/api/projects/${projectId}/media`);
@@ -1232,6 +1271,24 @@ export function StoryboardView({ projectId }: { projectId: string }) {
   // Regenerating the storyboard rewrites prompts as part of the job, so where
   // plans are also out of step the prompt rewrite is the wrong button.
   const plansStale = planStates(record).staleCount > 0;
+  // Keyframe prompts longer than the model they render on reads (SPEC-014 M4).
+  // Asked of the model WanGP would choose now; without WanGP, of the pin by name.
+  const fitTarget = !stages.keyframes || !imageTargetSource
+    ? null
+    : imageTargetSource.choice
+      ? imageRenderTarget({
+          modelType: imageTargetSource.choice.modelType,
+          source: "model_choice",
+          pinned: Boolean(project.imageModel),
+          settings: imageTargetSource.settings,
+        })
+      : project.imageModel
+        ? namedImageRenderTarget({ pin: project.imageModel, settings: imageTargetSource.settings })
+        : null;
+  const imageFit = fitTarget && storyboard
+    ? checkImagePromptFit({ target: fitTarget, scenes: storyboard.scenes })
+    : null;
+  const fitModelName = imageTargetSource?.choice?.name ?? fitTarget?.modelType ?? "the image model";
 
   return (
     <div className="space-y-6">
@@ -1387,6 +1444,43 @@ export function StoryboardView({ projectId }: { projectId: string }) {
           <p className="mt-2 text-[11px] text-amber-100/60">
             One agent call per scene — only the clip prompt is stale, so the start and end frame
             prompts are left as they are. Clip prompt wording you typed by hand is replaced.
+          </p>
+        </section>
+      ) : null}
+
+      {imageFit && fitTarget?.budgetWords !== undefined ? (
+        <section
+          data-testid="stale-image-prompt-fit"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4"
+        >
+          <h2 className="text-sm font-semibold text-amber-100">
+            {imageFit.staleScenes} of {imageFit.totalScenes} scenes have keyframe prompts longer
+            than {fitModelName} reads (about {fitTarget.budgetWords} words).
+          </h2>
+          <p className="mt-1 text-sm text-amber-100/80">
+            {imageFit.certainty === "stamped"
+              ? imageFit.writtenFor !== "unknown"
+                ? <>They were written for <strong>{imagePromptFamilyLabel(imageFit.writtenFor)}</strong>, which reads longer prompts. </>
+                : <>They were sized for a model that reads longer prompts. </>
+              : <>They predate the record of which model they were sized for. </>}
+            The model stops reading partway and drops the rest without a word, and the end is where
+            the headcount and the appended cast and wardrobe lines sit. Rewriting re-runs the image
+            prompt agent for those scenes only, sized for this model; their clip prompts are
+            untouched.
+          </p>
+          <button
+            type="button"
+            data-testid="rewrite-keyframe-prompts"
+            disabled={busy || rewritingAll || plansStale}
+            onClick={() => void rewritePrompts(imageFit.staleSceneIds, ["image"])}
+            className="mt-3 rounded-md bg-accent-solid px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {rewritingAll ? "Rewriting…" : "Rewrite keyframe prompts"}
+          </button>
+          <p className="mt-2 text-[11px] text-amber-100/60">
+            One agent call per scene. Start and end frame wording you typed by hand in those scenes
+            is replaced.
+            {plansStale ? " Creative plans have changed too — regenerate the storyboard instead." : ""}
           </p>
         </section>
       ) : null}

@@ -138,6 +138,12 @@ export type ImageGateContext = {
    */
   encoderWords?: number;
   /**
+   * Set when reference images go with the prompt to an encoder that then reads
+   * past `encoderWords` (Krea 2): the text beyond it is read but followed
+   * weakly, so a long prompt is `prompt_long_with_references`, not cut.
+   */
+  encoderReadsPastWithReferences?: boolean;
+  /**
    * The approved requirements bound to this scene that a word can settle.
    * Absent without an approved contract. Never applied to an edit prompt: the
    * frame it edits already holds the place, the car and who sits where.

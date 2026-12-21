@@ -51,6 +51,12 @@ import {
   videoPromptDirective,
 } from "@/lib/agents/model-directives";
 import { familyOf, isFiboFamily, type ModelFamily } from "@/lib/wangp/family";
+import {
+  namedImageRenderTarget,
+  wordCeilingFor,
+  writingFamily,
+  type ImageRenderTarget,
+} from "@/lib/wangp/image-capabilities";
 import { fiboCaptionOf, fiboPromptText, parseFiboPrompt, serialiseFiboPrompt, writeFiboPrompts } from "@/lib/agents/fibo-prompt";
 import {
   concisePromptDirective,
@@ -151,6 +157,13 @@ export type ScenePromptContext = {
    */
   contract?: ConceptContract;
   binding?: RequirementBinding;
+  /**
+   * The model the keyframes will render on (`resolveImageRenderTarget`), which
+   * sizes every image prompt and, for a pinned project, picks the family it is
+   * written for. Absent, the pin is read by name, so a caller without WanGP
+   * gets what it got before SPEC-014 M4 plus the pin's encoder ceiling.
+   */
+  imageTarget?: ImageRenderTarget;
 };
 
 /**
@@ -330,9 +343,23 @@ export const videoPromptSystem = (segmentSeconds: number) =>
   "rather than obeying them. " +
   "Include a negative prompt and generation notes. Return only valid JSON.";
 
-/** The family a project's prompts are being written for, from its model pin. */
-function imageFamilyFor(project: Project) {
-  return familyOf(project.imageModel || config.wangp.imageModel);
+/**
+ * The model family a project's image prompts are written for: the rendering
+ * target's, and only when the project pins an image model. An unpinned
+ * project is written for no family, since the router decides at render time.
+ */
+function imageFamilyFor(target: ImageRenderTarget): ModelFamily {
+  return target.pinned && target.modelType ? familyOf(target.modelType) : "unknown";
+}
+
+/** The image stamps that are set, so an absent one stays absent rather than undefined. */
+function imageStamps(
+  stamps: Pick<ScenePrompts, "imagePromptFamily" | "imagePromptCeiling"> | undefined,
+): Pick<ScenePrompts, "imagePromptFamily" | "imagePromptCeiling"> {
+  return {
+    ...(stamps?.imagePromptFamily ? { imagePromptFamily: stamps.imagePromptFamily } : {}),
+    ...(stamps?.imagePromptCeiling !== undefined ? { imagePromptCeiling: stamps.imagePromptCeiling } : {}),
+  };
 }
 
 /**
@@ -415,7 +442,17 @@ export async function attachScenePrompts(
   const plans = context.plans;
   const wantsImage = !context.passes || context.passes.includes("image");
   const wantsVideo = !context.passes || context.passes.includes("video");
-  const imageFamily = imageFamilyFor(project);
+  const budgets = context.budgets ?? (await resolvePromptBudgetSettings());
+  const imageTarget = context.imageTarget ?? namedImageRenderTarget({
+    pin: project.imageModel || undefined,
+    envPin: config.wangp.imageModel || undefined,
+    settings: budgets,
+  });
+  const imageFamily = imageFamilyFor(imageTarget);
+  // The directive and the stamp name a family only for a pinned project; the
+  // ceiling applies either way, because a shorter prompt is safe on any model.
+  const imagePromptFamily = writingFamily(imageTarget);
+  const imageCeiling = wordCeilingFor(imageTarget.textEncoder, budgets);
   const videoFamily = videoFamilyFor(project);
   const timeline = wardrobeTimeline(project, drafts, cast, context.visualBible);
   // People the visual bible introduced, who have no library entry to append.
@@ -424,7 +461,6 @@ export async function attachScenePrompts(
     ...cast,
     ...story.map((person) => ({ name: person.name, description: person.identity })),
   ]);
-  const budgets = context.budgets ?? (await resolvePromptBudgetSettings());
   // The world bible's own statement of where the story happens, carried into
   // frames that do not already name it. Absent when the bible states none.
   const sceneSetting = projectSetting(plans);
@@ -498,6 +534,7 @@ export async function attachScenePrompts(
     const imageBudgetContext = {
       settings: budgets,
       people: Math.max(frameParticipants.start.people, frameParticipants.end.people),
+      ...(imageCeiling.budgetWords === undefined ? {} : { ceilingWords: imageCeiling.budgetWords }),
     };
     // What a word can settle of the requirements bound to this scene. Empty
     // without an approved contract, which leaves the gate exactly as it was.
@@ -837,7 +874,7 @@ export async function attachScenePrompts(
                 wardrobeChangeDirective(wardrobe) +
                 VISIBLE_RESULT_DIRECTIVE +
                 revealDirective(currentWardrobe) +
-                imagePromptDirective(imageFamily) +
+                imagePromptDirective(imagePromptFamily) +
                 seamDirective(project) +
                 castSystemDirective(sceneCast, true) +
                 " Follow only this scene's action and its per-frame visibility and wardrobe contract. Do not advance to future events. " +
@@ -1020,6 +1057,7 @@ export async function attachScenePrompts(
       frameParticipants, knownParticipants: knownNames, wardrobeByPerson: currentWardrobe,
       explicit: false, inheritsOpening, identities,
       ...(requirementChecks.length ? { requirements: requirementChecks } : {}),
+      ...(imageCeiling.warnWords ? { encoderWords: imageCeiling.warnWords } : {}),
     };
     const warnings = skipImage ? [] : [
       ...imagePromptWarnings(imagePart.startFramePrompt, "start", validation),
@@ -1052,6 +1090,13 @@ export async function attachScenePrompts(
           : deferVideo
             ? DEFERRED_VIDEO_PROMPT
             : videoFamily,
+        // The same rule for the keyframe prompts: what they were written for
+        // and the ceiling they were sized under. Unpinned writes no family,
+        // and a model that reads long prompts sets no ceiling.
+        ...imageStamps(skipImage ? carried : {
+          imagePromptFamily: imagePromptFamily === "unknown" ? undefined : imagePromptFamily,
+          imagePromptCeiling: imageCeiling.budgetWords,
+        }),
       },
     });
     previousEndFramePrompt = imagePart.endFramePrompt;

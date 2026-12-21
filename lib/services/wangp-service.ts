@@ -42,10 +42,17 @@ import type { ImageStepOverride, ImageStepSettings, StepResolution } from "@/lib
 import {
   guidanceActive,
   imageModelProfile,
+  imageRenderTarget,
+  namedImageRenderTarget,
   negativeReach,
+  wordCeilingFor,
   type ImageModelProfile,
+  type ImageRenderTarget,
   type NegativeFoldReason,
 } from "@/lib/wangp/image-capabilities";
+import { projectNeedsReferenceImages } from "@/lib/services/reference-needs";
+import { resolvePromptBudgetSettings } from "@/lib/services/prompt-budget-settings-service";
+import type { PromptBudgetSettings } from "@/lib/schemas/prompt-budget-settings";
 import {
   parseAcceleratorProfile,
   profileName,
@@ -636,6 +643,76 @@ export async function previewModelChoice(args: {
       ),
     ),
   };
+}
+
+/**
+ * The image model a project's keyframe prompts are written for (SPEC-014 M4).
+ *
+ * Asks the same question the render will — the pin, substituted when the
+ * project sends reference images the pin cannot take, else the router — so a
+ * prompt is sized for the model that will actually read it. Without WanGP it
+ * falls back to the pin by name, then the env pin, then nothing. Lists models
+ * only (cached); no schema read.
+ */
+export async function resolveImageRenderTarget(
+  record: { project: import("@/lib/schemas/project").Project },
+  options: { settings?: PromptBudgetSettings } = {},
+): Promise<ImageRenderTarget> {
+  const { project } = record;
+  const settings = options.settings ?? await resolvePromptBudgetSettings();
+  const pin = project.imageModel || undefined;
+  const envPin = config.wangp.imageModel || undefined;
+  const pinned = Boolean(pin || envPin);
+  let target: ImageRenderTarget;
+  try {
+    const models = await getWangpClient().listModels("image");
+    const model = pickImageModel(
+      models,
+      {
+        modelType: pin,
+        modelStrategy: project.modelStrategy,
+        needsRefs: projectNeedsReferenceImages(project),
+        purpose: "start_frame",
+      },
+      { log: false },
+    );
+    target = imageRenderTarget({
+      modelType: model.modelType,
+      baseModelType: model.metadata.baseModelType,
+      source: "model_choice",
+      pinned,
+      settings,
+    });
+  } catch {
+    target = namedImageRenderTarget({ pin, envPin, settings });
+  }
+  logEvent("prompt.image_target.resolved", {
+    projectId: project.id,
+    modelType: target.modelType ?? null,
+    source: target.source,
+    pinned,
+    budgetWords: target.budgetWords ?? null,
+    warnWords: target.warnWords ?? null,
+  });
+  return target;
+}
+
+/**
+ * FLUX 3's text encoder drops every line whose first non-space character is
+ * `#` (`flux3/text_encoder.py:78`), so a Markdown-style heading would vanish
+ * from the prompt. The marker goes; the words stay.
+ */
+export function withoutHashLines(prompt: string): { text: string; lines: number } {
+  let lines = 0;
+  const text = prompt
+    .split("\n")
+    .map((line) => {
+      if (!/^\s*#/.test(line)) return line;
+      lines += 1;
+      return line.replace(/^(\s*)#+[ \t]*/, "$1");
+    })
+    .join("\n");
+  return { text, lines };
 }
 
 /**
@@ -1521,6 +1598,18 @@ export async function buildImageManifest(args: {
     declaresNegativePrompt(schema),
     reach,
   );
+  if (profile.promptFamily === "flux3") {
+    const guarded = withoutHashLines(routed.prompt);
+    if (guarded.lines) {
+      routed.prompt = guarded.text;
+      logEvent("wangp.prompt.hash_lines_stripped", {
+        sceneId: args.sceneId,
+        purpose: args.purpose,
+        modelType: model.modelType,
+        lines: guarded.lines,
+      });
+    }
+  }
   const manifest = buildSettingsManifest(schema, {
     sceneId: args.sceneId,
     purpose: args.purpose,
@@ -1587,8 +1676,18 @@ export async function buildImageManifest(args: {
   });
   if (args.validation) {
     const prompt = String(manifest.settings.prompt ?? "");
+    // The length check follows the model that renders, after any substitution,
+    // not the pin the prompts were written for. Krea 2 keeps reading past its
+    // window when references go with the prompt, so there it is advice.
+    const { warnWords } = wordCeilingFor(profile.textEncoder);
+    const readsPast = warnWords !== undefined && selected.length > 0 && !profile.textEncoder.truncatesWithImages;
     manifest.promptWarnings = imagePromptWarnings(
-      prompt, args.validation.frame, args.validation.context,
+      prompt, args.validation.frame,
+      {
+        ...args.validation.context,
+        encoderWords: warnWords,
+        ...(readsPast ? { encoderReadsPastWithReferences: true } : {}),
+      },
       /^Edit the supplied reference frame\b/i.test(prompt.trim()) ? "edit" : "frame",
     );
     if (manifest.promptWarnings.length) logEvent("prompt.validation", {

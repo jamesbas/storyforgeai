@@ -1,4 +1,5 @@
 import { isMinimaxFamily, type ModelFamily } from "@/lib/wangp/family";
+import type { ImagePromptFamily } from "@/lib/wangp/image-capabilities";
 import { WORDS_PER_SECOND } from "@/lib/agents/media-prompt-spec";
 
 /**
@@ -11,15 +12,24 @@ import { WORDS_PER_SECOND } from "@/lib/agents/media-prompt-spec";
  * image-to-video formula is motion plus camera and nothing else; LTX wants one
  * flowing present-tense shot and writes the soundtrack from the same text.
  *
- * The family is resolved from the project's model pin, so an unpinned project
- * gets no directive at all. That is deliberate: a directive written for FLUX
- * and rendered by Qwen is worse than none.
+ * The family is resolved from the model the project's keyframes render on, and
+ * only when the project pins one, so an unpinned project gets no directive at
+ * all. That is deliberate: a directive written for FLUX and rendered by Qwen is
+ * worse than none. The image families since SPEC-014 M4 are WanGP's finer
+ * `ImagePromptFamily` split, each worded from the prompt guidance WanGP ships
+ * with the model (`prompt_infos` in its handler).
  */
 
-export function imagePromptDirective(family: ModelFamily): string {
+const QWEN_ORDER =
+  "Order the prompt as format, then subject, then layout, then lighting and finish. Any " +
+  "lettering that must appear in frame goes in quotation marks exactly as it should read, " +
+  "with its position and relative size stated; if no lettering belongs in the shot, say so. ";
+const QWEN_MATERIALS =
+  "Describe a material only when it distinguishes a subject or matters to the action.";
+
+export function imagePromptDirective(family: ImagePromptFamily): string {
   switch (family) {
     case "fibo":
-    case "fibo_turbo":
       return (
         " This frame renders on Fibo 2.0. Describe visible subjects, count, placement, materials, " +
         "background, lighting direction, camera angle and one coherent style. Avoid vague quality " +
@@ -30,20 +40,79 @@ export function imagePromptDirective(family: ModelFamily): string {
         "frame into validated VGL JSON after cast and continuity checks."
       );
     case "flux":
+      // Only the Base checkpoints run with guidance, so a negative reaches the
+      // distilled ones only as wording in the prompt (SPEC-014 M3).
       return (
-        " This scene renders on FLUX, which has no negative prompt: anything you want kept out " +
-        "of the frame must be written into the prompt as the thing to render instead. Write " +
+        " This scene renders on FLUX, which may not receive a negative prompt: anything you want " +
+        "kept out of the frame must be written into the prompt as the thing to render instead. Write " +
         '"crisp subject detail" rather than "no blur", "a sparse, uncluttered setting" rather ' +
         'than "no clutter". Give lighting one short clause naming its source and quality. ' +
         "Where a colour must be exact, give the name and its hex value."
       );
+    case "flux3":
+      // flux3_handler.py prompt_infos: "write a complete scene caption:
+      // framing, subject, background, lighting and style"; its text encoder
+      // drops any line starting with # (flux3/text_encoder.py).
+      return (
+        " This scene renders on FLUX 3. Write each prompt as one complete scene caption in " +
+        "natural language: the framing, then the subject and what they are doing, then the " +
+        "background, then lighting and style. Describe light by its source and the effect it has " +
+        "on the scene rather than with a mood word. Put any lettering that must appear in double " +
+        "quotes exactly as it should read. Never begin a line with #: FLUX 3 skips every such line."
+      );
     case "qwen":
       return (
         " This scene renders on Qwen-Image, which is unusually literal about structure and text. " +
-        "Order the prompt as format, then subject, then layout, then lighting and finish. Any " +
-        "lettering that must appear in frame goes in quotation marks exactly as it should read, " +
-        "with its position and relative size stated; if no lettering belongs in the shot, say so. " +
-        "Describe a material only when it distinguishes a subject or matters to the action."
+        QWEN_ORDER +
+        QWEN_MATERIALS
+      );
+    case "qwen21":
+      // qwen21_handler.py prompt_infos: "Text-rendering quality is moderate.
+      // Prefer short quoted text … avoid dense infographics."
+      return (
+        " This scene renders on Qwen Image 2.1, which is unusually literal about structure and text. " +
+        QWEN_ORDER +
+        "Keep quoted text short: longer lettering renders unreliably. " +
+        QWEN_MATERIALS
+      );
+    case "h3_image":
+      // h3_image.py H3_IMAGE_PROMPT_INFOS: one detailed paragraph describing
+      // the whole image, starting with what it is; long prompts read to the end.
+      return (
+        " This scene renders on MiniMax H3 Image, which reads a long prompt to its end. Write one " +
+        "complete paragraph describing the whole image. Open with what the image is and its " +
+        "framing, as in 'The image is a medium shot at eye level, a photograph of', then place " +
+        "every subject — centre, left, upper right — with materials and light by source and " +
+        "direction. Quote any visible lettering exactly and say where it sits. Use no hype words " +
+        "such as stunning or masterpiece."
+      );
+    case "z_image":
+      // z_image_handler.py prompt_infos; its text encoder stops at 512 tokens
+      // (pipeline_z_image.py).
+      return (
+        " This scene renders on Z-Image. Write each prompt as a natural-language description of " +
+        "the finished image: after the framing, the subject and what they are doing, then the " +
+        "composition, background, lighting, colours and medium. Z-Image reads only its first 512 " +
+        "tokens, about 370 words, and drops the rest, so put the important details first. Spell " +
+        "any visible lettering exactly, in double quotes."
+      );
+    case "ideogram":
+      // ideogram4/prompt_enhancer.py: trained on captions ordered overview,
+      // style, background, then elements; plain text works.
+      return (
+        " This scene renders on Ideogram, which follows a caption in the order it was trained on. " +
+        "After the framing, give one or two sentences describing the whole image, then its style — " +
+        "mood, lighting and medium — then the background, then each subject or object in turn with " +
+        "its place in the frame. Write every visible word in double quotes exactly as it should " +
+        "read and say where it sits. Write plain prose, never JSON."
+      );
+    case "hidream":
+      // WanGP's shared IMAGE_PROMPT guidance, which the HiDream handler uses.
+      return (
+        " This scene renders on HiDream. After the framing, name the subject and what they are " +
+        "doing, then the composition, the setting, the lighting, the colours and the medium, with " +
+        "the most important requirements first. Quote any visible writing exactly, in double " +
+        "quotes, and say where it belongs."
       );
     case "krea":
       // Krea 2's published prompting guide and expansion instructions: natural

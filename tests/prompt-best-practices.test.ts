@@ -472,7 +472,10 @@ describe("identifying the model family", () => {
 
 describe("family-tuned agent directives", () => {
   it("tells the image agent to write FLUX exclusions positively", () => {
-    expect(imagePromptDirective("flux")).toMatch(/no negative prompt/i);
+    // Since 3.43 the Base checkpoints do receive a negative, so it is "may not".
+    expect(imagePromptDirective("flux")).toMatch(/may not receive a negative prompt/i);
+    expect(imagePromptDirective("flux")).not.toMatch(/has no negative prompt/i);
+    expect(imagePromptDirective("flux")).toMatch(/"crisp subject detail" rather than "no blur"/);
   });
 
   it("tells the image agent to quote literal copy for Qwen", () => {

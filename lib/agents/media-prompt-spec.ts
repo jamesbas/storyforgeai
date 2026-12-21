@@ -5,14 +5,23 @@ import {
   DEFAULT_PROMPT_BUDGET_SETTINGS,
   type PromptBudgetSettings,
 } from "@/lib/schemas/prompt-budget-settings";
+import {
+  SHORT_ENCODER_PROMPT_WORDS,
+  SHORT_ENCODER_WARN_WORDS,
+  wordCeilingFor,
+  type ImageTextEncoder,
+} from "@/lib/wangp/image-capabilities";
 
 /**
- * What a word ceiling depends on beyond the model: the user's saved limits and,
- * for stills, how many people the frame has to hold.
+ * What a word ceiling depends on beyond the model: the user's saved limits,
+ * for stills how many people the frame has to hold, and the rendering model's
+ * text-encoder ceiling (`wordCeilingFor`), which caps the rest.
  */
 export type BudgetContext = {
   settings?: PromptBudgetSettings;
   people?: number;
+  /** The rendering model's encoder ceiling for an image prompt. Absent: none. */
+  ceilingWords?: number;
 };
 
 /**
@@ -318,22 +327,22 @@ export function visualWordCount(text: string, dialogue?: readonly { line: string
  * wardrobe, the look — sits at the end, so it was what went: live keyframes of
  * 430–530 words lost their last 40–130. Measured on those prompts with the
  * Qwen3-VL tokenizer Krea uses: 1.26–1.37 tokens a word, so 350 words leaves
- * room for names the tokenizer splits finely. The default for
- * `kreaMaxWords`, which can set it higher to try longer prompts anyway.
+ * room for names the tokenizer splits finely. Since SPEC-014 M4 every 512-token
+ * encoder shares it (`SHORT_ENCODER_PROMPT_WORDS`); kept under its old name.
  */
-export const KREA_PROMPT_WORDS = 350;
+export const KREA_PROMPT_WORDS = SHORT_ENCODER_PROMPT_WORDS;
 
 /**
- * Where Krea's encoder stops reading: 507 tokens at the 1.37 tokens a word
- * measured on the densest live prompts. Past this the prompt is not shortened
- * but cut, without a word, and the end it loses is where StoryForge puts the
- * headcount repair and the cast and wardrobe lines.
+ * Where a 512-token encoder stops reading: 507 tokens at the 1.37 tokens a
+ * word measured on the densest live prompts. Past this the prompt is not
+ * shortened but cut, without a word, and the end it loses is where StoryForge
+ * puts the headcount repair and the cast and wardrobe lines.
  */
-export const KREA_ENCODER_WORDS = 370;
+export const KREA_ENCODER_WORDS = SHORT_ENCODER_WARN_WORDS;
 
-/** How many words an image family's text encoder reads, where it stops reading at all. */
-export function imageEncoderWords(family: ModelFamily): number | undefined {
-  return family === "krea" ? KREA_ENCODER_WORDS : undefined;
+/** How many words an image model's text encoder reads, where it stops reading at all. */
+export function imageEncoderWords(encoder: Pick<ImageTextEncoder, "maxTokens">): number | undefined {
+  return wordCeilingFor(encoder).warnWords;
 }
 
 /**
@@ -341,8 +350,9 @@ export function imageEncoderWords(family: ModelFamily): number | undefined {
  *
  * Wan's published image-to-video formula is motion plus camera and nothing
  * more, so it gets the tightest budget. Video budgets cover visual prose;
- * verbatim speech is additional and has its own duration check. A Krea image
- * prompt is held under `kreaMaxWords` (by default what its encoder reads),
+ * verbatim speech is additional and has its own duration check. An image
+ * prompt is held under the rendering model's encoder ceiling (`ceilingWords`,
+ * 350 words for a 512-token encoder unless the short-context limit is set),
  * whatever the other limits allow.
  */
 export function wordBudget(
@@ -356,7 +366,7 @@ export function wordBudget(
     const base = settings.imageWords ?? (family === "qwen" ? 140 : 120);
     const extra = Math.max(0, Math.floor(budget.people ?? 1) - 1) * settings.wordsPerExtraPerson;
     const ceiling = Math.min(Math.max(settings.imageMaxWords, base), base + extra);
-    return family === "krea" ? Math.min(ceiling, settings.kreaMaxWords ?? KREA_PROMPT_WORDS) : ceiling;
+    return budget.ceilingWords === undefined ? ceiling : Math.min(ceiling, budget.ceilingWords);
   }
   if (settings.videoWords !== null) return settings.videoWords;
   switch (family) {

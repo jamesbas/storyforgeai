@@ -1,4 +1,6 @@
 import { familyOf, isMinimaxFamily, type ModelFamily } from "@/lib/wangp/family";
+import { countWords } from "@/lib/agents/media-prompt-spec";
+import type { ImageRenderTarget } from "@/lib/wangp/image-capabilities";
 
 /**
  * Whether a storyboard's clip prompts were written for the model it now uses.
@@ -117,5 +119,84 @@ export function checkPromptFamily(args: {
     staleScenes: stale.length,
     totalScenes: args.scenes.length,
     deferred: false,
+  };
+}
+
+type ImagePromptLike = {
+  startFramePrompt: string;
+  endFramePrompt: string;
+  endFrameEditPrompt?: string;
+  imagePromptFamily?: string;
+  imagePromptCeiling?: number;
+};
+
+export type ImagePromptFitCheck = {
+  /** How many scenes hold a keyframe prompt longer than the rendering model reads. */
+  staleScenes: number;
+  staleSceneIds: string[];
+  totalScenes: number;
+  /** The family a stale scene was stamped as written for, or "unknown". */
+  writtenFor: string;
+  /** Whether a stale scene carried a stamp, or only its length gave it away. */
+  certainty: "stamped" | "inferred";
+};
+
+/** Words of a prompt's prose; a structured (Fibo VGL) prompt counts its text values. */
+function proseWords(text: string | undefined): number {
+  if (!text?.trim()) return 0;
+  if (text.trimStart().startsWith("{")) {
+    try {
+      const strings = (value: unknown): string[] =>
+        typeof value === "string" ? [value]
+          : Array.isArray(value) ? value.flatMap(strings)
+            : value && typeof value === "object" ? Object.values(value).flatMap(strings)
+              : [];
+      return countWords(strings(JSON.parse(text)).join(" "));
+    } catch {
+      // Not JSON after all: counted as written.
+    }
+  }
+  return countWords(text);
+}
+
+/**
+ * Whether a storyboard's keyframe prompts fit the model that will render them
+ * (SPEC-014 M4).
+ *
+ * The clip check above asks which family a prompt was written for; this one
+ * asks only whether it is longer than the rendering model reads, because that
+ * is the failure that loses text without a word: a storyboard written for
+ * Qwen Image 2.1, which reads long prompts, and rendered on Krea 2, which stops
+ * at about 370 words, drops the end of every long frame — the headcount and the
+ * appended cast and wardrobe lines.
+ *
+ * A scene is flagged only when both hold: it was not sized under this ceiling
+ * (no stamp, or a higher one), and a frame prompt really is longer than it. A
+ * stamp alone is not enough — most prompts written for a long-context model are
+ * short anyway — and length alone would flag a hand edit the scene check
+ * already reports. Null when the target sets no ceiling.
+ */
+export function checkImagePromptFit(args: {
+  target: Pick<ImageRenderTarget, "budgetWords">;
+  scenes: readonly { id: string; prompts: ImagePromptLike }[];
+}): ImagePromptFitCheck | null {
+  const ceiling = args.target.budgetWords;
+  if (ceiling === undefined || !args.scenes.length) return null;
+
+  const stale = args.scenes.filter(({ prompts }) => {
+    if (prompts.imagePromptCeiling !== undefined && prompts.imagePromptCeiling <= ceiling) return false;
+    return [prompts.startFramePrompt, prompts.endFramePrompt, prompts.endFrameEditPrompt]
+      .some((text) => proseWords(text) > ceiling);
+  });
+  if (!stale.length) return null;
+
+  const stamped = stale.find(({ prompts }) =>
+    prompts.imagePromptFamily !== undefined || prompts.imagePromptCeiling !== undefined);
+  return {
+    staleScenes: stale.length,
+    staleSceneIds: stale.map((scene) => scene.id),
+    totalScenes: args.scenes.length,
+    writtenFor: stale.map(({ prompts }) => prompts.imagePromptFamily).find(Boolean) ?? "unknown",
+    certainty: stamped ? "stamped" : "inferred",
   };
 }

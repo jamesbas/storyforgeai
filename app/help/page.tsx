@@ -2243,21 +2243,50 @@ export default function HelpPage() {
           <h3 className={h3}>How prompts are written for each model</h3>
           <p className={p}>
             The image and video models do not want the same kind of prompt, so the prompt agents are
-            told which family they are writing for. The family comes from the model pinned on the
-            project settings screen; with no pin, no family guidance is given, because a prompt
-            written for one model and rendered by another is worse than a neutral one.
+            told which family they are writing for. For keyframes that is the model the frames will
+            actually render on — the project&apos;s pin, or the model used instead when the pin
+            cannot take the reference photos the project sends — asked of WanGP when the prompts are
+            written, and read from the pin&apos;s name when WanGP is not running. With no pin, no
+            family guidance is given, because a prompt written for one model and rendered by another
+            is worse than a neutral one; the prompt is still kept within what the chosen model reads.
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li className={li}>
-              <strong>FLUX</strong> prompts write exclusions as the thing to render instead, and
-              lighting is stated in full because it moves the render further than anything else. At
-              render, the distilled FLUX checkpoints (FLUX.2 Klein, FLUX 3 Klein) still take
-              exclusions that way, while the Base checkpoints sample with guidance and also receive
-              them as a real negative prompt, which they act on strongly.
+              <strong>FLUX</strong> (FLUX.1 and FLUX.2) prompts write exclusions as the thing to
+              render instead, since the model may not receive a negative prompt, and lighting is
+              stated in full because it moves the render further than anything else. At render, the
+              distilled FLUX checkpoints (FLUX.2 Klein, FLUX 3 Klein) still take exclusions that way,
+              while the Base checkpoints sample with guidance and also receive them as a real
+              negative prompt, which they act on strongly.
+            </li>
+            <li className={li}>
+              <strong>FLUX 3</strong> is written as one complete scene caption — framing, subject,
+              background, then light by its source and effect. Its text encoder skips any line that
+              starts with <code>#</code>, so the agent is told never to write one, and a stray
+              heading marker is removed at render so the words still arrive.
             </li>
             <li className={li}>
               <strong>Qwen</strong> is literal about structure. Any lettering that must appear is
-              quoted exactly, with its position and size, and materials are described at two scales.
+              quoted exactly, with its position and size, and materials are described at two scales.{" "}
+              <strong>Qwen Image 2.1</strong> follows the same order and keeps quoted text short,
+              because longer lettering renders unreliably.
+            </li>
+            <li className={li}>
+              <strong>Krea 2</strong> is one natural-language description of the visible result:
+              each person&apos;s action before their appearance, light by source and direction,
+              quoted lettering, and no quality tags or weighting syntax.
+            </li>
+            <li className={li}>
+              <strong>MiniMax H3 Image</strong> reads a long prompt to its end, so it gets one
+              complete paragraph that opens with what the image is — &ldquo;The image is a medium shot
+              at eye level, a photograph of …&rdquo; — and places every subject in the frame.
+            </li>
+            <li className={li}>
+              <strong>Z-Image</strong>, <strong>Ideogram</strong> and <strong>HiDream</strong> each
+              follow the prompt guidance WanGP ships with them: Z-Image puts the essentials first
+              because it reads only 512 tokens, Ideogram follows its trained caption order (the whole
+              image, its style, the background, then each element) in plain prose, and HiDream names
+              the most important requirements first.
             </li>
             <li className={li}>
               <strong>Wan</strong> asks for motion and camera and little else, so its clip prompts are
@@ -2287,6 +2316,22 @@ export default function HelpPage() {
             it on, receive a real negative prompt. Setting a model&apos;s CFG under{" "}
             <strong>Denoising steps</strong> moves it between the two. Clips, and keyframes on MCP
             v1, are routed by model family as before.
+          </p>
+          <p className={p}>
+            Keyframe prompts are also kept within what the rendering model reads. Krea 2, FLUX.2,
+            FLUX.1, Z-Image and Ming read about the first 507 tokens (roughly 370 words) and silently
+            drop the rest — which is where the headcount and the appended cast and wardrobe lines
+            sit — so their prompts are written to 350 words unless you raise{" "}
+            <strong>Short-context image models</strong> under Settings → Prompt length limits.
+            Qwen-Image 20B stops at about 740 words; FLUX 3, Qwen Image 2.1, Fibo, Ideogram and H3
+            Image read long prompts. At render the prompt is checked against the model that actually
+            runs, and one too long is flagged <strong>prompt_too_long</strong> on its scene; with
+            reference photos Krea 2 reads past its window but follows the rest weakly, so there it is
+            the advisory <strong>prompt_long_with_references</strong>. Each scene records what its
+            keyframe prompts were written for, and when the project now renders on a model that reads
+            less than some of them hold, the Storyboard names how many with a{" "}
+            <strong>Rewrite keyframe prompts</strong> button that rewrites only those scenes&apos;
+            image prompts.
           </p>
 
           <h3 className={h3}>Why negative prompts have no &ldquo;no&rdquo;</h3>

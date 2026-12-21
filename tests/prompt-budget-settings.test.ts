@@ -4,7 +4,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { countWords, wordBudget } from "@/lib/agents/media-prompt-spec";
-import { attachScenePrompts } from "@/lib/agents/prompt-agents";
+import { attachScenePrompts, type PromptPass } from "@/lib/agents/prompt-agents";
+import { imagePromptDirective } from "@/lib/agents/model-directives";
+import { imageRenderTarget, textEncoderFor, wordCeilingFor, type ImageRenderTarget } from "@/lib/wangp/image-capabilities";
+import { familyOf } from "@/lib/wangp/family";
+import { scenePromptsSchema, type ScenePrompts } from "@/lib/schemas/storyboard";
 import {
   buildCreativeBrief,
   buildSceneDrafts,
@@ -64,14 +68,54 @@ describe("word budgets", () => {
     expect(wordBudget("krea", "image", 0, { settings: custom({ videoWords: 500 }) })).toBe(120);
   });
 
-  it("holds Krea under what it reads, unless the Krea limit is set", () => {
+  it("holds a 512-token model under what it reads, unless the short-context limit is set", () => {
     // Three people under these limits: 300 + 2 × 75 = 450 words.
     const roomy = custom({ imageWords: 300, wordsPerExtraPerson: 75, imageMaxWords: 600 });
-    const krea = (settings: PromptBudgetSettings) => wordBudget("krea", "image", 0, { settings, people: 3 });
-    expect(krea(roomy)).toBe(350);
-    expect(krea({ ...roomy, kreaMaxWords: 500 })).toBe(450);
-    expect(krea({ ...roomy, kreaMaxWords: 200 })).toBe(200);
-    expect(wordBudget("flux", "image", 0, { settings: { ...roomy, kreaMaxWords: 200 }, people: 3 })).toBe(450);
+    const at = (modelType: string, settings: PromptBudgetSettings) => {
+      const { budgetWords } = wordCeilingFor(textEncoderFor(modelType), settings);
+      return wordBudget(familyOf(modelType), "image", 0, {
+        settings, people: 3, ...(budgetWords === undefined ? {} : { ceilingWords: budgetWords }),
+      });
+    };
+    expect(at("krea2_turbo", roomy)).toBe(350);
+    expect(at("krea2_turbo", { ...roomy, shortEncoderMaxWords: 500 })).toBe(450);
+    expect(at("krea2_turbo", { ...roomy, shortEncoderMaxWords: 200 })).toBe(200);
+    // The older Krea-only field is read until the new one is saved over it.
+    expect(at("krea2_turbo", { ...roomy, kreaMaxWords: 500 })).toBe(450);
+    expect(at("krea2_turbo", { ...roomy, kreaMaxWords: 500, shortEncoderMaxWords: 200 })).toBe(200);
+    // A model that reads long prompts is held only by the limits above.
+    expect(at("flux3_klein_nvfp4", { ...roomy, shortEncoderMaxWords: 200 })).toBe(450);
+  });
+
+  it("caps each model at its encoder's ceiling on this install's settings (SPEC-014 §15.4)", () => {
+    // imageWords 300, 75 per extra person, at most 600, the Krea field unset.
+    const installed = custom({ imageWords: 300, wordsPerExtraPerson: 75, imageMaxWords: 600 });
+    const at = (modelType: string, people: number, settings = installed) => {
+      const { budgetWords } = wordCeilingFor(textEncoderFor(modelType), settings);
+      return wordBudget(familyOf(modelType), "image", 0, {
+        settings, people, ...(budgetWords === undefined ? {} : { ceilingWords: budgetWords }),
+      });
+    };
+    // [model, people, before M4, after M4]
+    const table: [string, number, number, number][] = [
+      ["krea2_turbo_edit", 1, 300, 300],
+      ["krea2_turbo_edit", 3, 350, 350],
+      ["flux2_klein_9b", 1, 300, 300],
+      ["flux2_klein_9b", 3, 450, 350],
+      ["z_image", 3, 450, 350],
+      ["ming_image_0_2_design", 3, 450, 350],
+      ["flux_krea", 3, 450, 350],
+      ["flux3_klein_nvfp4", 3, 450, 450],
+      ["qwen_image_21_7B", 3, 450, 450],
+      // The 1,024-token ceiling, 700 words, never binds under a 600-word maximum.
+      ["qwen_image_edit_plus_20B", 5, 600, 600],
+      ["minimax_h3_image", 5, 600, 600],
+    ];
+    for (const [modelType, people, , after] of table) {
+      expect({ modelType, people, words: at(modelType, people) }).toEqual({ modelType, people, words: after });
+    }
+    expect(at("flux2_klein_9b", 3, { ...installed, shortEncoderMaxWords: 500 })).toBe(450);
+    expect(at("flux2_klein_9b", 3, { ...installed, kreaMaxWords: 500 })).toBe(450);
   });
 });
 
@@ -114,7 +158,19 @@ describe("saved prompt length settings", () => {
     await expect(savePromptBudgetSettings({ ...valid, videoWords: 9000 })).rejects.toThrow();
     await expect(savePromptBudgetSettings({ ...valid, wordsPerExtraPerson: 1.5 })).rejects.toThrow();
     await expect(savePromptBudgetSettings({ ...valid, kreaMaxWords: 5000 })).rejects.toThrow();
+    await expect(savePromptBudgetSettings({ ...valid, shortEncoderMaxWords: 5000 })).rejects.toThrow();
     await expect(savePromptBudgetSettings({ ...valid, extra: 1 })).rejects.toThrow();
+  });
+
+  it("keeps a raised short-context limit across a restart, beside a cleared Krea one", async () => {
+    const first = await import("@/lib/services/prompt-budget-settings-service");
+    await first.savePromptBudgetSettings({
+      imageWords: 300, wordsPerExtraPerson: 75, imageMaxWords: 600, videoWords: null,
+      shortEncoderMaxWords: 450, kreaMaxWords: null,
+    });
+    vi.resetModules();
+    const second = await import("@/lib/services/prompt-budget-settings-service");
+    expect(await second.getPromptBudgetSettings()).toMatchObject({ shortEncoderMaxWords: 450, kreaMaxWords: null });
   });
 
   it("keeps a raised Krea limit across a restart", async () => {
@@ -229,5 +285,92 @@ describe("prompt writing with saved limits", () => {
   it("states the saved limit in the instruction the model receives", async () => {
     const { systems } = await run(custom({ imageWords: 90, wordsPerExtraPerson: 0 }), 150);
     expect(systems[0]).toContain("within 90 words");
+  });
+});
+
+/**
+ * SPEC-014 M4: the image pass stamps what it wrote for, sizes for the model the
+ * keyframes render on, and names a family only for a pinned project.
+ */
+describe("keyframe prompts written for the rendering model", () => {
+  async function write(imageModel: string | undefined, options: {
+    imageTarget?: ImageRenderTarget;
+    passes?: PromptPass[];
+    existing?: Record<string, ScenePrompts>;
+  } = {}) {
+    const project = {
+      ...await createProject({
+        concept: "Three friends share a quiet dinner at a long table.",
+        requestedDurationSeconds: 40,
+      }),
+      imageModel,
+      videoModel: "wan2_2_i2v_A14B",
+      sceneContinuity: "cut" as const,
+    };
+    const [draft] = buildSceneDrafts(
+      project, buildStoryPlan(project), buildCreativeBrief(project), buildVisualBible(project),
+    );
+    const systems: string[] = [];
+    const provider: PlanningProvider = {
+      name: "stamp-test",
+      async generateJson(system, _user, schema) {
+        if (system.includes("Image Prompt Agent")) {
+          systems.push(system);
+          return schema.parse({
+            startFramePrompt: "Medium shot, eye level. Three friends sit at a long table.",
+            endFramePrompt: "Medium shot, eye level. Three friends sit at a long table, laughing.",
+            imageNegativePrompt: "blur",
+          });
+        }
+        return schema.parse({ videoPromptSegment: "They talk.", videoNegativePrompt: "flicker", promptQualityChecklist: [] });
+      },
+    };
+    const existing = options.existing ? { [draft!.id]: Object.values(options.existing)[0]! } : undefined;
+    const [scene] = await attachScenePrompts(project, [{ ...draft!, charactersPresent: [] }], provider, {
+      budgets: DEFAULT_PROMPT_BUDGET_SETTINGS,
+      ...(options.imageTarget ? { imageTarget: options.imageTarget } : {}),
+      ...(options.passes ? { passes: options.passes } : {}),
+      ...(existing ? { existing } : {}),
+    });
+    return { prompts: scene!.prompts, system: systems[0] ?? "" };
+  }
+
+  it("stamps the family and ceiling a pinned project's prompts were written under", async () => {
+    expect((await write("krea2_turbo")).prompts).toMatchObject({ imagePromptFamily: "krea", imagePromptCeiling: 350 });
+    const qwen21 = (await write("qwen_image_21_7B")).prompts;
+    expect(qwen21.imagePromptFamily).toBe("qwen21");
+    expect(qwen21).not.toHaveProperty("imagePromptCeiling");
+  });
+
+  it("writes for the model that will render, not the pin by name", async () => {
+    const target = imageRenderTarget({ modelType: "minimax_h3_image", source: "model_choice", pinned: true });
+    const { prompts, system } = await write("qwen_image_21_7B", { imageTarget: target });
+    expect(prompts.imagePromptFamily).toBe("h3_image");
+    expect(system).toContain(imagePromptDirective("h3_image"));
+  });
+
+  it("sizes an unpinned project for the router's model but names no family", async () => {
+    const target = imageRenderTarget({ modelType: "z_image", source: "model_choice", pinned: false });
+    const { prompts, system } = await write(undefined, { imageTarget: target });
+    expect(prompts).not.toHaveProperty("imagePromptFamily");
+    expect(prompts.imagePromptCeiling).toBe(350);
+    expect(system).not.toContain("This scene renders on");
+  });
+
+  it("keeps the stamps of an image pass that did not run", async () => {
+    const carried = scenePromptsSchema.parse({
+      startFramePrompt: "Medium shot, eye level. Old.", endFramePrompt: "Medium shot, eye level. Old end.",
+      imageNegativePrompt: "", videoPromptSegment: "Old clip.", videoNegativePrompt: "",
+      imagePromptFamily: "qwen21",
+    });
+    const { prompts } = await write("krea2_turbo", { passes: ["video"], existing: { any: carried } });
+    expect(prompts.imagePromptFamily).toBe("qwen21");
+    expect(prompts).not.toHaveProperty("imagePromptCeiling");
+  });
+
+  it("still parses a storyboard written before the stamps existed", () => {
+    expect(scenePromptsSchema.parse({
+      startFramePrompt: "a", endFramePrompt: "b", imageNegativePrompt: "", videoPromptSegment: "c", videoNegativePrompt: "",
+    })).not.toHaveProperty("imagePromptFamily");
   });
 });

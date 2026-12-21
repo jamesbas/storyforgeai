@@ -15,7 +15,8 @@ import { identityAnchors, missingComplexion } from "@/lib/agents/identity";
 import { requirementDrops, sceneRequirementChecks } from "@/lib/agents/requirement-gate";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { countWords, imageEncoderWords } from "@/lib/agents/media-prompt-spec";
-import { familyOf } from "@/lib/wangp/family";
+import { textEncoderFor, type ImageRenderTarget } from "@/lib/wangp/image-capabilities";
+import { config } from "@/lib/config";
 
 /**
  * A frame prompt that names someone without the skin tone or ethnicity their
@@ -58,7 +59,9 @@ export function imagePromptWarnings(
     ...(kind === "frame" && !structured ? identityWarnings(prose, frame, context) : []),
     // No count in the text: a fix is refused for any warning it adds, and a
     // prompt one word longer would otherwise read as a new problem.
-    ...(context.encoderWords && countWords(prose) > context.encoderWords ? [`${frame}: prompt_too_long`] : []),
+    ...(context.encoderWords && countWords(prose) > context.encoderWords
+      ? [`${frame}: ${context.encoderReadsPastWithReferences ? "prompt_long_with_references" : "prompt_too_long"}`]
+      : []),
   ];
 }
 
@@ -83,6 +86,12 @@ export function storedSceneImageContext(
   scenes: readonly Scene[] = [scene],
   /** The project's contract; its binding scopes the requirements to this scene. */
   contract?: ConceptContract,
+  /**
+   * The model the keyframes will render on (`resolveImageRenderTarget`). Absent,
+   * the pin's encoder is read from its name, so no caller has to ask WanGP;
+   * the render checks again against the model that actually runs.
+   */
+  target?: Pick<ImageRenderTarget, "warnWords">,
 ): ImageGateContext {
   const wardrobe = wardrobeTimeline(project, scenes, cast, bible).get(scene.id);
   const known = [...new Set([
@@ -95,7 +104,10 @@ export function storedSceneImageContext(
   };
   const story = storyCharacters(bible, cast);
   const requirements = sceneRequirementChecks(contract, contract?.binding, scene);
-  const encoderWords = imageEncoderWords(familyOf(project.imageModel));
+  const pin = project.imageModel || config.wangp.imageModel;
+  const encoderWords = target
+    ? target.warnWords
+    : pin ? imageEncoderWords(textEncoderFor(pin)) : undefined;
   return {
     ...basicImageContext(current, known, {
       start: frameWardrobeByName(wardrobe, "start", cast, current.frameVisibility?.start),

@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.44** | 2026-12-21 | **Keyframe prompts are kept within what the rendering model reads.** Only Krea 2 prompts were held to what their model reads, so FLUX.2 Klein, FLUX.1, Z-Image and Ming, which read about 370 words and drop the rest without a word, often lost the end of a long keyframe prompt, where the headcount and the cast and wardrobe lines sit. Every model whose text encoder reads about 512 tokens is now written to 350 words by default, set by **Short-context image models** under Settings → Prompt length limits, which replaces the Krea-only box and keeps its value; Qwen-Image 20B is held to 700 words, and models that read long prompts only by your own limits. Prompts are sized for the model the keyframes will actually render on, including the one used when the pinned model cannot take the project's reference photos, and on a project with a pinned image model they are worded for it too. **prompt_too_long** is checked at render against that model, with the advisory **prompt_long_with_references** where Krea 2 reads past its window because photos are attached. Scenes written for a model that reads longer prompts, such as a storyboard written for Qwen Image 2.1 and rendered on Krea 2, are flagged on the Storyboard with **Rewrite keyframe prompts**, which rewrites only those scenes' image prompts. FLUX 3, Qwen Image 2.1, MiniMax H3 Image, Z-Image, Ideogram and HiDream get prompt guidance of their own, taken from the notes WanGP ships for each, and a FLUX 3 prompt line starting with `#`, which the model would skip, keeps its words. Rewrite a project's keyframe prompts to get the new wording and lengths. |
 | **3.43** | 2026-12-21 | **Things you ask to keep out of a keyframe now reach every image model.** A negative prompt only does anything when a model runs with guidance on, and StoryForge decided from the model's family instead. On Qwen Image 2.1 Turbo and Z-Image Turbo, which run with guidance off, exclusions were sent as a negative prompt that changed nothing; they are now written into the prompt as what to show instead. FLUX.2 Klein Base and FLUX 3 Klein Base, which run with guidance on and act on a negative prompt strongly, now receive one instead of having it reworded into the prompt. On WanGP 21.33 this follows each model's own settings and the Guidance (CFG) the keyframe actually runs at. Standard Qwen Image 2.1 now uses CFG 4, Wan2GP's own recipe, instead of 5. A **Guidance (CFG)** box under **Denoising steps** sets CFG per model where the model has one, within the range it publishes, with **Reset to recommended**; raising it on a model that runs with guidance off also lets its negative prompt work. Every keyframe now logs its CFG and what became of its exclusions. Clips, and older WanGP versions, are handled as before. |
 | **3.42** | 2026-12-21 | **Image models run at their own step count, and a step count you set is remembered per model.** StoryForge used to raise any keyframe model that did not look accelerated by its name to at least 30 denoising steps (18 at Draft, 45 at High), because older WanGP versions reported their last-used settings instead of each model's recipe. WanGP 21.33 reports the recipe, so on it a keyframe now runs the model's own count at every quality: FLUX 3 Klein 16, FLUX.2 Klein 4, MiniMax H3 Image 6, Z-Image 8, Krea 2 RAW Edit 20, Qwen Image 2.1 40. Fast models no longer run extra steps that slowed them down and, on FLUX.2 Klein, made the picture worse; for keyframes, Quality now changes only the frame size. The **Image steps** box under **Denoising steps** names the model that will render, shows what *Auto* resolves to (for example `Auto · 16 (FLUX 3 Klein recipe)`) and remembers a number for that model only: Krea 2 Turbo at 12, switched to Qwen 2.1, renders at 40, and switching back gives 12 again. **Reset to recommended** clears it. **Default models & LoRAs** keeps step counts per model too, listed under **Remembered step counts**. A step count set before this release stays with the model the project was pinned to, shown as carried over. Clips, and WanGP versions older than 21.33, behave as before. |
 | **3.41** | 2026-12-20 | **Keyframes match their prompts more often.** A keyframe check on a freshly generated project found most frames off, and the causes were in how prompts were assembled. A repair step pasted the scene's whole action into a still, camera moves and a second shot size included, so close-ups rendered as wide shots. Long prompts ran past what Krea 2 reads (about 370 words) and lost their ending, often the headcount and the cast and wardrobe lines; the finished prompt is now trimmed to fit, keeping those, and a keyframe still too long is flagged **prompt_too_long**. Features described as missing ("a mask with no eye holes") rendered with that feature; agents now describe what is there, and where the model takes a negative prompt the absence moves there. An item a character keeps on throughout, such as a mask, is now carried into every frame they appear in. Agents are also told to name only what a tight shot can hold. Regenerate a project's keyframe prompts to get the new wording; the absence handling and the length flag apply at once. |
 | **3.40** | 2026-12-20 | **Fix every scene check finding in one step.** After a keyframe or prompt check, fixing meant opening each scene, previewing one fix, applying it, and repeating for every finding. **Fix issues across scenes**, under **Check selected scenes** on the Storyboard, lists every open finding grouped by scene: tick them (**Select all**, **Errors only**, or scene by scene) and press **Fix N issues and re-render**. Each fix is made as an applied **Preview fix** would be, without stopping to show it, and one that would add a new problem is left out. A frame whose prompt already asks for the right thing gets a new seed instead. Then the keyframes of every changed scene, and of any scene that opens on a changed end frame, are rendered again and checked again. It can be cancelled, and ends with a summary of what was fixed and why anything was not. |
-| **3.39** | 2026-12-19 | **Cancelling a keyframe run no longer leaves the GPU busy.** With **Check keyframes after they render** on, which it is by default for a project with approved concept requirements, cancelling a keyframe run still checked every scene it had already rendered: the vision model loaded and kept the GPU working for minutes after the cancel. On WanGP's engine it then held about 15 GB of graphics memory for another 20 minutes. Now a cancelled run checks nothing, cancelling during the checks or the re-renders of **Check and re-render once** stops them and puts back any frame not yet checked, and WanGP's engine is ended once a render's checks are done unless planning work still needs it. **Check keyframes** still runs them by hand. |
 
 ---
 
@@ -110,7 +110,10 @@ recent updates are kept below — every release ever made is in
   projects, press **Start**, and go to bed. Items run one at a time, back to back,
   including behind a run you already started by hand. See [Scheduler](#scheduler).
 - **Model-aware prompting** — prompts are written for the family that will render
-  them (FLUX, Qwen, Krea, Wan, LTX, MiniMax H3 FL2VA/Ref2VA). Exclusions are routed at render time, so a
+  them (FLUX, FLUX 3, Qwen, Qwen Image 2.1, Krea, MiniMax H3 Image, Z-Image,
+  Ideogram, HiDream, Wan, LTX, MiniMax H3 FL2VA/Ref2VA), and keyframe prompts are
+  kept within what the rendering model reads, with a storyboard flag and a rewrite
+  button for scenes written for a model that reads longer ones. Exclusions are routed at render time, so a
   model with no negative prompt gets them folded into the positive prompt instead
   of silently discarding them. On a current WanGP the routing follows the
   Guidance (CFG) each keyframe runs at, so models that run with guidance off
@@ -625,34 +628,62 @@ keyframes and clips when ready. No Wan2GP setting or server change is required.
 ### Written for the model that renders it
 
 The image and video families disagree about what a good prompt is, so the prompt
-agents are told which one they are writing for. The family comes from the model
-pinned on the project's Settings screen; with no pin, no family guidance is given,
-because a prompt written for one model and rendered by another is worse than a
-neutral one.
+agents are told which one they are writing for. For keyframes, that is the model the
+frames will actually render on — the project's pin, or the model StoryForgeAI switches
+to when the pin cannot take the reference photos the project sends — asked of WanGP
+when the prompts are written, and read from the pin's name when WanGP is not running.
+With no pin, no family guidance is given, because a prompt written for one model and
+rendered by another is worse than a neutral one; the prompts are still kept within
+what the model chosen for them reads.
 
-- **FLUX** prompts write exclusions as the thing to render instead, with one short
-  lighting clause. At render, the distilled checkpoints (FLUX.2 Klein, FLUX 3 Klein)
-  still take them that way; the Base checkpoints sample with guidance and also receive
-  them as a negative prompt, which they act on strongly.
+- **FLUX** (FLUX.1 and FLUX.2) prompts write exclusions as the thing to render instead,
+  with one short lighting clause, since the model may not receive a negative prompt. At
+  render, the distilled checkpoints (FLUX.2 Klein, FLUX 3 Klein) still take them that
+  way; the Base checkpoints sample with guidance and also receive them as a negative
+  prompt, which they act on strongly.
+- **FLUX 3** is written as one complete scene caption — framing, subject, background,
+  then light by its source and effect — and never with a line starting `#`, which its
+  text encoder skips; a stray heading marker is removed at render so its words still
+  reach the model.
 - **Qwen** is literal about structure: lettering is quoted exactly, and material
-  detail is used only when it matters to the scene.
+  detail is used only when it matters to the scene. **Qwen Image 2.1** gets the same
+  order and is told to keep quoted text short, since longer lettering renders
+  unreliably.
+- **MiniMax H3 Image** reads a long prompt to its end, so it is written as one complete
+  paragraph that opens with what the image is ("The image is a medium shot at eye
+  level, a photograph of …") and places every subject, with lettering quoted.
+- **Z-Image**, **Ideogram** and **HiDream** each get their WanGP prompt guidance:
+  Z-Image puts the essentials first because it reads only 512 tokens; Ideogram follows
+  its trained caption order (the whole image, its style, the background, then each
+  element) in plain prose; HiDream names the most important requirements first.
 - **Krea 2** is written as one natural-language description of the visible result:
   attributes tied to their subject, light by source and direction, quoted lettering,
   and no quality tags or weighting syntax. The project style follows the framing.
   Turbo ignores negative prompts, so its exclusions are folded in as the thing to
   render instead; RAW and RAW Edit sample with guidance (CFG above 0) and receive
-  theirs directly.
-  Krea reads about the first 507 tokens of a prompt sent without reference photos
-  (roughly 370 words) and silently drops the rest, so Krea image prompts are held to
-  350 words by default, whatever the other prompt length settings allow — set **Krea 2
-  image words** under Settings → Prompt length limits to try longer ones anyway. The
-  limit covers the whole finished prompt, including the cast and wardrobe lines added
-  after the agent writes it; when the text added to repair a frame is what pushes it
-  over, that is trimmed first, and the headcount and each person's first mention are
-  always kept. A keyframe still longer than Krea reads is flagged **prompt_too_long**
-  on its scene, because its end would never reach the render. Each person's action
-  and point of contact is written before their appearance so the important part comes
-  early.
+  theirs directly. Each person's action and point of contact is written before their
+  appearance so the important part comes early.
+- **Every keyframe prompt is kept within what its model reads.** Krea 2, FLUX.2,
+  FLUX.1, Z-Image and Ming read about the first 507 tokens of a prompt (roughly 370
+  words) and silently drop the rest, so their image prompts are held to 350 words by
+  default, whatever the other prompt length settings allow — set **Short-context image
+  models** under Settings → Prompt length limits to try longer ones anyway. Qwen-Image
+  20B reads about 1,000 tokens (a 700-word ceiling); FLUX 3, Qwen Image 2.1, Fibo,
+  Ideogram and H3 Image read long prompts and have no ceiling of their own. The limit
+  covers the whole finished prompt, including the cast and wardrobe lines added after
+  the agent writes it; when the text added to repair a frame is what pushes it over,
+  that is trimmed first, and the headcount and each person's first mention are always
+  kept. A keyframe still longer than the model that renders it reads — checked at
+  render, after any switch of model — is flagged **prompt_too_long** on its scene,
+  because its end would never reach the render. With reference photos, Krea 2 reads
+  past that point but follows the extra text only weakly, so there the flag is the
+  advisory **prompt_long_with_references** instead.
+- **Prompts written for a model that reads longer ones are flagged.** Each scene
+  records the model family and the length ceiling its keyframe prompts were written
+  under. When the model the project now renders on reads less than some scenes'
+  keyframe prompts hold — a storyboard written for Qwen Image 2.1 and rendered on
+  Krea 2, say — the storyboard says how many, with **Rewrite keyframe prompts**, which
+  rewrites only those scenes' image prompts for the current model.
 - **Every image prompt names only what its shot can hold, and what is there rather
   than what is missing.** A close-up that also mentions the lamp above it or the rest
   of the room comes back as a wide shot, and "a mask with no eye holes" comes back
@@ -844,10 +875,15 @@ The first request reserves room for automatic additions. Trimming protects
 people, body positions and contact relationships before optional visual detail;
 if those protected details or automatic additions cannot fit, the prompt is kept
 with an unresolved budget warning rather than silently deleting them.
-**Krea 2 image words** is a further ceiling that applies only while a Krea model is the
-project's image model: empty means 350, about what Krea reads before it drops the rest
-of a prompt. The other limits still apply beneath it, so setting it to 600 lets them
-decide alone; setting it lower makes Krea prompts shorter still.
+**Short-context image models** is a further ceiling for the models whose text encoder
+reads about 512 tokens — Krea 2, FLUX.2, FLUX.1, Z-Image and Ming — and applies while
+one of them is the model the project's keyframes render on: empty means 350, about
+what they read before they drop the rest of a prompt. (A value saved in the older
+**Krea 2 image words** box is read here until you save over it.) The other limits
+still apply beneath it, so setting it to 600 lets them decide alone; setting it lower
+makes those prompts shorter still. Qwen-Image 20B is held under 700 words, which the
+limits above never reach, and the long-context models (FLUX 3, Qwen Image 2.1, Fibo,
+Ideogram, H3 Image) only by the limits above.
 
 To apply prompt-writing fixes to an existing project, restart the app and use
 **Rewrite all image prompts**. This reuses the scene cards, visual bible and

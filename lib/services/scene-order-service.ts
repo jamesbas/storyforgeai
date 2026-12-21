@@ -9,6 +9,7 @@ import { getQueue } from "@/lib/services/scene-queue";
 import { attachScenePrompts } from "@/lib/agents/prompt-agents";
 import { contractWithBinding, ensureRequirementBinding } from "@/lib/agents/requirement-binding";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
+import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 import { mintSceneId, newSceneDraft } from "@/lib/storyboard/insert-scene";
 import { orderImpact, type OrderImpact } from "@/lib/storyboard/order-impact";
 import {
@@ -309,6 +310,7 @@ export async function insertScene(
       binding: bound?.binding,
       only,
       existing: Object.fromEntries(storyboard.scenes.map((s) => [s.id, s.prompts] as const)),
+      imageTarget: await resolveImageRenderTarget(record),
     },
   );
 

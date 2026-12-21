@@ -1,4 +1,5 @@
 import type { WangpModel, WangpModelSchema } from "@/lib/schemas/wangp";
+import type { PromptBudgetSettings } from "@/lib/schemas/prompt-budget-settings";
 import { familyOf, familyOfModel, negativePromptReaches } from "@/lib/wangp/family";
 import { isStandardQwen21Model } from "@/lib/wangp/qwen21";
 import { isAccelerator } from "@/lib/wangp/steps";
@@ -176,6 +177,25 @@ export function imagePromptFamilyOf(modelType: string, baseModelType?: string): 
   return PROMPT_FAMILIES.find(([, tokens]) => matchesAny(names, tokens))?.[0] ?? "unknown";
 }
 
+const PROMPT_FAMILY_LABELS: Record<ImagePromptFamily, string> = {
+  krea: "Krea 2",
+  flux: "FLUX",
+  flux3: "FLUX 3",
+  qwen: "Qwen-Image",
+  qwen21: "Qwen Image 2.1",
+  fibo: "Fibo 2.0",
+  h3_image: "MiniMax H3 Image",
+  z_image: "Z-Image",
+  ideogram: "Ideogram",
+  hidream: "HiDream",
+  unknown: "an unrecognised model",
+};
+
+/** How an image prompt family (or a stamp naming one) is shown to the user. */
+export function imagePromptFamilyLabel(family: string | undefined): string {
+  return PROMPT_FAMILY_LABELS[(family ?? "unknown") as ImagePromptFamily] ?? "an unrecognised model";
+}
+
 /** The text encoder's window, matched against every name the model goes by. */
 export function textEncoderFor(
   modelType: string,
@@ -190,6 +210,112 @@ export function textEncoderFor(
     truncatesWithImages: row?.truncatesWithImages ?? false,
     tokensPerWord: TOKENS_PER_WORD,
   };
+}
+
+/**
+ * Word ceilings by text-encoder window (SPEC-014 M4, D4). Words, not tokens
+ * (Q7): 1.35 tokens a word on average, 1.37 on the densest live prompts.
+ *
+ * A 512-token encoder (Krea 2, FLUX.2, FLUX.1, Z-Image, Ming) leaves about
+ * 507 for the prompt and drops the rest without a word, so the agent aims at
+ * 350 and anything past 370 (507 ÷ 1.37) is flagged. Qwen-Image's 1,024 window
+ * leaves about 1,019 (≈ 740 words), which the global limits never reach.
+ * A 2,048-token window or none found sets no ceiling.
+ */
+export const SHORT_ENCODER_PROMPT_WORDS = 350;
+export const SHORT_ENCODER_WARN_WORDS = 370;
+export const MEDIUM_ENCODER_PROMPT_WORDS = 700;
+export const MEDIUM_ENCODER_WARN_WORDS = 740;
+
+export type WordCeiling = {
+  /** The agent's target, a cap on the saved prompt length limits. */
+  budgetWords?: number;
+  /** Past this the encoder stops reading: `prompt_too_long`. */
+  warnWords?: number;
+};
+
+/**
+ * The word ceilings a model's text encoder sets. The short-context setting
+ * (`shortEncoderMaxWords`, falling back to the older `kreaMaxWords`) moves the
+ * agent's target only; where the encoder stops reading does not move with it.
+ */
+export function wordCeilingFor(
+  encoder: Pick<ImageTextEncoder, "maxTokens">,
+  settings?: Pick<PromptBudgetSettings, "shortEncoderMaxWords" | "kreaMaxWords">,
+): WordCeiling {
+  const tokens = encoder.maxTokens;
+  if (tokens === undefined || tokens >= 2048) return {};
+  if (tokens <= 512) {
+    return {
+      budgetWords: settings?.shortEncoderMaxWords ?? settings?.kreaMaxWords ?? SHORT_ENCODER_PROMPT_WORDS,
+      warnWords: SHORT_ENCODER_WARN_WORDS,
+    };
+  }
+  return { budgetWords: MEDIUM_ENCODER_PROMPT_WORDS, warnWords: MEDIUM_ENCODER_WARN_WORDS };
+}
+
+/**
+ * The image model a project's keyframe prompts will render on, as far as it
+ * can be known when they are written, and what that model reads.
+ *
+ * Ceilings always come from it: a shorter prompt is safe on any model. The
+ * family it was written for counts only when the project (or the env) pins an
+ * image model; an unpinned project resolves at render time, and a prompt
+ * written for one family and rendered by another is worse than a neutral one.
+ */
+export type ImageRenderTarget = WordCeiling & {
+  modelType?: string;
+  /** Where the answer came from: WanGP's own choice, the pin by name, the env pin, nothing. */
+  source: "model_choice" | "pin" | "env" | "none";
+  /** A project or env pin exists, so the prompt is written for `promptFamily`. */
+  pinned: boolean;
+  promptFamily: ImagePromptFamily;
+  textEncoder: ImageTextEncoder;
+  truncatesWithImages: boolean;
+};
+
+/** Assemble a target from a resolved (or named) model. Pure: no WanGP call. */
+export function imageRenderTarget(args: {
+  modelType?: string;
+  baseModelType?: string;
+  architecture?: string;
+  source: ImageRenderTarget["source"];
+  pinned: boolean;
+  settings?: Pick<PromptBudgetSettings, "shortEncoderMaxWords" | "kreaMaxWords">;
+}): ImageRenderTarget {
+  const textEncoder = args.modelType
+    ? textEncoderFor(args.modelType, args.baseModelType, args.architecture)
+    : { truncatesWithImages: false, tokensPerWord: TOKENS_PER_WORD };
+  return {
+    ...(args.modelType ? { modelType: args.modelType } : {}),
+    source: args.source,
+    pinned: args.pinned,
+    promptFamily: args.modelType ? imagePromptFamilyOf(args.modelType, args.baseModelType) : "unknown",
+    textEncoder,
+    truncatesWithImages: textEncoder.truncatesWithImages,
+    ...wordCeilingFor(textEncoder, args.settings),
+  };
+}
+
+/** The family a prompt is written for: the target's, when the project is pinned. */
+export function writingFamily(target: Pick<ImageRenderTarget, "pinned" | "promptFamily">): ImagePromptFamily {
+  return target.pinned ? target.promptFamily : "unknown";
+}
+
+/**
+ * The target read from the pin's name alone, for when WanGP cannot be asked:
+ * the project pin, else the env pin, else nothing.
+ */
+export function namedImageRenderTarget(args: {
+  pin?: string;
+  envPin?: string;
+  settings?: Pick<PromptBudgetSettings, "shortEncoderMaxWords" | "kreaMaxWords">;
+}): ImageRenderTarget {
+  const pinned = Boolean(args.pin || args.envPin);
+  const { settings } = args;
+  if (args.pin) return imageRenderTarget({ modelType: args.pin, source: "pin", pinned, settings });
+  if (args.envPin) return imageRenderTarget({ modelType: args.envPin, source: "env", pinned, settings });
+  return imageRenderTarget({ source: "none", pinned, settings });
 }
 
 /**

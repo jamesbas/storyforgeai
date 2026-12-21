@@ -287,6 +287,7 @@ const RULE_SEVERITY: Record<string, SceneFinding["severity"]> = {
   identity_missing: "error",
   over_budget: "info",
   headcount_missing: "info",
+  prompt_long_with_references: "info",
 };
 
 const RULE_CATEGORY: Record<string, SceneFinding["category"]> = {
@@ -307,6 +308,7 @@ const RULE_CATEGORY: Record<string, SceneFinding["category"]> = {
   requirement_dropped: "concept",
   seat_named_by_side: "concept",
   prompt_too_long: "model_contract",
+  prompt_long_with_references: "model_contract",
 };
 
 const RULE_EXPLANATION: Record<string, string> = {
@@ -324,7 +326,9 @@ const RULE_EXPLANATION: Record<string, string> = {
   requirement_dropped:
     "This frame leaves out or contradicts an approved requirement it shows: the vehicle by its make or model, the place, or who sits where.",
   prompt_too_long:
-    "This prompt is longer than the image model reads. Krea 2 reads about 370 words and drops the rest without a warning, and the end is where the headcount and the appended cast and wardrobe lines sit. Shorten the written part.",
+    "This prompt is longer than the image model reads. Krea 2, FLUX.2, FLUX.1, Z-Image and Ming read about 370 words, Qwen-Image about 740, and drop the rest without a warning, and the end is where the headcount and the appended cast and wardrobe lines sit. Shorten the written part.",
+  prompt_long_with_references:
+    "This prompt is longer than Krea 2 reads on its own, about 370 words. With reference photographs attached Krea reads past that point, but follows the extra text only weakly, and the end is where the headcount and the appended cast and wardrobe lines sit. Shorten the written part to have all of it followed.",
   seat_named_by_side:
     "A seat is named by its side, such as 'the right-hand seat'. An image model reads that as the side of the picture, which turns with the camera; name it by role.",
 };

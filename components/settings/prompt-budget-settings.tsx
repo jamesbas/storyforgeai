@@ -8,14 +8,17 @@ import {
   PROMPT_BUDGET_LIMITS,
   type PromptBudgetSettings,
 } from "@/lib/schemas/prompt-budget-settings";
-import { KREA_PROMPT_WORDS } from "@/lib/agents/media-prompt-spec";
+import {
+  MEDIUM_ENCODER_PROMPT_WORDS,
+  SHORT_ENCODER_PROMPT_WORDS,
+} from "@/lib/wangp/image-capabilities";
 
 type Fields = {
   imageWords: string;
   wordsPerExtraPerson: string;
   imageMaxWords: string;
   videoWords: string;
-  kreaMaxWords: string;
+  shortEncoderMaxWords: string;
 };
 
 const toFields = (settings: PromptBudgetSettings): Fields => ({
@@ -23,7 +26,8 @@ const toFields = (settings: PromptBudgetSettings): Fields => ({
   wordsPerExtraPerson: String(settings.wordsPerExtraPerson),
   imageMaxWords: String(settings.imageMaxWords),
   videoWords: settings.videoWords?.toString() ?? "",
-  kreaMaxWords: settings.kreaMaxWords?.toString() ?? "",
+  // The older Krea-only limit is what this box replaced, so it shows until saved over.
+  shortEncoderMaxWords: (settings.shortEncoderMaxWords ?? settings.kreaMaxWords)?.toString() ?? "",
 });
 
 /** An empty box means "use the model's default"; anything else is sent as a number. */
@@ -71,7 +75,8 @@ export function PromptBudgetSettingsForm() {
           wordsPerExtraPerson: Number(next.wordsPerExtraPerson),
           imageMaxWords: Number(next.imageMaxWords),
           videoWords: optionalNumber(next.videoWords),
-          kreaMaxWords: optionalNumber(next.kreaMaxWords),
+          shortEncoderMaxWords: optionalNumber(next.shortEncoderMaxWords),
+          kreaMaxWords: null,
         }),
       });
       const body = (await res.json()) as { settings: PromptBudgetSettings; error?: string };
@@ -172,20 +177,20 @@ export function PromptBudgetSettingsForm() {
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="budget-krea-max" className="block text-sm font-medium">
-                Krea 2 image words, never more than
+              <label htmlFor="budget-short-encoder-max" className="block text-sm font-medium">
+                Short-context image models (Krea 2, FLUX.2, FLUX.1, Z-Image, Ming)
               </label>
               <input
-                id="budget-krea-max"
+                id="budget-short-encoder-max"
                 type="number"
                 className={inputClass}
-                min={limits.kreaMaxWords.min}
-                max={limits.kreaMaxWords.max}
-                placeholder={`${KREA_PROMPT_WORDS} (what Krea reads)`}
-                value={fields.kreaMaxWords}
+                min={limits.shortEncoderMaxWords.min}
+                max={limits.shortEncoderMaxWords.max}
+                placeholder={`${SHORT_ENCODER_PROMPT_WORDS} (what they read)`}
+                value={fields.shortEncoderMaxWords}
                 disabled={busy}
-                onChange={set("kreaMaxWords")}
-                data-testid="budget-krea-max"
+                onChange={set("shortEncoderMaxWords")}
+                data-testid="budget-short-encoder-max"
               />
             </div>
           </div>
@@ -194,12 +199,14 @@ export function PromptBudgetSettingsForm() {
             and wardrobe text StoryForge appends after the model&apos;s answer, and grows by the
             per-person amount for every person beyond the first in the frame, up to the maximum.
             Spoken dialogue is not counted against the video limit. Leave the one-person image
-            and video boxes empty to keep each model&apos;s built-in default. Krea 2 image prompts
-            also stop at the Krea limit, {KREA_PROMPT_WORDS} words unless you set it: Krea reads
-            about 507 tokens of a prompt sent without reference photos and silently drops the
-            rest, which is where the appended cast and wardrobe text sits. Raise it to try longer
-            Krea prompts anyway; the limits above still apply beneath it, and other image models
-            ignore it.
+            and video boxes empty to keep each model&apos;s built-in default. Image prompts also
+            stop at what the rendering model reads. Krea 2, FLUX.2, FLUX.1, Z-Image and Ming read
+            about 507 tokens and silently drop the rest, which is where the appended cast and
+            wardrobe text sits, so their prompts stop at {SHORT_ENCODER_PROMPT_WORDS} words
+            unless you set the short-context limit; raise it to try longer prompts anyway.
+            The 20B Qwen-Image models stop at {MEDIUM_ENCODER_PROMPT_WORDS}; FLUX 3, Qwen Image
+            2.1, Fibo, Ideogram and MiniMax H3 Image read long prompts, so only the limits above
+            apply to them.
           </p>
           <button
             type="submit"

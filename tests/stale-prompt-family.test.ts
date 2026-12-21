@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { checkPromptFamily, promptsPredateGuidance } from "@/lib/agents/prompt-family";
+import { checkImagePromptFit, checkPromptFamily, promptsPredateGuidance } from "@/lib/agents/prompt-family";
 import { familyLabel } from "@/lib/wangp/family";
+import { namedImageRenderTarget } from "@/lib/wangp/image-capabilities";
 
 /**
  * Noticing that a prompt was written for a model the project no longer uses.
@@ -197,5 +198,77 @@ describe("familyLabel", () => {
   it("falls back rather than showing a raw token", () => {
     expect(familyLabel(undefined)).toBe("an unrecognised model");
     expect(familyLabel("not_a_family")).toBe("an unrecognised model");
+  });
+});
+
+/**
+ * SPEC-014 M4: keyframe prompts longer than the model they render on reads.
+ * The 22-of-34 case: a storyboard written for Qwen Image 2.1 (no ceiling, 416–441
+ * words) rendered on Krea 2, which stops at about 370.
+ */
+describe("keyframe prompts that do not fit the rendering model", () => {
+  const words = (count: number) =>
+    `Medium shot, eye level. ${Array.from({ length: count - 4 }, (_, i) => `w${i}`).join(" ")}`;
+  const frame = (id: string, length: number, stamp: { imagePromptFamily?: string; imagePromptCeiling?: number } = {}) => ({
+    id,
+    prompts: { startFramePrompt: words(length), endFramePrompt: words(Math.min(length, 120)), ...stamp },
+  });
+  const krea = namedImageRenderTarget({ pin: "krea2_turbo_general_edit_v2" });
+  const flux2 = namedImageRenderTarget({ pin: "flux2_klein_9b" });
+  const zImage = namedImageRenderTarget({ pin: "z_image" });
+  const h3 = namedImageRenderTarget({ pin: "minimax_h3_image" });
+
+  it("flags scenes written for a long-context model and rendering on Krea", () => {
+    const scenes = [
+      frame("s1", 416, { imagePromptFamily: "qwen21" }),
+      frame("s2", 441, { imagePromptFamily: "qwen21" }),
+      frame("s3", 200, { imagePromptFamily: "qwen21" }),
+    ];
+    expect(checkImagePromptFit({ target: krea, scenes })).toEqual({
+      staleScenes: 2,
+      staleSceneIds: ["s1", "s2"],
+      totalScenes: 3,
+      writtenFor: "qwen21",
+      certainty: "stamped",
+    });
+  });
+
+  it("leaves scenes sized for a 512-token model alone on another one", () => {
+    expect(checkImagePromptFit({
+      target: flux2,
+      scenes: [frame("s1", 340, { imagePromptFamily: "krea", imagePromptCeiling: 350 })],
+    })).toBeNull();
+  });
+
+  it("infers it from length alone where a scene has no stamp", () => {
+    expect(checkImagePromptFit({ target: zImage, scenes: [frame("s1", 441)] })).toMatchObject({
+      staleScenes: 1, staleSceneIds: ["s1"], writtenFor: "unknown", certainty: "inferred",
+    });
+  });
+
+  it("does not flag an unstamped scene that already fits", () => {
+    expect(checkImagePromptFit({ target: zImage, scenes: [frame("s1", 300)] })).toBeNull();
+  });
+
+  it("claims nothing for a model that reads long prompts", () => {
+    expect(checkImagePromptFit({ target: h3, scenes: [frame("s1", 900)] })).toBeNull();
+  });
+
+  it("reads an edit prompt too", () => {
+    const scene = frame("s1", 100);
+    scene.prompts = { ...scene.prompts, endFrameEditPrompt: words(400) } as typeof scene.prompts;
+    expect(checkImagePromptFit({ target: krea, scenes: [scene] })?.staleSceneIds).toEqual(["s1"]);
+  });
+
+  it("follows the short-context limit the user saved", () => {
+    const raised = namedImageRenderTarget({ pin: "krea2_turbo", settings: { shortEncoderMaxWords: 500 } });
+    expect(checkImagePromptFit({ target: raised, scenes: [frame("s1", 441)] })).toBeNull();
+  });
+
+  it("clears once the rewrite has stamped the scenes for this ceiling", () => {
+    expect(checkImagePromptFit({
+      target: krea,
+      scenes: [frame("s1", 350, { imagePromptFamily: "krea", imagePromptCeiling: 350 })],
+    })).toBeNull();
   });
 });

@@ -103,7 +103,8 @@ describe("Fibo family and guidance", () => {
     expect(supportsNegativePrompt("fibo")).toBe(true);
     expect(supportsNegativePrompt("fibo_turbo")).toBe(false);
     expect(imagePromptDirective("fibo")).toMatch(/placement.*materials/);
-    expect(imagePromptDirective("fibo_turbo")).toMatch(/desired local result/);
+    // Dev and Edit Turbo share one image prompt family, and so one directive.
+    expect(imagePromptDirective("fibo")).toMatch(/desired local result/);
   });
 
   it("does not automatically choose editing-only Turbo for text-only generation", () => {

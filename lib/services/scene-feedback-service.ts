@@ -32,6 +32,8 @@ import { getSceneCheckProgress } from "@/lib/services/scene-check-service";
 import { activeTask } from "@/lib/tasks/task-service";
 import { logEvent } from "@/lib/telemetry";
 import { familyOf } from "@/lib/wangp/family";
+import { writingFamily } from "@/lib/wangp/image-capabilities";
+import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 
 export async function assertIdle(projectId: string, action = "refining prompts"): Promise<void> {
   if (getAgentRun(projectId) || getQueue(projectId).active || getSceneCheckProgress(projectId).active ||
@@ -147,7 +149,8 @@ async function requestProposal(
   acrossScenes = false,
 ): Promise<SceneFeedbackProposal> {
   const { sources, input } = sceneContext(record, sceneId, cast);
-  const imageFamily = familyOf(record.project.imageModel || config.wangp.imageModel);
+  // Written for the model the keyframes render on, and only when the project pins one.
+  const imageFamily = writingFamily(await resolveImageRenderTarget(record));
   const videoFamily = familyOf(record.project.videoModel || config.wangp.videoModel);
   return proposeSceneFeedback({
     scene: sources.scene,

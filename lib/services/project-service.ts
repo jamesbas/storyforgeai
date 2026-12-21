@@ -90,6 +90,7 @@ import { inheritedGeneration } from "@/lib/services/generation-defaults-service"
 import { applyImageStepsPatch } from "@/lib/wangp/steps";
 import { guidanceRangeError } from "@/lib/wangp/settings";
 import { getWangpClient } from "@/lib/wangp/factory";
+import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 import type { WangpModelSchema } from "@/lib/schemas/wangp";
 import { logEvent } from "@/lib/telemetry";
 
@@ -1302,6 +1303,7 @@ export async function regenerateScenesPrompts(
     const run = executionRun();
     const provider = getPlanningProvider();
     const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider, run);
+    const imageTarget = await resolveImageRenderTarget(record);
 
     const rebuilt = await attachScenePrompts(record.project, drafts, provider, {
       cast,
@@ -1319,6 +1321,7 @@ export async function regenerateScenesPrompts(
       passes: options.passes,
       onExecution: run.onExecution,
       correlationId: run.correlationId,
+      imageTarget,
     });
 
     const frames = options.frames?.length && (!options.passes || options.passes.includes("image"))
@@ -1335,6 +1338,10 @@ export async function regenerateScenesPrompts(
               ...s.prompts,
               ...(keepStart ? { startFramePrompt: old.startFramePrompt } : {}),
               ...(keepEnd ? { endFramePrompt: old.endFramePrompt, endFrameEditPrompt: old.endFrameEditPrompt } : {}),
+              // A kept frame was not written for this model, so the scene
+              // keeps the stamps it had rather than claiming otherwise.
+              imagePromptFamily: old.imagePromptFamily,
+              imagePromptCeiling: old.imagePromptCeiling,
             },
           };
         })
@@ -1346,6 +1353,7 @@ export async function regenerateScenesPrompts(
             ...s.prompts,
             promptWarnings: storedPromptWarnings(s, storedSceneImageContext(
               record.project, s, cast, record.storyboard!.visualBible, narrowed, record.conceptContract,
+              imageTarget,
             )),
           },
         }
@@ -1361,6 +1369,7 @@ export async function regenerateScenesPrompts(
             ...s.prompts,
             promptWarnings: storedPromptWarnings(s, storedSceneImageContext(
               record.project, s, cast, record.storyboard!.visualBible, carriedForward.scenes, record.conceptContract,
+              imageTarget,
             )),
           },
         }
@@ -1439,6 +1448,7 @@ export async function regenerateAllScenePrompts(
       passes: options.passes,
       onExecution: run.onExecution,
       correlationId: run.correlationId,
+      imageTarget: await resolveImageRenderTarget(record),
     });
 
     const updated: ProjectRecord = {

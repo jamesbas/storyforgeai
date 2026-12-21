@@ -186,7 +186,7 @@ describe("the repair", () => {
 describe("the gate in the prompt writer", () => {
   const budgets = { version: 1 as const, imageWords: 300, wordsPerExtraPerson: 75, imageMaxWords: 600, videoWords: 250 };
 
-  it("holds a Krea image prompt under what Krea reads, and no other family", async () => {
+  it("holds an image prompt under what a 512-token encoder reads, and a long-context model only under the limits", async () => {
     const ceiling = async (imageModel: string) => {
       const project = bmwProject({ imageModel });
       const { provider, calls } = recordingProvider({
@@ -197,11 +197,13 @@ describe("the gate in the prompt writer", () => {
       const system = calls.find((call) => call.agent === "image_prompt")!.system;
       return { words: Number(system.match(/within (\d+) words/)?.[1]), system };
     };
-    // Three people: 300 + 2 × 75 = 450 words, which Krea would cut short.
+    // Three people: 300 + 2 × 75 = 450 words, which a 512-token encoder would cut short.
     const krea = await ceiling("krea2_raw");
     const flux = await ceiling("flux2_klein_9b");
+    const flux3 = await ceiling("flux3_klein_nvfp4");
     expect(krea.words).toBe(350);
-    expect(flux.words).toBe(450);
+    expect(flux.words).toBe(350);
+    expect(flux3.words).toBe(450);
     expect(krea.system).toContain("Krea reads only about the first 380 words");
     expect(flux.system).not.toContain("Krea reads only");
   });

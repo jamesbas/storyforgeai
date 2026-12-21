@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getProjectRecord } from "@/lib/services/project-service";
 import { getWangpStatus, previewModelChoice, projectImageSettings } from "@/lib/services/wangp-service";
-import { sendsFrameReferences } from "@/lib/services/media-service";
+import { sendsCharacterReferences, sendsFrameReferences } from "@/lib/services/media-service";
 import { toErrorResponse } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -26,10 +26,9 @@ export async function GET(
 
     // Two independent reasons a job carries reference images, and the screen
     // has to name the right one: turning the character library off does not
-    // stop a carried frame being handed back to the model.
-    const characterRefs =
-      Boolean(project.useCharacterLibrary && project.characterIds?.length) &&
-      project.useCharacterReferenceImages !== false;
+    // stop a carried frame being handed back to the model. Their sum is
+    // `projectNeedsReferenceImages`, which the prompt writers ask too.
+    const characterRefs = sendsCharacterReferences(project);
     const carriedFrames = sendsFrameReferences(project);
 
     const choice = status.ok

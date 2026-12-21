@@ -43,6 +43,8 @@ export type TelemetryEvent =
   | "prompt.explicit_fallback"
   /** Saved prompt length limits could not be read, so the built-in ones were used. */
   | "prompt.budget_settings_unreadable"
+  /** The image model keyframe prompts are sized (and, when pinned, written) for. */
+  | "prompt.image_target.resolved"
   | "task.created"
   | "task.transition"
   | "task.cancel_requested"
@@ -70,6 +72,8 @@ export type TelemetryEvent =
   | "wangp.reference_images.selected"
   | "wangp.image_settings.resolved"
   | "wangp.negative.folded"
+  /** `#` markers removed from a FLUX 3 prompt, whose encoder drops such lines. */
+  | "wangp.prompt.hash_lines_stripped"
   | "wangp.h3_format.applied"
   | "wangp.ref2va.composed"
   | "wangp.ref2va.voice_skipped"
