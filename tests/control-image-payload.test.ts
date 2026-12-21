@@ -135,7 +135,7 @@ describe("edit source roles in the final MCP payload", () => {
       settings: {
         model_type: modelType, image_guide: source, image_refs: photos,
         video_prompt_type: "IV", image_prompt_type: "", image_mode: 1,
-        guidance_scale: 5, sample_solver: "default",
+        guidance_scale: 4, sample_solver: "default",
         custom_settings: { qwen21_kv_cache: "INT8", rgba: "Disabled" },
       },
       wait: false,

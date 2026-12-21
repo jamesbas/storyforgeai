@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   negatedTraitsIn,
   negativeTerms,
@@ -15,6 +15,11 @@ import { familyOf, negativePromptReaches, supportsNegativePrompt } from "@/lib/w
 import { imagePromptDirective, videoPromptDirective, hasNativeAudio } from "@/lib/agents/model-directives";
 import { gateImagePrompt } from "@/lib/agents/prompt-gate";
 import { WORDS_PER_SECOND } from "@/lib/agents/media-prompt-spec";
+import { buildImageManifest, buildVideoManifest } from "@/lib/services/wangp-service";
+import { setWangpClient } from "@/lib/wangp/factory";
+import { MockWangpClient } from "@/lib/wangp/mock-client";
+import type { WangpModelSchema } from "@/lib/schemas/wangp";
+import { FixtureWangpClient, type FixtureModelType } from "@/tests/fixtures/wangp-image-models";
 
 /**
  * Prompt construction judged against each model developer's own guidance.
@@ -589,5 +594,162 @@ describe("whether an exclusion reaches the render", () => {
     expect(negativePromptReaches("flux", true)).toBe(false);
     expect(negativePromptReaches("krea", true)).toBe(false);
     expect(negativePromptReaches("minimax", true)).toBe(false);
+  });
+});
+
+/**
+ * SPEC-014 M3: on a v2 server an image job's exclusions are routed by the
+ * model's own definition and the CFG it runs at, not by family. One case per
+ * §15.3 row, through the real manifest builder.
+ */
+describe("routing a keyframe's exclusions by the guidance it runs at", () => {
+  const PROMPT = "A ripe tomato on a plate.";
+  const NEGATIVE = "red, distorted anatomy";
+
+  afterEach(() => {
+    setWangpClient(undefined);
+    vi.restoreAllMocks();
+  });
+
+  const keyframe = (model: FixtureModelType, extra: Record<string, unknown> = {}) =>
+    buildImageManifest({
+      sceneId: "s1", purpose: "start_frame", modelStrategy: "auto", modelType: model,
+      prompt: PROMPT, negativePrompt: NEGATIVE,
+      // Fibo Edit Turbo edits; it refuses a text-only keyframe.
+      ...(model === "fibo2_edit_turbo" ? { imageRefs: ["C:/refs/plate.png"] } : {}),
+      ...extra,
+    });
+
+  it.each([
+    ["krea2_turbo_edit", "folded"],
+    ["krea2_raw", "sent"],
+    ["krea2_raw_edit", "sent"],
+    ["qwen_image_21_7B", "sent"],
+    ["qwen_image_21_turbo_7B", "folded"],
+    ["qwen_image_edit_plus_20B", "sent"],
+    ["flux3_klein_nvfp4", "folded"],
+    ["flux3_klein_base", "sent"],
+    ["flux2_klein_base_9b", "sent"],
+    ["flux2_klein_9b", "folded"],
+    ["fibo2_dev", "sent"],
+    ["fibo2_edit_turbo", "folded"],
+    ["minimax_h3_image", "folded"],
+    ["hidream_o1_dev", "folded"],
+    ["z_image", "folded"],
+    ["ming_image_0_2_design", "folded"],
+  ] as const)("%s → %s", async (model, path) => {
+    setWangpClient(new FixtureWangpClient([model]));
+    const { settings } = await keyframe(model);
+
+    if (path === "sent") {
+      expect(settings.negative_prompt).toBe(NEGATIVE);
+    } else {
+      expect(settings.negative_prompt ?? "").toBe("");
+      // "red" has no positive alternative, so only the anatomy clause is folded in.
+      expect(String(settings.prompt)).toContain("anatomy");
+    }
+  });
+
+  /** MCP v1 has no definition to read, so the family rules still decide. */
+  it("routes by family on MCP v1, as before", async () => {
+    class V1Client extends FixtureWangpClient {
+      async getModelSchema(modelType: string): Promise<WangpModelSchema> {
+        const { capabilities: _ignored, ...schema } = await super.getModelSchema(modelType);
+        return schema;
+      }
+    }
+    setWangpClient(new V1Client(["flux2_klein_base_9b", "qwen_image_21_turbo_7B"]));
+
+    expect((await keyframe("flux2_klein_base_9b")).settings.negative_prompt ?? "").toBe("");
+    expect((await keyframe("qwen_image_21_turbo_7B")).settings.negative_prompt).toBe(NEGATIVE);
+  });
+
+  it("logs the guidance and what became of the exclusions for every keyframe", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    setWangpClient(new FixtureWangpClient(["z_image"]));
+    await keyframe("z_image");
+
+    const line = log.mock.calls.map(([entry]) => String(entry))
+      .find((entry) => entry.includes("wangp.image_settings.resolved"));
+    expect(JSON.parse(line!)).toMatchObject({
+      modelType: "z_image", guidance: null, guidanceSource: "recipe", guidanceActive: false,
+      negativePath: "folded", negativeTerms: 2, profileSource: "definition",
+    });
+    const folded = log.mock.calls.map(([entry]) => String(entry))
+      .find((entry) => entry.includes("wangp.negative.folded"));
+    expect(JSON.parse(folded!)).toMatchObject({ reason: "guidance_off" });
+  });
+
+  describe("the CFG it runs at", () => {
+    it("uses the user's value for that model over StoryForge's", async () => {
+      setWangpClient(new FixtureWangpClient(["qwen_image_21_7B"]));
+      const { settings } = await keyframe("qwen_image_21_7B", {
+        guidanceOverrides: { imageGuidanceByModel: { qwen_image_21_7B: 5 } },
+      });
+      expect(settings.guidance_scale).toBe(5);
+    });
+
+    /** A guided Turbo is the point: with CFG raised, its negative starts to count. */
+    it("routes by the value actually sent", async () => {
+      setWangpClient(new FixtureWangpClient(["qwen_image_21_turbo_7B"]));
+      const { settings } = await keyframe("qwen_image_21_turbo_7B", {
+        guidanceOverrides: { imageGuidanceByModel: { qwen_image_21_turbo_7B: 3 } },
+      });
+      expect(settings.guidance_scale).toBe(3);
+      expect(settings.negative_prompt).toBe(NEGATIVE);
+    });
+
+    it("ignores and logs a value for a model with no CFG setting", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      setWangpClient(new FixtureWangpClient(["krea2_turbo_edit"]));
+      const { settings } = await keyframe("krea2_turbo_edit", {
+        guidanceOverrides: { imageGuidanceByModel: { krea2_turbo_edit: 2 } },
+      });
+
+      expect(settings).not.toHaveProperty("guidance_scale");
+      const line = log.mock.calls.map(([entry]) => String(entry))
+        .find((entry) => entry.includes("wangp.image_settings.resolved"));
+      expect(JSON.parse(line!)).toMatchObject({ guidanceOverrideIgnored: 2, guidanceSource: "recipe" });
+    });
+
+    it("refuses a value outside the model's published range", async () => {
+      const bounded = (schema: WangpModelSchema): WangpModelSchema => ({
+        ...schema,
+        fields: schema.fields.map((field) => (field.name === "guidance_scale" ? { ...field, max: 10 } : field)),
+      });
+      setWangpClient(new FixtureWangpClient(["flux2_klein_base_9b"], undefined, bounded));
+      await expect(keyframe("flux2_klein_base_9b", {
+        guidanceOverrides: { imageGuidanceByModel: { flux2_klein_base_9b: 12 } },
+      })).rejects.toThrow("flux2_klein_base_9b accepts Guidance (CFG) of at most 10; got 12.");
+    });
+  });
+});
+
+/** Clips never read the profile: their routing is the family rule it always was. */
+describe("routing a clip's exclusions", () => {
+  afterEach(() => setWangpClient(undefined));
+
+  const clip = () => buildVideoManifest({
+    sceneId: "s1", prompt: "A held shot of an empty road.", negativePrompt: "red, distorted anatomy",
+    modelStrategy: "auto", modelType: "wan_i2v_14b",
+  });
+
+  it("still sends Wan its negative prompt", async () => {
+    setWangpClient(new MockWangpClient());
+    expect((await clip()).settings.negative_prompt).toBe("red, distorted anatomy");
+  });
+
+  it("still folds it for a checkpoint that dropped the field", async () => {
+    class NoNegative extends MockWangpClient {
+      async getModelSchema(modelType: string): Promise<WangpModelSchema> {
+        const schema = await super.getModelSchema(modelType);
+        const { negative_prompt: _dropped, ...defaultSettings } = schema.defaultSettings;
+        return { ...schema, defaultSettings, fields: schema.fields.filter((field) => field.name !== "negative_prompt") };
+      }
+    }
+    setWangpClient(new NoNegative());
+    const { settings } = await clip();
+    expect(settings.negative_prompt).toBeUndefined();
+    expect(String(settings.prompt)).toContain("anatomy");
   });
 });

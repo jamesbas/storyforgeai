@@ -366,7 +366,11 @@ export default function HelpPage() {
             wins. Clips, and keyframes on a WanGP older than 21.33 (which may report its saved UI
             settings rather than the recipe), are decided from the model and its LoRAs with a floor
             that scales with quality. A step count you set before 3.42 is kept for the model it was
-            pinned to, and shown as carried over.
+            pinned to, and shown as carried over. Below the step boxes,{" "}
+            <strong>Guidance (CFG)</strong> appears when the rendering model has a CFG setting: blank
+            uses StoryForge&apos;s value for that model (standard Qwen 2.1 4, Fibo 5) or else
+            WanGP&apos;s own, and a number is remembered for that model only, within the range the
+            model publishes.
           </p>
           <p className={p}>
             <strong>Video speed-ups</strong>, also on the project settings screen, appear only when
@@ -548,8 +552,11 @@ export default function HelpPage() {
           <h3 className={h3}>Qwen Image 2.1 keyframes</h3>
           <p className={p}>
             Standard Qwen Image 2.1 uses <strong>INT8 KV Cache</strong>,{" "}
-            <strong>Guidance (CFG) 5</strong>, and <strong>FlowMatch Euler</strong> for keyframes
-            and previews. StoryForge sends these values explicitly: changing them in Wan2GP&apos;s
+            <strong>Guidance (CFG) 4</strong>, and <strong>FlowMatch Euler</strong> for keyframes
+            and previews, unless you set a CFG value under <strong>Denoising steps</strong>. 4 is
+            Wan2GP&apos;s own recipe; it rendered as well as the 5 used before 3.43, and 1 turns
+            guidance off, which garbles lettering and drops the negative prompt. StoryForge sends
+            these values explicitly: changing them in Wan2GP&apos;s
             UI does not override this preset, and MCP may return shipped defaults rather than the
             values last selected in that UI. FlowMatch Euler is named <code>default</code> in MCP,
             and the cache value is <code>custom_settings.qwen21_kv_cache = INT8</code>.
@@ -2242,9 +2249,11 @@ export default function HelpPage() {
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li className={li}>
-              <strong>FLUX</strong> has no negative prompt. Exclusions are written into the prompt as
-              the thing to render instead, and lighting is stated in full because it moves the render
-              further than anything else.
+              <strong>FLUX</strong> prompts write exclusions as the thing to render instead, and
+              lighting is stated in full because it moves the render further than anything else. At
+              render, the distilled FLUX checkpoints (FLUX.2 Klein, FLUX 3 Klein) still take
+              exclusions that way, while the Base checkpoints sample with guidance and also receive
+              them as a real negative prompt, which they act on strongly.
             </li>
             <li className={li}>
               <strong>Qwen</strong> is literal about structure. Any lettering that must appear is
@@ -2270,7 +2279,14 @@ export default function HelpPage() {
           <p className={p}>
             Because the model is only known for certain at render time, the exclusion is routed again
             on the way out: if the resolved model cannot use a negative prompt, its terms are folded
-            into the positive prompt rather than dropped.
+            into the positive prompt rather than dropped. On a current WanGP that is decided from the
+            model&apos;s own settings and the Guidance (CFG) the keyframe runs at: a negative prompt
+            only does anything with guidance on (CFG above 1, or above 0 on Krea 2) or with NAG
+            active, so Qwen Image 2.1 Turbo and Z-Image Turbo, which run with guidance off, have
+            their exclusions folded in, and FLUX.2 Klein Base and FLUX 3 Klein Base, which run with
+            it on, receive a real negative prompt. Setting a model&apos;s CFG under{" "}
+            <strong>Denoising steps</strong> moves it between the two. Clips, and keyframes on MCP
+            v1, are routed by model family as before.
           </p>
 
           <h3 className={h3}>Why negative prompts have no &ldquo;no&rdquo;</h3>

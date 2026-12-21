@@ -178,11 +178,13 @@ describe("the outline a window carries", () => {
 
   it("drops only render settings and per-scene bookkeeping from the project", () => {
     const kept = planningProject({
-      ...projectOf(3), climax: "the kiss", imageModel: "krea", imageStepsByModel: { krea: 12 }, status: "draft",
+      ...projectOf(3), climax: "the kiss", imageModel: "krea", imageStepsByModel: { krea: 12 },
+      imageGuidanceByModel: { krea: 2 }, status: "draft",
     });
     expect(kept).toMatchObject({ concept: "A woman showers.", segmentCount: 3, climax: "the kiss", style: "cinematic" });
     expect(kept).not.toHaveProperty("imageModel");
     expect(kept).not.toHaveProperty("imageStepsByModel");
+    expect(kept).not.toHaveProperty("imageGuidanceByModel");
     expect(kept).not.toHaveProperty("status");
     expect(kept).not.toHaveProperty("sceneSeeds");
   });

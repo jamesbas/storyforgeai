@@ -1,5 +1,6 @@
 import type { WangpModel, WangpModelSchema } from "@/lib/schemas/wangp";
 import { normalizeModelSchema } from "@/lib/wangp/mcp/normalize";
+import { MockWangpClient } from "@/lib/wangp/mock-client";
 
 /**
  * WanGP contract-v2 records for the image models SPEC-014 profiles.
@@ -199,4 +200,57 @@ export function catalogueEntry(modelType: FixtureModelType): Pick<WangpModel, "m
       baseModelType: metadata.base_model_type,
     },
   };
+}
+
+/**
+ * A WanGP client that serves fixture models as a Wan2GP 21.33 server would, for
+ * manifest-level tests. The schema gains what a manifest needs beyond the
+ * profile's keys: prompt and resolution, plus the sampler and KV-cache
+ * declarations the standard Qwen 2.1 preset checks. References are enabled so
+ * a pin is never substituted. Everything else comes from `MockWangpClient`.
+ */
+export class FixtureWangpClient extends MockWangpClient {
+  constructor(
+    readonly models: FixtureModelType[],
+    readonly context: { serverVersion?: string } = { serverVersion: LIVE_SERVER_VERSION },
+    /** Edits applied to every fixture schema, for range and edge cases. */
+    readonly adjust: (schema: WangpModelSchema) => WangpModelSchema = (schema) => schema,
+  ) {
+    super();
+  }
+
+  async listModels(output?: "image" | "video" | "audio"): Promise<WangpModel[]> {
+    if (output && output !== "image") return super.listModels(output);
+    const images = this.models.map((modelType): WangpModel => {
+      const entry = catalogueEntry(modelType);
+      return {
+        modelType,
+        name: modelType,
+        metadata: { ...entry.metadata, mediaInputs: { image: { reference: true, multipleReferences: true } } },
+      };
+    });
+    return output ? images : [...images, ...await super.listModels()];
+  }
+
+  async getModelSchema(modelType: string): Promise<WangpModelSchema> {
+    if (!this.models.includes(modelType as FixtureModelType)) return super.getModelSchema(modelType);
+    const schema = v2Schema(modelType as FixtureModelType, this.context);
+    const qwen21 = modelType.startsWith("qwen_image_21");
+    return this.adjust({
+      ...schema,
+      defaultSettings: {
+        ...schema.defaultSettings,
+        prompt: "",
+        resolution: "1280x720",
+        ...(qwen21 ? { sample_solver: "default", custom_settings: { qwen21_kv_cache: "Disabled" } } : {}),
+      },
+      fields: [
+        ...schema.fields,
+        { name: "prompt", type: "string" },
+        { name: "resolution", type: "string" },
+        ...(qwen21 ? [{ name: "sample_solver", type: "string", allowed: ["default", "qwen21_turbo"] }] : []),
+      ],
+      ...(qwen21 ? { customSettings: [{ id: "qwen21_kv_cache", allowed: ["Disabled", "INT8"] }] } : {}),
+    });
+  }
 }

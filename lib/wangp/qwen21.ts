@@ -15,6 +15,13 @@ export function isStandardQwen21Model(model: ModelIdentity): boolean {
     ![model.modelType, model.baseModelType].some((type) => type && /(?:^|_)turbo(?:_|$)/i.test(type));
 }
 
+/**
+ * Guidance (CFG) for the standard checkpoint: WanGP's own recipe (D3). On the
+ * same scene and seed it rendered as well as the 5 used before; 1 turns
+ * guidance off, which garbled the lettering and would drop the negative prompt.
+ */
+export const QWEN21_STANDARD_GUIDANCE = 4;
+
 /** Standard checkpoint only; the distilled Turbo schedule and CFG remain model-owned. */
 export function qwen21ImageOverrides(
   model: ModelIdentity,
@@ -25,13 +32,14 @@ export function qwen21ImageOverrides(
   if (!guidance && !("guidance_scale" in schema.defaultSettings)) {
     throw new ValidationError(`Model ${model.modelType} does not declare Guidance (CFG).`);
   }
-  if ((guidance?.min !== undefined && guidance.min > 5) ||
-      (guidance?.max !== undefined && guidance.max < 5) ||
-      (guidance?.allowed && !guidance.allowed.includes(5))) {
-    throw new ValidationError(`Model ${model.modelType} does not accept Guidance (CFG) 5.`);
+  const cfg = QWEN21_STANDARD_GUIDANCE;
+  if ((guidance?.min !== undefined && guidance.min > cfg) ||
+      (guidance?.max !== undefined && guidance.max < cfg) ||
+      (guidance?.allowed && !guidance.allowed.includes(cfg))) {
+    throw new ValidationError(`Model ${model.modelType} does not accept Guidance (CFG) ${cfg}.`);
   }
   return {
-    guidanceScale: 5,
+    guidanceScale: cfg,
     sampleSolver: "default",
     customSettings: { qwen21_kv_cache: "INT8" },
   };

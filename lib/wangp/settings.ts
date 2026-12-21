@@ -278,6 +278,28 @@ function applyAudioReferences(
 }
 
 /**
+ * Why a Guidance (CFG) value is outside what the model publishes, or undefined
+ * when it is within it (or nothing is published). A value WanGP would clamp or
+ * refuse is better refused here, by name, than discovered in a render.
+ */
+export function guidanceRangeError(schema: WangpModelSchema, value: number): string | undefined {
+  const field = schema.fields.find((candidate) => candidate.name === "guidance_scale");
+  if (!field) return undefined;
+  const allowed = field.allowed?.filter((option): option is number => typeof option === "number");
+  if (allowed?.length && !allowed.includes(value)) {
+    return `Model ${schema.modelType} accepts Guidance (CFG) of ${allowed.join(", ")}; got ${value}.`;
+  }
+  const { min, max } = field;
+  if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
+    const range = min !== undefined && max !== undefined
+      ? `from ${min} to ${max}`
+      : min !== undefined ? `of at least ${min}` : `of at most ${max}`;
+    return `Model ${schema.modelType} accepts Guidance (CFG) ${range}; got ${value}.`;
+  }
+  return undefined;
+}
+
+/**
  * Build a settings manifest from a model's default settings, changing only
  * schema-supported fields (spec Sections 11.2 / 11.3). FPS and video length are
  * validated against the model's allowed values when present.
@@ -322,6 +344,8 @@ function applyAudioReferences(
   setIf("num_inference_steps", overrides.steps);
   if (overrides.guidanceScale !== undefined &&
       (fieldNames.has("guidance_scale") || "guidance_scale" in settings)) {
+    const outOfRange = guidanceRangeError(schema, overrides.guidanceScale);
+    if (outOfRange) throw new ValidationError(outOfRange);
     settings.guidance_scale = overrides.guidanceScale;
   }
   if (overrides.sampleSolver !== undefined) {

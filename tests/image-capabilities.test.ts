@@ -3,9 +3,12 @@ import {
   guidanceActive,
   imageModelProfile,
   imagePromptFamilyOf,
+  negativeReach,
+  negativeReaches,
   textEncoderFor,
   type ImageModelProfile,
   type ImagePromptFamily,
+  type NegativeFoldReason,
 } from "@/lib/wangp/image-capabilities";
 import { familyOf } from "@/lib/wangp/family";
 import { LiveWangpClient } from "@/lib/wangp/live-client";
@@ -146,6 +149,51 @@ describe("guidanceActive", () => {
     ["minimax_h3_image", undefined, false],
   ] as const)("%s at %s → %s", (model, value, active) => {
     expect(guidanceActive(profileOf(model), value)).toBe(active);
+  });
+});
+
+/**
+ * SPEC-014 §15.3: whether an exclusion reaches the render, at the CFG each job
+ * runs at (the value StoryForge sends, else WanGP's own; none for guidance-free
+ * models). Measured: Qwen 2.1 Turbo and Z-Image Turbo render the same with and
+ * without a negative; FLUX.2 Klein Base at CFG 4 acts on one strongly.
+ */
+describe("negativeReach", () => {
+  it.each([
+    ["krea2_turbo_edit", undefined, false, "guidance_off"],
+    ["krea2_raw", 3.5, true, undefined],
+    ["krea2_raw_edit", 2, true, undefined],
+    ["qwen_image_21_7B", 4, true, undefined],
+    ["qwen_image_21_turbo_7B", 1, false, "guidance_off"],
+    // Its pristine recipe is CFG 4, not the 1 the render history showed.
+    ["qwen_image_edit_plus_20B", 4, true, undefined],
+    ["flux3_klein_nvfp4", undefined, false, "not_declared"],
+    ["flux3_klein_base", 3.5, true, undefined],
+    ["flux2_klein_base_9b", 4, true, undefined],
+    ["flux2_klein_9b", undefined, false, "guidance_off"],
+    ["fibo2_dev", 5, true, undefined],
+    ["fibo2_edit_turbo", 1, false, "not_declared"],
+    ["minimax_h3_image", undefined, false, "not_declared"],
+    ["hidream_o1_dev", undefined, false, "not_declared"],
+    ["z_image", undefined, false, "guidance_off"],
+    // Ming's pipeline never encodes a negative (ming_pipeline.py:278, :381).
+    ["ming_image_0_2_design", undefined, false, "guidance_off"],
+  ] as const)("%s at CFG %s → %s", (model, guidance, reaches, reason) => {
+    const result = negativeReach(profileOf(model), { guidance });
+    expect(result).toEqual(reason ? { reaches, reason } : { reaches });
+    expect(negativeReaches(profileOf(model), { guidance })).toBe(reaches);
+  });
+
+  it("lets NAG above its neutral 1 carry a negative with guidance off", () => {
+    expect(negativeReaches(profileOf("krea2_turbo_edit"), { nagScale: 1.2 })).toBe(true);
+    expect(negativeReaches(profileOf("qwen_image_21_turbo_7B"), { guidance: 1, nagScale: 1.2 })).toBe(false);
+  });
+
+  it("says when a model declares the field but discards it", () => {
+    const schema = v2Schema("flux3_klein_nvfp4");
+    const declared = { ...schema, fields: [...schema.fields, { name: "negative_prompt", type: "string" }] };
+    const reason: NegativeFoldReason | undefined = negativeReach(imageModelProfile(declared), { guidance: 4 }).reason;
+    expect(reason).toBe("model_ignores");
   });
 });
 

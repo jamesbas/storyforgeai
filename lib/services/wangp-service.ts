@@ -39,7 +39,13 @@ import {
 import { clipLengthGuidance } from "@/lib/wangp/clip-length";
 import { acceleratorStepHint, imageStepOverride, resolveSteps } from "@/lib/wangp/steps";
 import type { ImageStepOverride, ImageStepSettings, StepResolution } from "@/lib/wangp/steps";
-import { imageModelProfile, type ImageModelProfile } from "@/lib/wangp/image-capabilities";
+import {
+  guidanceActive,
+  imageModelProfile,
+  negativeReach,
+  type ImageModelProfile,
+  type NegativeFoldReason,
+} from "@/lib/wangp/image-capabilities";
 import {
   parseAcceleratorProfile,
   profileName,
@@ -70,7 +76,7 @@ import { ValidationError } from "@/lib/errors";
 import { logEvent } from "@/lib/telemetry";
 import { APP_VERSION } from "@/lib/version";
 import { unloadPlanningModelForGeneration } from "@/lib/services/llm-runtime-service";
-import { qwen21ImageOverrides } from "@/lib/wangp/qwen21";
+import { isStandardQwen21Model, QWEN21_STANDARD_GUIDANCE, qwen21ImageOverrides } from "@/lib/wangp/qwen21";
 import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import type { ImageGateContext } from "@/lib/agents/prompt-gate";
 import { gateVideoPrompt, type VideoGateContext } from "@/lib/agents/video-prompt-gate";
@@ -195,6 +201,10 @@ function withTriggerWords(prompt: string, loras: readonly ResolvedLora[]): strin
  * answer sent LTX 2.5's exclusions into a manifest that discards them. The
  * schema can only ever add folding, never remove it, so a family known to
  * ignore the field keeps its positive constraint either way.
+ *
+ * `reach` is the image path's answer from the model's own definition and the
+ * CFG the job runs at (`negativeReach`); when supplied it replaces the family
+ * rules. Video jobs and MCP v1 pass none, so they route exactly as before.
  */
 function routeNegative(
   model: Pick<WangpModel, "modelType" | "metadata">,
@@ -202,7 +212,8 @@ function routeNegative(
   negative: string | undefined,
   context: { sceneId: string; purpose: string },
   declaresNegative?: boolean,
-): { prompt: string; negativePrompt: string | undefined } {
+  reach?: { reaches: boolean; reason?: NegativeFoldReason },
+): { prompt: string; negativePrompt: string | undefined; path: NegativePath; terms: number } {
   const family = familyOfModel(model);
   if (family === "fibo" && declaresNegative !== false && negative?.trimStart().startsWith("{")) {
     try {
@@ -213,17 +224,23 @@ function routeNegative(
     } catch (error) {
       throw new ValidationError(`Invalid Fibo negative-caption JSON: ${error instanceof Error ? error.message : ""}`);
     }
-    return { prompt, negativePrompt: negative };
+    return { prompt, negativePrompt: negative, path: "sent", terms: 1 };
   }
   const terms = negative?.trim() ? normaliseNegative(negative) : "";
-  if (!terms) return { prompt, negativePrompt: negative };
+  if (!terms) return { prompt, negativePrompt: negative, path: "none", terms: 0 };
+  const count = terms.split(", ").length;
 
-  if (negativePromptReaches(family, declaresNegative, model.modelType)) {
+  if (reach ? reach.reaches : negativePromptReaches(family, declaresNegative, model.modelType)) {
     // A keyframe that both names an absence and sends it as a negative draws
     // it anyway; the negative carries it on its own. A clip's "without
     // stopping" is direction, not a trait, so only frames are edited.
     const still = context.purpose === "start_frame" || context.purpose === "end_frame";
-    return { prompt: still && !isFiboFamily(family) ? withoutNegatedModifiers(prompt, terms) : prompt, negativePrompt: terms };
+    return {
+      prompt: still && !isFiboFamily(family) ? withoutNegatedModifiers(prompt, terms) : prompt,
+      negativePrompt: terms,
+      path: "sent",
+      terms: count,
+    };
   }
 
   const foldOptions = { family, prompt };
@@ -236,7 +253,8 @@ function routeNegative(
     modelType: model.modelType,
     family,
     declared: declaresNegative ?? null,
-    terms: terms.split(", ").length,
+    reason: reach?.reason ?? (declaresNegative === false ? "not_declared" : "family_rule"),
+    terms: count,
     // Naming these to a model that cannot negate would summon them, so they are
     // discarded rather than folded. Counted so the loss is not silent.
     dropped: dropped.length,
@@ -245,8 +263,13 @@ function routeNegative(
   return {
     prompt: isFiboFamily(family) ? mapFiboDescription(prompt, (text) => `${text}${clause}`) : `${prompt}${clause}`,
     negativePrompt: undefined,
+    path: dropped.length >= count ? "dropped" : "folded",
+    terms: count,
   };
 }
+
+/** What became of a job's exclusions: sent as a negative, folded into the prompt, lost, or none. */
+type NegativePath = "sent" | "folded" | "dropped" | "none";
 
 /** Whether this checkpoint will receive a negative prompt at all. */
 function declaresNegativePrompt(schema: WangpModelSchema): boolean {
@@ -956,8 +979,8 @@ export function previewImageSteps(
   overrides: ImageStepSettings,
   preset: ResolutionPreset,
   absolute?: number,
+  profile: ImageModelProfile = imageModelProfile(schema, model),
 ): ImageStepDecision | undefined {
-  const profile = imageModelProfile(schema, model);
   const override: ImageStepOverride | undefined = absolute !== undefined
     ? { steps: absolute, reason: "project_override" }
     : imageStepOverride(overrides, model.modelType);
@@ -987,11 +1010,11 @@ function imageStepsFor(
   preset: ResolutionPreset,
   absolute: number | undefined,
   context: { sceneId: string; purpose: WangpPurpose },
+  profile: ImageModelProfile,
 ): number | undefined {
-  const decision = previewImageSteps(model, schema, loras, overrides, preset, absolute);
+  const decision = previewImageSteps(model, schema, loras, overrides, preset, absolute, profile);
   if (!decision) return undefined;
 
-  const { profile } = decision;
   logEvent("wangp.steps.resolved", {
     ...context,
     modelType: model.modelType,
@@ -1019,40 +1042,133 @@ export type ImageStepsChoice = {
   override?: { steps: number; migrated?: true };
 };
 
+/** The CFG an image job runs at, where it came from, and what is written. */
+export type ImageGuidanceDecision = {
+  /** Written to `guidance_scale`; undefined leaves WanGP's own value in place. */
+  sent?: number;
+  /** What the job runs at: the value sent, else WanGP's own. Undefined when the model has none. */
+  effective?: number;
+  source: "override" | "storyforge" | "recipe";
+  /** A stored CFG for a model that exposes no guidance, so not sent. */
+  ignoredOverride?: number;
+};
+
+/** StoryForge's own CFG for a model, where it has one (D3; Fibo matches WanGP). */
+function storyforgeGuidance(model: Pick<WangpModel, "modelType" | "metadata">): number | undefined {
+  const family = familyOfModel(model);
+  if (family === "fibo") return 5;
+  if (family === "fibo_turbo") return 1;
+  return isStandardQwen21Model({ modelType: model.modelType, baseModelType: model.metadata.baseModelType })
+    ? QWEN21_STANDARD_GUIDANCE
+    : undefined;
+}
+
 /**
- * The image step count the settings screen shows for a project, or undefined
- * when the model's schema cannot be read. Project-level LoRAs only: a scene's
- * own LoRA stack can change its count.
+ * Which Guidance (CFG) an image job runs at: the user's value for this model
+ * when the model exposes guidance, else StoryForge's own (standard Qwen 2.1 4,
+ * Fibo Dev 5, Fibo Edit Turbo 1), else WanGP's factory value, which is left in
+ * place rather than written. Shared by the render and the settings screen.
  */
-export async function projectImageSteps(
+export function previewImageGuidance(
+  model: Pick<WangpModel, "modelType" | "metadata">,
+  schema: WangpModelSchema,
+  overrides: { imageGuidanceByModel?: Record<string, number> },
+  profile: ImageModelProfile = imageModelProfile(schema, model),
+): ImageGuidanceDecision {
+  const stored = overrides.imageGuidanceByModel?.[model.modelType];
+  const usable = stored !== undefined && Number.isFinite(stored) && profile.guidance.exposed;
+  const wanted = usable ? stored : storyforgeGuidance(model);
+  // The same test buildSettingsManifest applies before it writes the field.
+  const writable = profile.guidance.exposed || "guidance_scale" in schema.defaultSettings;
+  const sent = wanted !== undefined && writable ? wanted : undefined;
+  const effective = sent ?? profile.recipe.guidance;
+  return {
+    ...(sent !== undefined ? { sent } : {}),
+    ...(effective !== undefined ? { effective } : {}),
+    source: usable ? "override" : sent !== undefined ? "storyforge" : "recipe",
+    ...(stored !== undefined && !usable ? { ignoredOverride: stored } : {}),
+  };
+}
+
+/** What the settings screen shows for a project's image CFG. */
+export type ImageGuidanceChoice = {
+  /** The model has a Guidance (CFG) setting; the screen offers the field only then. */
+  exposed: boolean;
+  /** The CFG the job runs at, when the model has one. */
+  value?: number;
+  source: ImageGuidanceDecision["source"];
+  /** What it would run at without the user's value: StoryForge's, else WanGP's. */
+  auto?: number;
+  autoSource: Exclude<ImageGuidanceDecision["source"], "override">;
+  /** WanGP's own value for the model. */
+  recipe?: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  allowed?: number[];
+  /** The user's stored value for this model, if any. */
+  override?: number;
+};
+
+/**
+ * The image step count and Guidance (CFG) the settings screen shows for a
+ * project, each undefined when the model's schema cannot be read. Project-level
+ * LoRAs only: a scene's own LoRA stack can change its count.
+ */
+export async function projectImageSettings(
   project: Pick<
     import("@/lib/schemas/project").Project,
-    "imageModel" | "imageSteps" | "imageStepsByModel" | "loras" | "resolutionPreset"
+    "imageModel" | "imageSteps" | "imageStepsByModel" | "imageGuidanceByModel" | "loras" | "resolutionPreset"
   >,
   model: WangpModel,
-): Promise<ImageStepsChoice | undefined> {
+): Promise<{ steps?: ImageStepsChoice; guidance?: ImageGuidanceChoice }> {
   let schema: WangpModelSchema;
   try {
     schema = await getWangpClient().getModelSchema(model.modelType);
   } catch {
-    return undefined;
+    return {};
   }
-  const decision = previewImageSteps(model, schema, project.loras?.image ?? [], project, project.resolutionPreset);
-  if (!decision) return undefined;
-  const { recipe } = decision.profile;
+  const profile = imageModelProfile(schema, model);
+  const decision = previewImageSteps(
+    model, schema, project.loras?.image ?? [], project, project.resolutionPreset, undefined, profile,
+  );
+  const guidance = previewImageGuidance(model, schema, project, profile);
+  const automatic = previewImageGuidance(model, schema, {}, profile);
+  const { recipe } = profile;
+  const bounds = profile.guidance;
+  const stored = project.imageGuidanceByModel?.[model.modelType];
   return {
-    value: decision.steps,
-    reason: decision.reason,
-    ...(recipe.trusted && recipe.steps !== undefined ? { recipe: recipe.steps } : {}),
-    ...(decision.lora ? { lora: decision.lora } : {}),
-    ...(decision.override
+    ...(decision
       ? {
-          override: {
-            steps: decision.override.steps,
-            ...(decision.override.migrated ? { migrated: true as const } : {}),
+          steps: {
+            value: decision.steps,
+            reason: decision.reason,
+            ...(recipe.trusted && recipe.steps !== undefined ? { recipe: recipe.steps } : {}),
+            ...(decision.lora ? { lora: decision.lora } : {}),
+            ...(decision.override
+              ? {
+                  override: {
+                    steps: decision.override.steps,
+                    ...(decision.override.migrated ? { migrated: true as const } : {}),
+                  },
+                }
+              : {}),
           },
         }
       : {}),
+    guidance: {
+      exposed: bounds.exposed,
+      ...(guidance.effective !== undefined ? { value: guidance.effective } : {}),
+      source: guidance.source,
+      ...(automatic.effective !== undefined ? { auto: automatic.effective } : {}),
+      autoSource: automatic.source === "storyforge" ? "storyforge" : "recipe",
+      ...(recipe.guidance !== undefined ? { recipe: recipe.guidance } : {}),
+      ...(bounds.min !== undefined ? { min: bounds.min } : {}),
+      ...(bounds.max !== undefined ? { max: bounds.max } : {}),
+      ...(bounds.step !== undefined ? { step: bounds.step } : {}),
+      ...(bounds.allowed?.length ? { allowed: bounds.allowed } : {}),
+      ...(stored !== undefined ? { override: stored } : {}),
+    },
   };
 }
 
@@ -1299,6 +1415,8 @@ export async function buildImageManifest(args: {
    * after any substitution — so a count set for one model never reaches another.
    */
   stepOverrides?: ImageStepSettings;
+  /** The project's per-model Guidance (CFG), resolved the same way. */
+  guidanceOverrides?: { imageGuidanceByModel?: Record<string, number> };
   /** Project aspect ratio and quality preset. */
   frame?: FrameOptions;
 }): Promise<WangpGenerationSettings> {
@@ -1335,6 +1453,7 @@ export async function buildImageManifest(args: {
   }
 
   const schema = await client.getModelSchema(model.modelType);
+  const profile = imageModelProfile(schema, model);
   const qwen21 = qwen21ImageOverrides({
     modelType: model.modelType, baseModelType: model.metadata.baseModelType,
   }, schema);
@@ -1389,10 +1508,18 @@ export async function buildImageManifest(args: {
   const prompt = fibo
     ? mapFiboDescription(args.prompt, (text) => withTriggerWords(`${text}${referenceDirective}`, loras))
     : withTriggerWords(`${fiboPromptText(args.prompt)}${referenceDirective}`, loras);
-  const routed = routeNegative(
+  // Guidance first: whether an exclusion reaches the render depends on the CFG
+  // the job actually runs at. Only a v2 definition can answer that; v1 keeps
+  // the family rules (SPEC-014 §8.3).
+  const guidance = previewImageGuidance(model, schema, args.guidanceOverrides ?? {}, profile);
+  const reach = profile.source === "definition"
+    ? negativeReach(profile, { guidance: guidance.effective })
+    : undefined;
+  const { path: negativePath, terms: negativeTerms, ...routed } = routeNegative(
     model, prompt, args.negativePrompt,
     { sceneId: args.sceneId, purpose: args.purpose },
     declaresNegativePrompt(schema),
+    reach,
   );
   const manifest = buildSettingsManifest(schema, {
     sceneId: args.sceneId,
@@ -1412,7 +1539,7 @@ export async function buildImageManifest(args: {
       modelType: model.modelType,
     }, family),
     seed: args.seed,
-    guidanceScale: fibo ? (family === "fibo_turbo" ? 1 : 5) : qwen21.guidanceScale,
+    guidanceScale: guidance.sent,
     sampleSolver: qwen21.sampleSolver,
     customSettings: qwen21.customSettings,
     steps: imageStepsFor(
@@ -1423,6 +1550,7 @@ export async function buildImageManifest(args: {
       args.frame?.resolutionPreset ?? "standard",
       args.steps,
       { sceneId: args.sceneId, purpose: args.purpose },
+      profile,
     ),
   });
   if (fibo) {
@@ -1439,15 +1567,24 @@ export async function buildImageManifest(args: {
     if ("spatial_upsampling" in manifest.settings) manifest.settings.spatial_upsampling = "";
     if ("remove_background_images_ref" in manifest.settings) manifest.settings.remove_background_images_ref = 0;
   }
-  if (qwen21.sampleSolver !== undefined) {
-    logEvent("wangp.image_settings.resolved", {
-      sceneId: args.sceneId,
-      modelType: model.modelType,
-      guidance: qwen21.guidanceScale,
-      sampler: qwen21.sampleSolver,
-      kvCache: qwen21.customSettings?.qwen21_kv_cache,
-    });
-  }
+  // Every image job, so the CFG and the fate of its exclusions are never a
+  // guess when a frame comes back wrong. No prompt text.
+  logEvent("wangp.image_settings.resolved", {
+    sceneId: args.sceneId,
+    purpose: args.purpose,
+    modelType: model.modelType,
+    guidance: guidance.effective ?? null,
+    guidanceSource: guidance.source,
+    guidanceActive: guidanceActive(profile, guidance.effective),
+    ...(guidance.ignoredOverride !== undefined ? { guidanceOverrideIgnored: guidance.ignoredOverride } : {}),
+    negativePath,
+    negativeTerms,
+    nag: profile.nag?.default ?? null,
+    ...(qwen21.sampleSolver !== undefined
+      ? { sampler: qwen21.sampleSolver, kvCache: qwen21.customSettings?.qwen21_kv_cache }
+      : {}),
+    profileSource: profile.source,
+  });
   if (args.validation) {
     const prompt = String(manifest.settings.prompt ?? "");
     manifest.promptWarnings = imagePromptWarnings(

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getProjectRecord } from "@/lib/services/project-service";
-import { getWangpStatus, previewModelChoice, projectImageSteps } from "@/lib/services/wangp-service";
+import { getWangpStatus, previewModelChoice, projectImageSettings } from "@/lib/services/wangp-service";
 import { sendsFrameReferences } from "@/lib/services/media-service";
 import { toErrorResponse } from "@/lib/http";
 
@@ -41,15 +41,15 @@ export async function GET(
         })
       : { image: null, video: null, pinMissing: { image: false, video: false } };
 
-    // The same decision the render makes, so "Auto · 16" is what runs.
-    const steps = choice.image ? await projectImageSteps(project, choice.image) : undefined;
+    // The same decisions the render makes, so "Auto · 16" and "Auto · 4" are what run.
+    const settings = choice.image ? await projectImageSettings(project, choice.image) : {};
 
     return NextResponse.json({
       status,
       refsNeededFor: { characters: characterRefs, carriedFrames },
       pinMissing: choice.pinMissing,
       image: choice.image
-        ? { modelType: choice.image.modelType, name: choice.image.name, ...(steps ? { steps } : {}) }
+        ? { modelType: choice.image.modelType, name: choice.image.name, ...settings }
         : null,
       video: choice.video
         ? { modelType: choice.video.modelType, name: choice.video.name }

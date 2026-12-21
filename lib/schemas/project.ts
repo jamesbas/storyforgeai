@@ -33,6 +33,16 @@ export const imageStepsForSchema = z.object({
 });
 
 /**
+ * A settings write for one model's Guidance (CFG): a number sets it, null
+ * removes it. 0–50 here; the model's own published range is checked against
+ * its schema when WanGP answers, and again at render.
+ */
+export const imageGuidanceForSchema = z.object({
+  modelType: z.string().min(1),
+  guidance: z.number().finite().min(0).max(50).nullable(),
+});
+
+/**
  * Where a concept image came from, which decides what it is allowed to do.
  *
  * A reference is aspiration: something from outside the project whose look we
@@ -129,6 +139,12 @@ export const projectSchema = z.object({
    * PATCH, and an out-of-range stored value is ignored at render.
    */
   imageStepsByModel: z.record(z.string(), z.number()).optional(),
+  /**
+   * Image Guidance (CFG) per WanGP model type, used only where the rendering
+   * model exposes guidance. Absent means StoryForge's value for that model, if
+   * it has one, else WanGP's own. Structural, like `imageStepsByModel`.
+   */
+  imageGuidanceByModel: z.record(z.string(), z.number()).optional(),
   /**
    * Video denoising steps. Absent means the count is derived from the model and
    * its LoRA stack — see `resolveSteps`.

@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.43** | 2026-12-21 | **Things you ask to keep out of a keyframe now reach every image model.** A negative prompt only does anything when a model runs with guidance on, and StoryForge decided from the model's family instead. On Qwen Image 2.1 Turbo and Z-Image Turbo, which run with guidance off, exclusions were sent as a negative prompt that changed nothing; they are now written into the prompt as what to show instead. FLUX.2 Klein Base and FLUX 3 Klein Base, which run with guidance on and act on a negative prompt strongly, now receive one instead of having it reworded into the prompt. On WanGP 21.33 this follows each model's own settings and the Guidance (CFG) the keyframe actually runs at. Standard Qwen Image 2.1 now uses CFG 4, Wan2GP's own recipe, instead of 5. A **Guidance (CFG)** box under **Denoising steps** sets CFG per model where the model has one, within the range it publishes, with **Reset to recommended**; raising it on a model that runs with guidance off also lets its negative prompt work. Every keyframe now logs its CFG and what became of its exclusions. Clips, and older WanGP versions, are handled as before. |
 | **3.42** | 2026-12-21 | **Image models run at their own step count, and a step count you set is remembered per model.** StoryForge used to raise any keyframe model that did not look accelerated by its name to at least 30 denoising steps (18 at Draft, 45 at High), because older WanGP versions reported their last-used settings instead of each model's recipe. WanGP 21.33 reports the recipe, so on it a keyframe now runs the model's own count at every quality: FLUX 3 Klein 16, FLUX.2 Klein 4, MiniMax H3 Image 6, Z-Image 8, Krea 2 RAW Edit 20, Qwen Image 2.1 40. Fast models no longer run extra steps that slowed them down and, on FLUX.2 Klein, made the picture worse; for keyframes, Quality now changes only the frame size. The **Image steps** box under **Denoising steps** names the model that will render, shows what *Auto* resolves to (for example `Auto · 16 (FLUX 3 Klein recipe)`) and remembers a number for that model only: Krea 2 Turbo at 12, switched to Qwen 2.1, renders at 40, and switching back gives 12 again. **Reset to recommended** clears it. **Default models & LoRAs** keeps step counts per model too, listed under **Remembered step counts**. A step count set before this release stays with the model the project was pinned to, shown as carried over. Clips, and WanGP versions older than 21.33, behave as before. |
 | **3.41** | 2026-12-20 | **Keyframes match their prompts more often.** A keyframe check on a freshly generated project found most frames off, and the causes were in how prompts were assembled. A repair step pasted the scene's whole action into a still, camera moves and a second shot size included, so close-ups rendered as wide shots. Long prompts ran past what Krea 2 reads (about 370 words) and lost their ending, often the headcount and the cast and wardrobe lines; the finished prompt is now trimmed to fit, keeping those, and a keyframe still too long is flagged **prompt_too_long**. Features described as missing ("a mask with no eye holes") rendered with that feature; agents now describe what is there, and where the model takes a negative prompt the absence moves there. An item a character keeps on throughout, such as a mask, is now carried into every frame they appear in. Agents are also told to name only what a tight shot can hold. Regenerate a project's keyframe prompts to get the new wording; the absence handling and the length flag apply at once. |
 | **3.40** | 2026-12-20 | **Fix every scene check finding in one step.** After a keyframe or prompt check, fixing meant opening each scene, previewing one fix, applying it, and repeating for every finding. **Fix issues across scenes**, under **Check selected scenes** on the Storyboard, lists every open finding grouped by scene: tick them (**Select all**, **Errors only**, or scene by scene) and press **Fix N issues and re-render**. Each fix is made as an applied **Preview fix** would be, without stopping to show it, and one that would add a new problem is left out. A frame whose prompt already asks for the right thing gets a new seed instead. Then the keyframes of every changed scene, and of any scene that opens on a changed end frame, are rendered again and checked again. It can be cancelled, and ends with a summary of what was fixed and why anything was not. |
 | **3.39** | 2026-12-19 | **Cancelling a keyframe run no longer leaves the GPU busy.** With **Check keyframes after they render** on, which it is by default for a project with approved concept requirements, cancelling a keyframe run still checked every scene it had already rendered: the vision model loaded and kept the GPU working for minutes after the cancel. On WanGP's engine it then held about 15 GB of graphics memory for another 20 minutes. Now a cancelled run checks nothing, cancelling during the checks or the re-renders of **Check and re-render once** stops them and puts back any frame not yet checked, and WanGP's engine is ended once a render's checks are done unless planning work still needs it. **Check keyframes** still runs them by hand. |
-| **3.38** | 2026-12-19 | **Each planning stage can have its own thinking budget on WanGP's engine.** One thinking setting applied to every call, and prompt writing, which makes two calls per scene, is where it costs most: at 4,096 tokens each prompt took about 30 seconds instead of 5 to 10. Under **Thinking (WanGP engine)** in **Settings, AI planning models**, **Story and storyboard thinking**, **Creative plans thinking** and **Prompt writing thinking** now set a budget per stage, Off or 1,024 to 8,192 tokens, or follow the setting above, so the story can think while prompts stay quick. Applies from the next call. |
 
 ---
 
@@ -112,7 +112,10 @@ recent updates are kept below — every release ever made is in
 - **Model-aware prompting** — prompts are written for the family that will render
   them (FLUX, Qwen, Krea, Wan, LTX, MiniMax H3 FL2VA/Ref2VA). Exclusions are routed at render time, so a
   model with no negative prompt gets them folded into the positive prompt instead
-  of silently discarding them.
+  of silently discarding them. On a current WanGP the routing follows the
+  Guidance (CFG) each keyframe runs at, so models that run with guidance off
+  (Qwen Image 2.1 Turbo, Z-Image Turbo) fold too, and guided ones such as FLUX.2
+  Klein Base get a real negative prompt. CFG can be set per model.
 - **Audience-aware directives** — the planning and prompt agents are told the
   project's audience rating and tone plainly, using the same wording the settings
   screen shows.
@@ -627,15 +630,18 @@ pinned on the project's Settings screen; with no pin, no family guidance is give
 because a prompt written for one model and rendered by another is worse than a
 neutral one.
 
-- **FLUX** has no negative prompt. Exclusions are written into the prompt as the
-  thing to render instead, with one short lighting clause.
+- **FLUX** prompts write exclusions as the thing to render instead, with one short
+  lighting clause. At render, the distilled checkpoints (FLUX.2 Klein, FLUX 3 Klein)
+  still take them that way; the Base checkpoints sample with guidance and also receive
+  them as a negative prompt, which they act on strongly.
 - **Qwen** is literal about structure: lettering is quoted exactly, and material
   detail is used only when it matters to the scene.
 - **Krea 2** is written as one natural-language description of the visible result:
   attributes tied to their subject, light by source and direction, quoted lettering,
   and no quality tags or weighting syntax. The project style follows the framing.
   Turbo ignores negative prompts, so its exclusions are folded in as the thing to
-  render instead; RAW and RAW Edit sample with guidance and receive theirs directly.
+  render instead; RAW and RAW Edit sample with guidance (CFG above 0) and receive
+  theirs directly.
   Krea reads about the first 507 tokens of a prompt sent without reference photos
   (roughly 370 words) and silently drops the rest, so Krea image prompts are held to
   350 words by default, whatever the other prompt length settings allow — set **Krea 2
@@ -719,7 +725,16 @@ it.
 Because the model is only known for certain at render time — a pin can be missing
 and fall through to the router — the exclusion is routed again on the way out. If
 the resolved model cannot use a negative prompt, its terms are folded into the
-positive prompt rather than dropped.
+positive prompt rather than dropped. On a WanGP that publishes its model
+definitions (Wan2GP 21.33), a keyframe's routing comes from the model's own
+settings and the Guidance (CFG) the job runs at: a negative prompt only acts with
+guidance on (CFG above 1, or above 0 on Krea 2) or NAG above 1. Measured: Qwen
+Image 2.1 Turbo (CFG 1) and Z-Image Turbo (guidance-free) render identically with
+and without a negative, so theirs are folded; FLUX.2 Klein Base at CFG 4 acts on
+one strongly, so it receives it. A CFG set per model under **Denoising steps**
+moves a model between the two. Clips, and keyframes on MCP v1, are routed by
+model family as before. Every keyframe logs its CFG, where it came from, and
+whether its exclusions were sent, folded or lost (`wangp.image_settings.resolved`).
 
 ### Negative prompts are term lists
 

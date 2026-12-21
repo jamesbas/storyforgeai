@@ -746,6 +746,7 @@ async function keyframeManifest(
     modelType: record.project.imageModel,
     seed: keyframeSeed(record.project.sceneSeeds?.[scene.id], purpose),
     stepOverrides: record.project,
+    guidanceOverrides: record.project,
     frame: frameOf(record.project),
     sourceImage: extraRefs[0],
     imageRefs: castRefs,

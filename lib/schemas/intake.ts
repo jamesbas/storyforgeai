@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { loraSelectionSetSchema, sceneLoraMapSchema } from "@/lib/schemas/lora";
 import { MAX_REFERENCE_IMAGES } from "@/lib/schemas/character";
-import { imageStepsForSchema } from "@/lib/schemas/project";
+import { imageGuidanceForSchema, imageStepsForSchema } from "@/lib/schemas/project";
 import { REFERENCE_COMPRESSION_LEVELS } from "@/lib/wangp/reference-compression";
 import {
   ASPECT_RATIOS,
@@ -146,6 +146,11 @@ export const updateProjectModelsSchema = z.object({
    * `steps: null` removes it. Undefined leaves every model's count alone.
    */
   imageStepsFor: imageStepsForSchema.optional(),
+  /**
+   * Image Guidance (CFG) for one model: `{ modelType, guidance }` sets it,
+   * `guidance: null` removes it. Undefined leaves every model's value alone.
+   */
+  imageGuidanceFor: imageGuidanceForSchema.optional(),
   /**
    * Legacy single image step count, kept for one release. A number is filed
    * under the pinned model (or kept for any model when nothing is pinned);

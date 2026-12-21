@@ -80,7 +80,7 @@ describe("Qwen Image 2.1 generation preset", () => {
       imageRefsLeadWithScene: true,
     });
     expect(manifest.settings).toMatchObject({
-      guidance_scale: 5, sample_solver: "default",
+      guidance_scale: 4, sample_solver: "default",
       custom_settings: { qwen21_kv_cache: "INT8", rgba: "Enabled", extra_setting: "kept" },
       image_guide: "C:\\frames\\carried.png",
       image_refs: ["C:\\photos\\person.png"],
@@ -97,10 +97,13 @@ describe("Qwen Image 2.1 generation preset", () => {
     expect(client.calls).toHaveLength(0);
   });
 
+  /** D3: WanGP's own recipe, written even over a different saved value. */
   it("uses the same preset for a text-only Qwen frame", async () => {
-    setWangpClient(new QwenClient());
+    const definition = schema();
+    definition.defaultSettings.guidance_scale = 1;
+    setWangpClient(new QwenClient(definition));
     const manifest = await buildImageManifest(args());
-    expect(manifest.settings.guidance_scale).toBe(5);
+    expect(manifest.settings.guidance_scale).toBe(4);
     expect(manifest.settings.sample_solver).toBe("default");
     expect(manifest.settings.custom_settings).toMatchObject({ qwen21_kv_cache: "INT8" });
   });
@@ -109,7 +112,7 @@ describe("Qwen Image 2.1 generation preset", () => {
     const definition = schema("custom_qwen");
     setWangpClient(new QwenClient(definition, "qwen_image_21_7B"));
     const manifest = await buildImageManifest(args("custom_qwen"));
-    expect(manifest.settings.guidance_scale).toBe(5);
+    expect(manifest.settings.guidance_scale).toBe(4);
     expect(manifest.settings.custom_settings).toMatchObject({ qwen21_kv_cache: "INT8" });
   });
 
@@ -160,11 +163,11 @@ describe("Qwen Image 2.1 generation preset", () => {
     await expect(buildImageManifest(args())).rejects.toThrow(/does not accept sampler 'default'/);
   });
 
-  it("fails explicitly when CFG 5 is outside the published range", async () => {
+  it("fails explicitly when CFG 4 is outside the published range", async () => {
     const definition = schema();
-    definition.fields.find((field) => field.name === "guidance_scale")!.max = 4;
+    definition.fields.find((field) => field.name === "guidance_scale")!.max = 3;
     setWangpClient(new QwenClient(definition));
-    await expect(buildImageManifest(args())).rejects.toThrow(/does not accept Guidance \(CFG\) 5/);
+    await expect(buildImageManifest(args())).rejects.toThrow(/does not accept Guidance \(CFG\) 4/);
   });
 
   it("does not silently accept malformed nested defaults", () => {

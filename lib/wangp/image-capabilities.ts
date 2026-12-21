@@ -204,6 +204,40 @@ export function guidanceActive(
   return value > profile.guidance.activeAbove;
 }
 
+/** Why a negative prompt would not reach the render, for the fold log. */
+export type NegativeFoldReason = "not_declared" | "model_ignores" | "guidance_off";
+
+/**
+ * Whether a negative prompt sent to this model reaches the render, and if not,
+ * why. It does only when the model takes the field, does not discard it, and
+ * either guidance is on at the CFG the job runs at, or NAG is above its
+ * neutral 1. Qwen 2.1 Turbo (CFG 1) and Z-Image Turbo (guidance-free) were
+ * measured pixel-identical with and without a negative, while FLUX.2 Klein
+ * Base at CFG 4 acted on one strongly.
+ *
+ * `guidance` is the value actually sent, else WanGP's own; undefined means the
+ * model has none. `nagScale` defaults to the model's own, which StoryForge
+ * never changes (D6).
+ */
+export function negativeReach(
+  profile: Pick<ImageModelProfile, "guidance" | "negative" | "nag">,
+  options: { guidance?: number; nagScale?: number },
+): { reaches: boolean; reason?: NegativeFoldReason } {
+  if (!profile.negative.declared) return { reaches: false, reason: "not_declared" };
+  if (profile.negative.ignored) return { reaches: false, reason: "model_ignores" };
+  if (guidanceActive(profile, options.guidance)) return { reaches: true };
+  const nag = profile.nag ? (options.nagScale ?? profile.nag.default) : undefined;
+  return nag !== undefined && nag > 1 ? { reaches: true } : { reaches: false, reason: "guidance_off" };
+}
+
+/** `negativeReach` as a yes or no. */
+export function negativeReaches(
+  profile: Pick<ImageModelProfile, "guidance" | "negative" | "nag">,
+  options: { guidance?: number; nagScale?: number },
+): boolean {
+  return negativeReach(profile, options).reaches;
+}
+
 /** Numeric dot segments only; anything else (missing, "dev", "1.30.0rc1") is untrusted. */
 function versionAtLeast(version: string | undefined, minimum: string): boolean {
   const parse = (value: string | undefined) =>

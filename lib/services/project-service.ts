@@ -88,6 +88,9 @@ import { NotFoundError, ValidationError } from "@/lib/errors";
 import { config } from "@/lib/config";
 import { inheritedGeneration } from "@/lib/services/generation-defaults-service";
 import { applyImageStepsPatch } from "@/lib/wangp/steps";
+import { guidanceRangeError } from "@/lib/wangp/settings";
+import { getWangpClient } from "@/lib/wangp/factory";
+import type { WangpModelSchema } from "@/lib/schemas/wangp";
 import { logEvent } from "@/lib/telemetry";
 
 /**
@@ -247,6 +250,39 @@ function retimeScenes(storyboard: StoryboardSnapshot, seconds: number): Storyboa
   };
 }
 
+/**
+ * One model's Guidance (CFG) write. A value is checked against what that model
+ * publishes when WanGP can be asked, so a model with no CFG setting, or a value
+ * outside its range, is refused while the user is still on the screen. With
+ * WanGP unreachable it is stored, and checked again at render.
+ */
+async function applyImageGuidancePatch(
+  current: Record<string, number> | undefined,
+  change: { modelType: string; guidance: number | null } | undefined,
+): Promise<Record<string, number> | undefined> {
+  if (!change) return current;
+  const next = { ...current };
+  if (change.guidance === null) {
+    delete next[change.modelType];
+  } else {
+    let schema: WangpModelSchema | undefined;
+    try {
+      schema = await getWangpClient().getModelSchema(change.modelType);
+    } catch {
+      schema = undefined;
+    }
+    if (schema) {
+      if (!schema.fields.some((field) => field.name === "guidance_scale")) {
+        throw new ValidationError(`Model ${change.modelType} has no Guidance (CFG) setting.`);
+      }
+      const outOfRange = guidanceRangeError(schema, change.guidance);
+      if (outOfRange) throw new ValidationError(outOfRange);
+    }
+    next[change.modelType] = change.guidance;
+  }
+  return Object.keys(next).length ? next : undefined;
+}
+
 export async function updateProjectModels(id: string, raw: unknown): Promise<ProjectRecord> {
   const patch = updateProjectModelsSchema.parse(raw);
   const record = await getProjectRecord(id);
@@ -297,6 +333,10 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       // the pin it was set for on every write, so changing the pin never hands
       // it to the new model.
       ...applyImageStepsPatch(record.project, patch, imageModel),
+      imageGuidanceByModel: await applyImageGuidancePatch(
+        record.project.imageGuidanceByModel,
+        patch.imageGuidanceFor,
+      ),
       videoSteps: resolveSteps(patch.videoSteps, record.project.videoSteps),
       // A profile belongs to the model it was listed for, so a new video pin
       // drops it unless this same patch chooses one.

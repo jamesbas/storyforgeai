@@ -12,7 +12,7 @@ import {
   buildVideoManifest,
   previewModelChoice,
 } from "@/lib/services/wangp-service";
-import { catalogueEntry, v2Schema, type FixtureModelType } from "@/tests/fixtures/wangp-image-models";
+import { catalogueEntry, FixtureWangpClient, v2Schema, type FixtureModelType } from "@/tests/fixtures/wangp-image-models";
 
 /**
  * What the settings screen promises "Automatic" will do.
@@ -215,5 +215,59 @@ describe("image steps on the settings screen", () => {
     const { project } = await getProjectRecord(id);
     expect(project.imageSteps).toBeUndefined();
     expect(project.imageStepsByModel).toBeUndefined();
+  });
+});
+
+describe("image CFG on the settings screen", () => {
+  const guidanceShown = async (projectId: string) => {
+    const response = await modelChoice(new Request("http://localhost/"), { params: Promise.resolve({ projectId }) });
+    return ((await response.json()) as { image: { guidance?: Record<string, unknown> } }).image.guidance;
+  };
+  const project = (imageModel: string) => createProject({
+    concept: "Two climbers wait out a storm in a bothy.",
+    requestedDurationSeconds: 40,
+    imageModel,
+  });
+
+  /** D3 and D5: StoryForge's 4 until the user sets one, for that model only. */
+  it("shows the CFG a keyframe runs at, and remembers a value per model", async () => {
+    setWangpClient(new FixtureWangpClient(["qwen_image_21_7B", "krea2_turbo"]));
+    const { id } = await project("qwen_image_21_7B");
+    expect(await guidanceShown(id)).toEqual({
+      exposed: true, value: 4, source: "storyforge", auto: 4, autoSource: "storyforge", recipe: 4,
+    });
+
+    await updateProjectModels(id, { imageGuidanceFor: { modelType: "qwen_image_21_7B", guidance: 5 } });
+    expect(await guidanceShown(id)).toMatchObject({ value: 5, source: "override", auto: 4, override: 5 });
+
+    // Krea 2 Turbo is guidance-free: no field to offer, and the Qwen value stays with Qwen.
+    await updateProjectModels(id, { imageModel: "krea2_turbo" });
+    expect(await guidanceShown(id)).toEqual({ exposed: false, source: "recipe", autoSource: "recipe" });
+
+    await updateProjectModels(id, { imageModel: "qwen_image_21_7B" });
+    expect(await guidanceShown(id)).toMatchObject({ value: 5, source: "override" });
+
+    await updateProjectModels(id, { imageGuidanceFor: { modelType: "qwen_image_21_7B", guidance: null } });
+    expect(await guidanceShown(id)).toMatchObject({ value: 4, source: "storyforge" });
+    expect((await getProjectRecord(id)).project.imageGuidanceByModel).toBeUndefined();
+  });
+
+  it("refuses a value the model cannot take while WanGP answers", async () => {
+    const bounded = (schema: WangpModelSchema): WangpModelSchema => ({
+      ...schema,
+      fields: schema.fields.map((field) => (field.name === "guidance_scale" ? { ...field, min: 1, max: 10 } : field)),
+    });
+    setWangpClient(new FixtureWangpClient(["flux2_klein_base_9b", "krea2_turbo"], undefined, bounded));
+    const { id } = await project("flux2_klein_base_9b");
+
+    await expect(updateProjectModels(id, { imageGuidanceFor: { modelType: "flux2_klein_base_9b", guidance: 12 } }))
+      .rejects.toThrow("flux2_klein_base_9b accepts Guidance (CFG) from 1 to 10; got 12.");
+    await expect(updateProjectModels(id, { imageGuidanceFor: { modelType: "krea2_turbo", guidance: 2 } }))
+      .rejects.toThrow("krea2_turbo has no Guidance (CFG) setting");
+    await expect(updateProjectModels(id, { imageGuidanceFor: { modelType: "flux2_klein_base_9b", guidance: 51 } }))
+      .rejects.toThrow();
+
+    await updateProjectModels(id, { imageGuidanceFor: { modelType: "flux2_klein_base_9b", guidance: 6 } });
+    expect((await getProjectRecord(id)).project.imageGuidanceByModel).toEqual({ flux2_klein_base_9b: 6 });
   });
 });

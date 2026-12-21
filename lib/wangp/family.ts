@@ -96,7 +96,12 @@ export function isFiboFamily(family: ModelFamily): boolean {
 }
 
 /**
- * Whether a negative prompt reaches the render at all.
+ * Whether a negative prompt reaches the render at all, by family.
+ *
+ * Since 3.43 this is the fallback: image jobs on a server that publishes WanGP's
+ * v2 model definition decide from that model's own flags and the CFG the job
+ * actually runs at (`negativeReach` in `image-capabilities.ts`). These family
+ * rules still decide every video job and every image job on MCP v1.
  *
  * FLUX is the documented exception: BFL's guidance is to describe the desired
  * alternative positively instead. Krea's hosted and open workflows do not

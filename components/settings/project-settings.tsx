@@ -28,7 +28,7 @@ import {
 import { familyOf, isMinimaxFamily, type ModelFamily } from "@/lib/wangp/family";
 import { isStandardQwen21Model } from "@/lib/wangp/qwen21";
 import { imageStepOverride, type ImageStepOverride } from "@/lib/wangp/steps";
-import type { ImageStepsChoice } from "@/lib/services/wangp-service";
+import type { ImageGuidanceChoice, ImageStepsChoice } from "@/lib/services/wangp-service";
 
 type ModelsResponse = { models: WangpModel[]; total: number; availabilityKnown: boolean };
 
@@ -46,7 +46,7 @@ type ModelChoice = {
   refsNeededFor?: { characters: boolean; carriedFrames: boolean };
   /** Pins WanGP has never heard of, as opposed to pins it overrode for a reason. */
   pinMissing?: { image: boolean; video: boolean };
-  image: { modelType: string; name: string; steps?: ImageStepsChoice } | null;
+  image: { modelType: string; name: string; steps?: ImageStepsChoice; guidance?: ImageGuidanceChoice } | null;
   video: { modelType: string; name: string } | null;
 };
 
@@ -163,6 +163,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       videoTier?: "fl2va" | "ref2va";
       imageSteps?: number | null;
       imageStepsFor?: { modelType: string; steps: number | null };
+      imageGuidanceFor?: { modelType: string; guidance: number | null };
       videoSteps?: number | null;
       videoAcceleratorProfile?: string | null;
       referenceCompression?: ReferenceCompression;
@@ -458,10 +459,10 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
         )}
         {standardQwen21 ? (
           <p className="text-xs text-slate-400" data-testid="qwen21-generation-preset">
-            Standard Qwen Image 2.1 uses INT8 KV Cache, Guidance (CFG) 5, and FlowMatch Euler
-            for keyframes and previews. These are sent explicitly rather than inherited from
-            Wan2GP&apos;s UI defaults. LoRAs are read from the qwen21 folder. The Turbo
-            checkpoint keeps its own guidance and sampler defaults.
+            Standard Qwen Image 2.1 uses INT8 KV Cache, Guidance (CFG) 4, and FlowMatch Euler
+            for keyframes and previews, unless you set a CFG value below. These are sent
+            explicitly rather than inherited from Wan2GP&apos;s UI defaults. LoRAs are read from
+            the qwen21 folder. The Turbo checkpoint keeps its own guidance and sampler defaults.
           </p>
         ) : null}
         {picker(
@@ -896,6 +897,11 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
               />
             </label>
           </div>
+          <ImageGuidanceField
+            image={choice?.image ?? null}
+            busy={busy}
+            onSave={(patch) => void save(patch)}
+          />
         </div>
 
         <VideoSpeedups
@@ -1149,6 +1155,87 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             Save wardrobe
           </button>
         </section>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Guidance (CFG) for the model that will render, offered only where that model
+ * has a CFG setting. Like the step count, a value is remembered for that model
+ * alone and bounded by what it publishes.
+ */
+function ImageGuidanceField({
+  image,
+  busy,
+  onSave,
+}: {
+  image: { modelType: string; name: string; guidance?: ImageGuidanceChoice } | null;
+  busy: boolean;
+  onSave: (patch: { imageGuidanceFor: { modelType: string; guidance: number | null } }) => void;
+}) {
+  const guidance = image?.guidance;
+  if (!image || !guidance?.exposed) return null;
+  const { modelType, name } = image;
+  const override = guidance.override;
+  const lowest = Math.max(0, guidance.min ?? 0);
+  const highest = Math.min(50, guidance.max ?? 50);
+  const accepts = (value: number) =>
+    Number.isFinite(value) && value >= lowest && value <= highest &&
+    (!guidance.allowed?.length || guidance.allowed.includes(value));
+  const autoLabel = guidance.auto === undefined
+    ? "auto"
+    : `Auto · ${guidance.auto} (${guidance.autoSource === "storyforge" ? "StoryForge setting" : `${name} recipe`})`;
+  const reset = () => onSave({ imageGuidanceFor: { modelType, guidance: null } });
+
+  return (
+    <div className="text-xs text-slate-400" data-testid="image-guidance">
+      <label>
+        <span className="block">Guidance (CFG) · {name}</span>
+        <input
+          key={`${modelType}:${override ?? ""}`}
+          type="number"
+          min={lowest}
+          max={highest}
+          step={guidance.step ?? "any"}
+          defaultValue={override ?? ""}
+          placeholder={override === undefined ? autoLabel : "auto"}
+          disabled={busy}
+          onBlur={(e) => {
+            const raw = e.target.value.trim();
+            if (raw === "") {
+              if (override !== undefined) reset();
+              return;
+            }
+            const next = Number(raw);
+            if (accepts(next) && next !== override) onSave({ imageGuidanceFor: { modelType, guidance: next } });
+          }}
+          className="mt-1 w-72 max-w-full rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent"
+        />
+      </label>
+      <span className="mt-1 block text-slate-500">
+        {[
+          guidance.allowed?.length
+            ? `Accepts ${guidance.allowed.join(", ")}.`
+            : guidance.min !== undefined || guidance.max !== undefined
+              ? `Accepts ${lowest} to ${highest}.`
+              : undefined,
+          "Higher follows the prompt, and any exclusions sent as a negative prompt, more strictly.",
+        ].filter(Boolean).join(" ")}
+      </span>
+      {override !== undefined ? (
+        <span className="mt-1 flex flex-wrap items-center gap-2 text-slate-500">
+          your setting for {name}
+          {guidance.auto !== undefined ? `; recommended is ${guidance.auto}` : ""}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={reset}
+            className="rounded border border-white/10 px-2 py-0.5 text-slate-300 hover:border-accent disabled:opacity-50"
+          >
+            Reset to recommended
+          </button>
+        </span>
       ) : null}
     </div>
   );
