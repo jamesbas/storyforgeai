@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   defaultResultsPath,
@@ -66,10 +66,15 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  if (args.promptFile && !existsSync(args.promptFile)) {
+    console.error(`Not found: ${args.promptFile}`);
+    return 1;
+  }
+  const prompt = args.promptFile ? readFileSync(args.promptFile, "utf8").trim() : undefined;
   const runs = expandTest(args.test, prompts, {
     seeds: args.seeds,
     models: args.models,
-    inputs: { carriedFrame: args.carried, characterPhoto: args.photo },
+    inputs: { carriedFrame: args.carried, characterPhoto: args.photo, prompt },
   });
   if (!runs.length) {
     console.error(`--model matched none of this test's models: ${testModels(args.test, prompts).join(", ")}.`);

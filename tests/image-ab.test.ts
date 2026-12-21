@@ -48,7 +48,7 @@ describe("the test registry", () => {
   it("expands every named test to the §8.6 run count", () => {
     const counts = Object.fromEntries(AB_TEST_NAMES.map((test) => [test, expandTest(test, prompts).length]));
     expect(counts).toEqual({
-      "negative-pairs": 11, steps: 9, "long-prompt": 10, bakeoff: 18, native: 4, reference: 5,
+      "negative-pairs": 11, steps: 9, "long-prompt": 10, bakeoff: 18, native: 4, reference: 5, handoff: 10,
     });
   });
 
@@ -140,6 +140,29 @@ describe("the test registry", () => {
       expect(run.settings).toMatchObject({ video_prompt_type: "KI", image_refs: ["C:/frames/carried.png", "C:/library/maya.png"] });
     }
     expect(runs.find((run) => run.model === "minimax_h3_image")!.settings.resolution).toBe("5472x3072");
+    expect(runs[0]!.settings.prompt).toBe(prompts.appendixA);
+    const edited = expandTest("reference", prompts, { inputs: { prompt: "Edit the supplied reference frame: x." } });
+    expect(edited.every((run) => run.settings.prompt === "Edit the supplied reference frame: x.")).toBe(true);
+  });
+
+  /** SPEC-014 Step 8: each model gets the carried frame the way StoryForge sends it. */
+  it("sends the hand-off as StoryForge would: Control Image where declared, KI otherwise, Native sizes", () => {
+    expect(missingInputs(expandTest("handoff", prompts))).toEqual(["--carried", "--photo", "--prompt-file"]);
+    const runs = expandTest("handoff", prompts, {
+      seeds: [777],
+      inputs: { carriedFrame: "C:/frames/carried.png", characterPhoto: "C:/library/maya.png", prompt: "Edit the supplied reference frame: x." },
+    });
+    expect(missingInputs(runs)).toEqual([]);
+    const by = (model: string) => runs.find((run) => run.model === model)!.settings;
+    expect(by("qwen_image_21_7B")).toMatchObject({
+      video_prompt_type: "IV", image_guide: "C:/frames/carried.png", image_refs: ["C:/library/maya.png"], resolution: "1280x720",
+    });
+    expect(by("flux2_klein_9b")).toMatchObject({ video_prompt_type: "IV", image_guide: "C:/frames/carried.png" });
+    expect(by("minimax_h3_image")).toMatchObject({
+      video_prompt_type: "KI", image_refs: ["C:/frames/carried.png", "C:/library/maya.png"], resolution: "5472x3072",
+    });
+    expect(by("flux3_klein_nvfp4")).toMatchObject({ video_prompt_type: "KI", resolution: "2048x1152" });
+    expect(by("krea2_turbo_edit")).not.toHaveProperty("image_guide");
   });
 
   it("puts a dependency's output first in image_refs, and refuses when it did not render", () => {
@@ -211,7 +234,7 @@ describe("the results row", () => {
 });
 
 describe("the command line", () => {
-  it("lists the six tests in --help", () => {
+  it("lists every test in --help", () => {
     const help = helpText(prompts);
     for (const test of AB_TEST_NAMES) expect(help).toMatch(new RegExp(`^  ${test}\\s+\\d+ runs`, "m"));
     expect(parseArgs(["--help"]).help).toBe(true);
@@ -222,6 +245,7 @@ describe("the command line", () => {
       .toEqual({
         test: "steps", models: ["z_image", "flux2_klein_9b"], seeds: [7], force: true, dryRun: false, help: false, out: "r.jsonl",
       });
+    expect(parseArgs(["handoff", "--prompt-file=scene2.txt"]).promptFile).toBe("scene2.txt");
     expect(() => parseArgs(["steps", "--seed", "x"])).toThrow(/whole numbers/);
     expect(() => parseArgs(["steps", "--bogus"])).toThrow(/Unknown option/);
   });

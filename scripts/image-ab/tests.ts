@@ -23,6 +23,7 @@ export const AB_TEST_NAMES = [
   "bakeoff",
   "native",
   "reference",
+  "handoff",
 ] as const;
 export type AbTestName = (typeof AB_TEST_NAMES)[number];
 
@@ -35,10 +36,12 @@ export type AbPrompts = {
   longDuckFirst: string;
 };
 
-/** Files the `reference` test edits from, supplied on the command line. */
+/** Files the `reference` and `handoff` tests edit from, supplied on the command line. */
 export type AbInputs = {
   carriedFrame?: string;
   characterPhoto?: string;
+  /** The text of `--prompt-file`: replaces Appendix A in `reference`, required by `handoff`. */
+  prompt?: string;
 };
 
 export type AbRun = {
@@ -59,6 +62,7 @@ export type AbRun = {
 /** Stands in for a `reference` input not given on the command line; never submitted. */
 export const MISSING_CARRIED_FRAME = "<--carried>";
 export const MISSING_CHARACTER_PHOTO = "<--photo>";
+export const MISSING_PROMPT_FILE = "<--prompt-file>";
 
 /** One dominant, unmistakable attribute for a negative to fight (`krea-negative-ab.ts`). */
 export const TOMATO_PROMPT =
@@ -127,6 +131,11 @@ function settingsFor(
     negative?: string;
     nag?: number;
     refs?: readonly string[];
+    /**
+     * A Control Image (`image_guide`): the frame to edit, with `refs` as the
+     * people. StoryForge's encoding for a model that declares one ("IV").
+     */
+    guide?: string;
   },
 ): Record<string, unknown> {
   const recipe: Recipe = RECIPES[model];
@@ -146,7 +155,8 @@ function settingsFor(
     image_prompt_type: "",
     // Explicit either way: FLUX.2 Klein's own default ("MV") would demand a
     // mask and a control image this harness never sends.
-    video_prompt_type: options.refs ? "KI" : "",
+    video_prompt_type: options.guide ? "IV" : options.refs ? "KI" : "",
+    ...(options.guide ? { image_guide: options.guide } : {}),
     ...(options.refs ? { image_refs: [...options.refs] } : {}),
   };
 }
@@ -274,8 +284,41 @@ function referenceArms(prompts: AbPrompts, inputs: AbInputs): Arm[] {
   // KI: the first reference is the main subject (the carried frame to edit),
   // the rest are people (the character photo) — StoryForge's own encoding.
   return sizes.map(([model, resolution]): Arm => ({
-    model, arm: "carried-plus-photo", variable: `KI edit of the carried frame plus one character photo, ${resolution}`,
-    settings: (seed) => settingsFor(model, { prompt: prompts.appendixA, seed, resolution, refs }),
+    model, arm: "carried-plus-photo",
+    variable: `KI edit of the carried frame plus one character photo, ${resolution}` +
+      (inputs.prompt === undefined ? "" : ", prompt from --prompt-file"),
+    settings: (seed) => settingsFor(model, { prompt: inputs.prompt ?? prompts.appendixA, seed, resolution, refs }),
+  }));
+}
+
+/**
+ * StoryForge's real hand-off (SPEC-014 Step 8): a carried frame whose person
+ * already matches the photo, edited by a stored "Edit the supplied reference
+ * frame …" prompt that moves pose and camera. Each model gets the frame the way
+ * StoryForge sends it — as the Control Image where the model declares one
+ * (Qwen 2.1, FLUX.2 Klein: report §10 row 21), otherwise as the first KI
+ * reference — at the size StoryForge renders it (Native where one exists).
+ */
+function handoffArms(inputs: AbInputs): Arm[] {
+  const carried = inputs.carriedFrame ?? MISSING_CARRIED_FRAME;
+  const photo = inputs.characterPhoto ?? MISSING_CHARACTER_PHOTO;
+  const prompt = inputs.prompt ?? MISSING_PROMPT_FILE;
+  const arms: [AbModel, string, "control" | "ki"][] = [
+    ["minimax_h3_image", H3_NATIVE, "ki"],
+    ["flux3_klein_nvfp4", "2048x1152", "ki"],
+    ["krea2_turbo_edit", HD, "ki"],
+    ["flux2_klein_9b", HD, "control"],
+    ["qwen_image_21_7B", HD, "control"],
+  ];
+  return arms.map(([model, resolution, path]): Arm => ({
+    model,
+    arm: "handoff",
+    variable: path === "control"
+      ? `carried frame as Control Image (IV) plus one photo, ${resolution}`
+      : `KI edit of the carried frame plus one photo, ${resolution}`,
+    settings: (seed) => settingsFor(model, path === "control"
+      ? { prompt, seed, resolution, guide: carried, refs: [photo] }
+      : { prompt, seed, resolution, refs: [carried, photo] }),
   }));
 }
 
@@ -306,9 +349,14 @@ export const AB_TESTS: Record<AbTestName, TestDefinition> = {
     arms: (prompts) => nativeArms(prompts),
   },
   reference: {
-    description: "Appendix A as a KI edit of a carried frame plus one character photo (--carried, --photo), on five models.",
+    description: "Appendix A (or --prompt-file) as a KI edit of a carried frame plus one character photo (--carried, --photo), on five models.",
     seeds: [777],
     arms: (prompts, inputs) => referenceArms(prompts, inputs),
+  },
+  handoff: {
+    description: "A stored end-frame edit prompt (--prompt-file) on its carried frame plus a matching photo, as StoryForge sends each model: H3 Image and FLUX 3 Klein at Native, Krea 2, FLUX.2 Klein, Qwen 2.1.",
+    seeds: [777, 2024],
+    arms: (_prompts, inputs) => handoffArms(inputs),
   },
 };
 

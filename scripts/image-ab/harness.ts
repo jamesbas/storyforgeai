@@ -9,6 +9,7 @@ import {
   expandTest,
   MISSING_CARRIED_FRAME,
   MISSING_CHARACTER_PHOTO,
+  MISSING_PROMPT_FILE,
   type AbPrompts,
   type AbRun,
   type AbTestName,
@@ -45,6 +46,7 @@ export type AbArgs = {
   out?: string;
   carried?: string;
   photo?: string;
+  promptFile?: string;
 };
 
 const list = (value: string | undefined) =>
@@ -53,7 +55,7 @@ const list = (value: string | undefined) =>
 /** `--flag value` and `--flag=value` alike; lists are comma-separated. */
 export function parseArgs(argv: readonly string[]): AbArgs {
   const args: AbArgs = { force: false, dryRun: false, help: false };
-  const valued = new Set(["model", "seed", "out", "carried", "photo"]);
+  const valued = new Set(["model", "seed", "out", "carried", "photo", "prompt-file"]);
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
     if (token === "-h") {
@@ -81,6 +83,7 @@ export function parseArgs(argv: readonly string[]): AbArgs {
         args.seeds = [...(args.seeds ?? []), ...seeds];
       } else if (name === "out") args.out = value;
       else if (name === "carried") args.carried = value;
+      else if (name === "prompt-file") args.promptFile = value;
       else args.photo = value;
     } else {
       throw new Error(`Unknown option --${name}. Run with --help.`);
@@ -102,7 +105,8 @@ export function helpText(prompts: AbPrompts): string {
     "Side-by-side image A/B tests on WanGP (SPEC-014 T1). Renders on the GPU.",
     "",
     "Usage: npm run image:ab -- <test> [--model a,b] [--seed n,m] [--out file.jsonl]",
-    "                          [--carried frame.png --photo person.png] [--dry-run] [--force]",
+    "                          [--carried frame.png --photo person.png] [--prompt-file prompt.txt]",
+    "                          [--dry-run] [--force]",
     "",
     "Tests:",
     ...tests,
@@ -111,8 +115,9 @@ export function helpText(prompts: AbPrompts): string {
     "  --model    only these models' runs (and any run one of them takes its reference from)",
     "  --seed     replace the test's seeds",
     "  --out      append results here instead of <STORYFORGE_DATA_DIR>/image-ab/results.jsonl",
-    "  --carried  reference test: the frame to edit (KI main reference)",
-    "  --photo    reference test: the character photo",
+    "  --carried  reference/handoff: the frame to edit",
+    "  --photo    reference/handoff: the character photo",
+    "  --prompt-file  reference: replaces Appendix A; handoff: the stored edit prompt (required)",
     "  --dry-run  print the runs and their settings; submit nothing",
     "  --force    start even though WANGP_OUTPUT_DIR changed in the last 3 minutes",
     "",
@@ -166,9 +171,10 @@ export function missingInputs(runs: readonly AbRun[]): string[] {
   const missing = new Set<string>();
   for (const run of runs) {
     const refs = run.settings.image_refs;
-    if (!Array.isArray(refs)) continue;
-    if (refs.includes(MISSING_CARRIED_FRAME)) missing.add("--carried");
-    if (refs.includes(MISSING_CHARACTER_PHOTO)) missing.add("--photo");
+    const given = [...(Array.isArray(refs) ? refs : []), run.settings.image_guide];
+    if (given.includes(MISSING_CARRIED_FRAME)) missing.add("--carried");
+    if (given.includes(MISSING_CHARACTER_PHOTO)) missing.add("--photo");
+    if (run.settings.prompt === MISSING_PROMPT_FILE) missing.add("--prompt-file");
   }
   return [...missing];
 }
