@@ -32,6 +32,7 @@
     "storyboard:health": "tsx --env-file-if-exists=.env.local scripts/storyboard-health.ts",
     "prompts:preview": "tsx --env-file-if-exists=.env.local scripts/prompt-preview.ts",
     "h3:ab": "tsx --env-file-if-exists=.env.local scripts/h3-format-ab.ts",
+    "image:ab": "tsx --env-file-if-exists=.env.local scripts/image-ab.ts",
     "docs:screenshots": "tsx scripts/screenshots.ts",
     "tasks:restart-sim": "tsx --env-file-if-exists=.env.local scripts/restart-sim.ts",
     "llm:probe": "tsx --env-file-if-exists=.env.local scripts/llm-probe.ts",

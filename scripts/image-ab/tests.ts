@@ -1,0 +1,357 @@
+import { QWEN21_STANDARD_GUIDANCE } from "@/lib/wangp/qwen21";
+
+/**
+ * The named image A/B tests (SPEC-014 T1), as a pure registry: test name →
+ * the runs it submits, each with hand-built WanGP settings.
+ *
+ * Hand-built on purpose. `buildImageManifest` would apply the very rules these
+ * tests exist to judge — step resolution, negative routing and folding, prompt
+ * ceilings, the FLUX 3 `#` guard — so every arm states its own settings and
+ * only the variable under test changes between arms. Fields an arm leaves out
+ * are filled by WanGP from the model's pristine factory settings (Wan2GP 21.33+),
+ * which is what "at its recipe" means here.
+ *
+ * Every run reproduces a row of the 2026-12-21 test log (image-current-state.md
+ * §10); the prompts are the exact ones those renders carried, recovered from
+ * the settings WanGP embeds in each output.
+ */
+
+export const AB_TEST_NAMES = [
+  "negative-pairs",
+  "steps",
+  "long-prompt",
+  "bakeoff",
+  "native",
+  "reference",
+] as const;
+export type AbTestName = (typeof AB_TEST_NAMES)[number];
+
+export type AbPrompts = {
+  /** Report Appendix A: the two-person bookshop scene, 359 words. */
+  appendixA: string;
+  /** Appendix A plus a paragraph of late shop details, with the duck sentence last (551 words). */
+  longDuckLast: string;
+  /** The same 551 words with the duck sentence right after the framing. */
+  longDuckFirst: string;
+};
+
+/** Files the `reference` test edits from, supplied on the command line. */
+export type AbInputs = {
+  carriedFrame?: string;
+  characterPhoto?: string;
+};
+
+export type AbRun = {
+  /** Unique within an expansion; how a run names the run whose output it uses. */
+  id: string;
+  test: AbTestName;
+  label: string;
+  model: string;
+  seed: number;
+  /** What this arm varies, in words, for the console and the JSONL. */
+  variable: string;
+  /** Complete WanGP settings, prompt included. */
+  settings: Record<string, unknown>;
+  /** Runs whose first output is put in `image_refs` ahead of anything already there. */
+  refsFrom?: string[];
+};
+
+/** Stands in for a `reference` input not given on the command line; never submitted. */
+export const MISSING_CARRIED_FRAME = "<--carried>";
+export const MISSING_CHARACTER_PHOTO = "<--photo>";
+
+/** One dominant, unmistakable attribute for a negative to fight (`krea-negative-ab.ts`). */
+export const TOMATO_PROMPT =
+  "a studio photograph of a single ripe tomato on a plain white background, soft even light";
+export const TOMATO_NEGATIVE = "red";
+
+type Recipe = {
+  steps: number;
+  /** Sent explicitly where the model has a CFG field; guidance-free models have none. */
+  guidance?: number;
+  /** What StoryForge sends besides, where it differs from the factory settings. */
+  extra?: Record<string, unknown>;
+};
+
+/**
+ * Each model's recipe as WanGP 21.33 reported it on 2026-12-21 (the live
+ * capture in `tests/fixtures/wangp-image-models.ts`). The runner compares these
+ * with what WanGP reports now and warns on drift; it never changes an arm.
+ */
+export const RECIPES = {
+  krea2_turbo_edit: { steps: 8 },
+  krea2_raw: { steps: 52, guidance: 3.5 },
+  qwen_image_21_turbo_7B: { steps: 8, guidance: 1 },
+  // StoryForge's standard Qwen 2.1 settings (lib/wangp/qwen21.ts): CFG 4,
+  // the default sampler and the INT8 KV cache.
+  qwen_image_21_7B: {
+    steps: 40,
+    guidance: QWEN21_STANDARD_GUIDANCE,
+    extra: { sample_solver: "default", custom_settings: { qwen21_kv_cache: "INT8" } },
+  },
+  flux3_klein_nvfp4: { steps: 16 },
+  flux2_klein_9b: { steps: 4 },
+  flux2_klein_base_9b: { steps: 30, guidance: 4 },
+  z_image: { steps: 8 },
+  minimax_h3_image: { steps: 6 },
+} satisfies Record<string, Recipe>;
+export type AbModel = keyof typeof RECIPES;
+
+/** The models of the 2026-12-21 bake-off (report §10, row 15), in its order. */
+export const BAKEOFF_MODELS: readonly AbModel[] = [
+  "krea2_turbo_edit",
+  "krea2_raw",
+  "qwen_image_21_turbo_7B",
+  "qwen_image_21_7B",
+  "flux3_klein_nvfp4",
+  "flux2_klein_9b",
+  "flux2_klein_base_9b",
+  "z_image",
+  "minimax_h3_image",
+];
+
+const SQUARE = "1024x1024";
+const HD = "1280x720";
+/** H3 Image's measured native 16:9 size (SPEC-014 §8.1). */
+const H3_NATIVE = "5472x3072";
+
+function settingsFor(
+  model: AbModel,
+  options: {
+    prompt: string;
+    seed: number;
+    resolution: string;
+    steps?: number;
+    guidance?: number;
+    /** Sent only when given, so "" is an explicit control and absent is the recipe. */
+    negative?: string;
+    nag?: number;
+    refs?: readonly string[];
+  },
+): Record<string, unknown> {
+  const recipe: Recipe = RECIPES[model];
+  const guidance = options.guidance ?? recipe.guidance;
+  return {
+    model_type: model,
+    prompt: options.prompt,
+    ...(options.negative === undefined ? {} : { negative_prompt: options.negative }),
+    resolution: options.resolution,
+    seed: options.seed,
+    num_inference_steps: options.steps ?? recipe.steps,
+    ...(guidance === undefined ? {} : { guidance_scale: guidance }),
+    ...(options.nag === undefined ? {} : { NAG_scale: options.nag }),
+    ...recipe.extra,
+    image_mode: 1,
+    batch_size: 1,
+    image_prompt_type: "",
+    // Explicit either way: FLUX.2 Klein's own default ("MV") would demand a
+    // mask and a control image this harness never sends.
+    video_prompt_type: options.refs ? "KI" : "",
+    ...(options.refs ? { image_refs: [...options.refs] } : {}),
+  };
+}
+
+type Arm = {
+  model: AbModel;
+  /** Short name of the arm, unique per model within a test. */
+  arm: string;
+  variable: string;
+  settings: (seed: number) => Record<string, unknown>;
+  refsFrom?: string[];
+};
+
+type TestDefinition = {
+  description: string;
+  seeds: readonly number[];
+  arms: (prompts: AbPrompts, inputs: AbInputs) => Arm[];
+};
+
+function negativePairs(): Arm[] {
+  const tomato = (model: AbModel, seed: number, extra: { negative: string; guidance?: number; nag?: number }) =>
+    settingsFor(model, { prompt: TOMATO_PROMPT, seed, resolution: SQUARE, ...extra });
+  return [
+    // Krea 2 Turbo is guidance-free: NAG is the only way a negative could act.
+    { model: "krea2_turbo_edit", arm: "control", variable: "no negative, NAG_scale 1",
+      settings: (seed) => tomato("krea2_turbo_edit", seed, { negative: "", nag: 1 }) },
+    ...[1, 1.25, 1.5].map((nag): Arm => ({
+      model: "krea2_turbo_edit", arm: `neg-nag-${nag}`, variable: `negative "red", NAG_scale ${nag}`,
+      settings: (seed) => tomato("krea2_turbo_edit", seed, { negative: TOMATO_NEGATIVE, nag }),
+    })),
+    { model: "qwen_image_21_turbo_7B", arm: "control-cfg-1", variable: "no negative, CFG 1",
+      settings: (seed) => tomato("qwen_image_21_turbo_7B", seed, { negative: "", guidance: 1 }) },
+    ...[1, 2].map((guidance): Arm => ({
+      model: "qwen_image_21_turbo_7B", arm: `neg-cfg-${guidance}`, variable: `negative "red", CFG ${guidance}`,
+      settings: (seed) => tomato("qwen_image_21_turbo_7B", seed, { negative: TOMATO_NEGATIVE, guidance }),
+    })),
+    // Z-Image has no CFG field at all: it runs guidance-free (CFG 0).
+    { model: "z_image", arm: "control", variable: "no negative, CFG 0 (no CFG field)",
+      settings: (seed) => tomato("z_image", seed, { negative: "" }) },
+    { model: "z_image", arm: "neg", variable: 'negative "red", CFG 0 (no CFG field)',
+      settings: (seed) => tomato("z_image", seed, { negative: TOMATO_NEGATIVE }) },
+    { model: "flux2_klein_base_9b", arm: "control-cfg-4", variable: "no negative, CFG 4",
+      settings: (seed) => tomato("flux2_klein_base_9b", seed, { negative: "", guidance: 4 }) },
+    { model: "flux2_klein_base_9b", arm: "neg-cfg-4", variable: 'negative "red", CFG 4',
+      settings: (seed) => tomato("flux2_klein_base_9b", seed, { negative: TOMATO_NEGATIVE, guidance: 4 }) },
+  ];
+}
+
+function stepArms(prompts: AbPrompts): Arm[] {
+  const counts: [AbModel, number[]][] = [
+    ["flux3_klein_nvfp4", [16, 30, 45]],
+    ["flux2_klein_9b", [4, 30]],
+    ["z_image", [8, 30]],
+    ["minimax_h3_image", [6, 30]],
+  ];
+  return counts.flatMap(([model, steps]) => steps.map((count): Arm => ({
+    model,
+    arm: `steps-${count}`,
+    variable: `${count} steps${count === RECIPES[model].steps ? " (recipe)" : ""}`,
+    settings: (seed) => settingsFor(model, { prompt: prompts.appendixA, seed, resolution: HD, steps: count }),
+  })));
+}
+
+function longPromptArms(prompts: AbPrompts): Arm[] {
+  const textOnly = (model: AbModel): Arm[] => [
+    { model, arm: "duck-first", variable: "551 words, duck sentence first (~token 25)",
+      settings: (seed) => settingsFor(model, { prompt: prompts.longDuckFirst, seed, resolution: HD }) },
+    { model, arm: "duck-last", variable: "551 words, duck sentence last (~token 678)",
+      settings: (seed) => settingsFor(model, { prompt: prompts.longDuckLast, seed, resolution: HD }) },
+  ];
+  // With a reference, Krea 2 reads past its ~507-token text window but follows
+  // the rest weakly: StoryForge's prompt_long_with_references (SPEC-014 M4).
+  // The reference is the text-only duck-last render, so any late detail that
+  // appears came from the text; the short prompt on the same reference is the
+  // control for that.
+  return [
+    ...textOnly("krea2_turbo_edit"),
+    { model: "krea2_turbo_edit", arm: "duck-last-ki", variable: "551 words, duck last, KI reference = the text-only duck-last render",
+      settings: (seed) => settingsFor("krea2_turbo_edit", { prompt: prompts.longDuckLast, seed, resolution: HD, refs: [] }),
+      refsFrom: ["krea2_turbo_edit/duck-last"] },
+    { model: "krea2_turbo_edit", arm: "short-ki", variable: "Appendix A (359 words), same KI reference (control)",
+      settings: (seed) => settingsFor("krea2_turbo_edit", { prompt: prompts.appendixA, seed, resolution: HD, refs: [] }),
+      refsFrom: ["krea2_turbo_edit/duck-last"] },
+    ...textOnly("z_image"),
+    ...textOnly("flux2_klein_9b"),
+    ...textOnly("minimax_h3_image"),
+  ];
+}
+
+function bakeoffArms(prompts: AbPrompts): Arm[] {
+  return BAKEOFF_MODELS.map((model): Arm => ({
+    model, arm: "recipe", variable: "model, at its recipe",
+    settings: (seed) => settingsFor(model, { prompt: prompts.appendixA, seed, resolution: HD }),
+  }));
+}
+
+function nativeArms(prompts: AbPrompts): Arm[] {
+  // Krea 2 and FLUX 3 have no measured native size yet (Q3); WanGP recommends
+  // at most 2048x2048 for Krea 2 and 4096x4096 for FLUX 3 Klein. Compare each
+  // with the same model's seed-777 bake-off render at 1280x720.
+  const sizes: [AbModel, string][] = [
+    ["minimax_h3_image", H3_NATIVE],
+    ["qwen_image_21_7B", "2752x1536"],
+    ["krea2_turbo_edit", "2048x1152"],
+    ["flux3_klein_nvfp4", "2048x1152"],
+  ];
+  return sizes.map(([model, resolution]): Arm => ({
+    model, arm: `native-${resolution}`, variable: `resolution ${resolution}`,
+    settings: (seed) => settingsFor(model, { prompt: prompts.appendixA, seed, resolution }),
+  }));
+}
+
+function referenceArms(prompts: AbPrompts, inputs: AbInputs): Arm[] {
+  const refs = [
+    inputs.carriedFrame ?? MISSING_CARRIED_FRAME,
+    inputs.characterPhoto ?? MISSING_CHARACTER_PHOTO,
+  ];
+  const sizes: [AbModel, string][] = [
+    ["qwen_image_21_7B", HD],
+    ["minimax_h3_image", H3_NATIVE],
+    ["krea2_turbo_edit", HD],
+    ["flux3_klein_nvfp4", HD],
+    ["flux2_klein_9b", HD],
+  ];
+  // KI: the first reference is the main subject (the carried frame to edit),
+  // the rest are people (the character photo) — StoryForge's own encoding.
+  return sizes.map(([model, resolution]): Arm => ({
+    model, arm: "carried-plus-photo", variable: `KI edit of the carried frame plus one character photo, ${resolution}`,
+    settings: (seed) => settingsFor(model, { prompt: prompts.appendixA, seed, resolution, refs }),
+  }));
+}
+
+export const AB_TESTS: Record<AbTestName, TestDefinition> = {
+  "negative-pairs": {
+    description: "Tomato, negative \"red\": Krea 2 Turbo NAG 1/1.25/1.5, Qwen 2.1 Turbo CFG 1/2, Z-Image, FLUX.2 Klein Base CFG 4. Does the negative act?",
+    seeds: [12345],
+    arms: () => negativePairs(),
+  },
+  steps: {
+    description: "Appendix A at recipe vs raised step counts: FLUX 3 Klein 16/30/45, FLUX.2 Klein 4/30, Z-Image 8/30, H3 Image 6/30.",
+    seeds: [777],
+    arms: (prompts) => stepArms(prompts),
+  },
+  "long-prompt": {
+    description: "551-word prompt with the duck sentence first vs last: Krea 2 (text-only, and KI on its own render), Z-Image, FLUX.2 Klein, H3 Image.",
+    seeds: [4242],
+    arms: (prompts) => longPromptArms(prompts),
+  },
+  bakeoff: {
+    description: "Appendix A on every bake-off model at its recipe, 1280x720.",
+    seeds: [777, 2024],
+    arms: (prompts) => bakeoffArms(prompts),
+  },
+  native: {
+    description: "Appendix A at native size: H3 Image 5472x3072, Qwen 2.1 2752x1536, Krea 2 and FLUX 3 Klein 2048x1152 (Q3).",
+    seeds: [777],
+    arms: (prompts) => nativeArms(prompts),
+  },
+  reference: {
+    description: "Appendix A as a KI edit of a carried frame plus one character photo (--carried, --photo), on five models.",
+    seeds: [777],
+    arms: (prompts, inputs) => referenceArms(prompts, inputs),
+  },
+};
+
+export function runId(test: AbTestName, model: string, arm: string, seed: number): string {
+  return `${test}/${model}/${arm}/s${seed}`;
+}
+
+/**
+ * Every run a test submits, in order.
+ *
+ * `seeds` replaces the test's own seeds; `models` keeps only those models'
+ * runs, plus any earlier run one of them takes its reference from.
+ */
+export function expandTest(
+  test: AbTestName,
+  prompts: AbPrompts,
+  options: { seeds?: readonly number[]; models?: readonly string[]; inputs?: AbInputs } = {},
+): AbRun[] {
+  const definition = AB_TESTS[test];
+  const seeds = options.seeds?.length ? options.seeds : definition.seeds;
+  const arms = definition.arms(prompts, options.inputs ?? {});
+  const all = seeds.flatMap((seed) => arms.map((arm): AbRun => ({
+    id: runId(test, arm.model, arm.arm, seed),
+    test,
+    label: `${arm.model} ${arm.arm} · seed ${seed}`,
+    model: arm.model,
+    seed,
+    variable: arm.variable,
+    settings: arm.settings(seed),
+    ...(arm.refsFrom
+      ? { refsFrom: arm.refsFrom.map((ref) => `${test}/${ref}/s${seed}`) }
+      : {}),
+  })));
+  if (!options.models?.length) return all;
+
+  const wanted = new Set(all.filter((run) => options.models!.includes(run.model)).map((run) => run.id));
+  for (const run of all) {
+    if (wanted.has(run.id)) for (const ref of run.refsFrom ?? []) wanted.add(ref);
+  }
+  return all.filter((run) => wanted.has(run.id));
+}
+
+/** Models a test uses, for `--help` and for a `--model` that matches none of them. */
+export function testModels(test: AbTestName, prompts: AbPrompts): string[] {
+  return [...new Set(AB_TESTS[test].arms(prompts, {}).map((arm) => arm.model))];
+}

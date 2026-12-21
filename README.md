@@ -285,6 +285,7 @@ The About page always shows which flags are currently enabled.
 | `npm run test:e2e` | Playwright E2E (boots its own dev server on 3100) |
 | `npm run smoke` | `tsx` full-pipeline smoke (create → storyboard → media → assemble) |
 | `npm run storyboard:health` | Report where a project's prompts came from — model, hybrid or fallback — and which scenes carry gate codes |
+| `npm run image:ab -- <test>` | Developer tool: render side-by-side image comparisons on WanGP (`negative-pairs`, `steps`, `long-prompt`, `bakeoff`, `native`, `reference`) with hand-built settings, appending timings to `<STORYFORGE_DATA_DIR>/image-ab/results.jsonl`. Uses the GPU; refuses to start within 3 minutes of another render. `--help` lists the tests, `--dry-run` shows the settings without rendering |
 | `npm run docs:screenshots` | Recapture the screenshots in this README and `docs/architecture.md` |
 | `npm run audit:prod` | Dependency audit, runtime only, fails on high/critical |
 | `npm run audit:all` | Dependency audit across the whole graph |

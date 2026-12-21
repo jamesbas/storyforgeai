@@ -1,0 +1,228 @@
+// @vitest-environment node
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  helpText,
+  loadPrompts,
+  missingInputs,
+  parseArgs,
+  renderGuard,
+  resultRow,
+  withResolvedRefs,
+} from "@/scripts/image-ab/harness";
+import {
+  AB_TEST_NAMES,
+  expandTest,
+  TOMATO_NEGATIVE,
+  TOMATO_PROMPT,
+} from "@/scripts/image-ab/tests";
+import { countWords } from "@/lib/agents/media-prompt-spec";
+
+/**
+ * SPEC-014 T1: the image A/B harness's pure parts. Nothing here talks to WanGP;
+ * the renders themselves are run by hand (report Step 6).
+ */
+
+const prompts = loadPrompts();
+const DUCK = "a large bright yellow rubber duck";
+
+describe("the fixture prompts", () => {
+  it("are the report's: Appendix A at 359 words, the long variants at 551", () => {
+    expect(countWords(prompts.appendixA)).toBe(359);
+    expect(countWords(prompts.longDuckLast)).toBe(551);
+    expect(countWords(prompts.longDuckFirst)).toBe(551);
+    expect(prompts.longDuckLast.startsWith(prompts.appendixA)).toBe(true);
+    expect(prompts.longDuckLast.indexOf(DUCK)).toBeGreaterThan(prompts.longDuckLast.length - 120);
+    expect(prompts.longDuckFirst.indexOf(DUCK)).toBeLessThan(200);
+  });
+
+  /** FLUX 3's encoder drops such lines, and the harness bypasses StoryForge's guard. */
+  it("have no line starting with #", () => {
+    for (const text of Object.values(prompts)) expect(text).not.toMatch(/^\s*#/m);
+  });
+});
+
+describe("the test registry", () => {
+  it("expands every named test to the §8.6 run count", () => {
+    const counts = Object.fromEntries(AB_TEST_NAMES.map((test) => [test, expandTest(test, prompts).length]));
+    expect(counts).toEqual({
+      "negative-pairs": 11, steps: 9, "long-prompt": 10, bakeoff: 18, native: 4, reference: 5,
+    });
+  });
+
+  it("builds negative-pairs from hand-set values, with nothing folded", () => {
+    const runs = expandTest("negative-pairs", prompts);
+    const arms = runs.map((run) => [
+      run.model, run.settings.negative_prompt, run.settings.guidance_scale ?? null, run.settings.NAG_scale ?? null,
+    ]);
+    expect(arms).toEqual([
+      ["krea2_turbo_edit", "", null, 1],
+      ["krea2_turbo_edit", TOMATO_NEGATIVE, null, 1],
+      ["krea2_turbo_edit", TOMATO_NEGATIVE, null, 1.25],
+      ["krea2_turbo_edit", TOMATO_NEGATIVE, null, 1.5],
+      ["qwen_image_21_turbo_7B", "", 1, null],
+      ["qwen_image_21_turbo_7B", TOMATO_NEGATIVE, 1, null],
+      ["qwen_image_21_turbo_7B", TOMATO_NEGATIVE, 2, null],
+      ["z_image", "", null, null],
+      ["z_image", TOMATO_NEGATIVE, null, null],
+      ["flux2_klein_base_9b", "", 4, null],
+      ["flux2_klein_base_9b", TOMATO_NEGATIVE, 4, null],
+    ]);
+    for (const run of runs) {
+      // The prompt is never touched: no positive clause folded in for any model.
+      expect(run.settings).toMatchObject({
+        prompt: TOMATO_PROMPT, resolution: "1024x1024", seed: 12345, video_prompt_type: "",
+      });
+      expect(run.settings).toHaveProperty("negative_prompt");
+      expect(run.settings.num_inference_steps).toBe(run.model === "flux2_klein_base_9b" ? 30 : 8);
+    }
+  });
+
+  it("sends standard Qwen 2.1 StoryForge's CFG 4, sampler and KV cache", () => {
+    const qwen = expandTest("bakeoff", prompts, { models: ["qwen_image_21_7B"] });
+    expect(qwen.map((run) => run.seed)).toEqual([777, 2024]);
+    expect(qwen[0]!.settings).toMatchObject({
+      num_inference_steps: 40, guidance_scale: 4, sample_solver: "default",
+      custom_settings: { qwen21_kv_cache: "INT8" }, resolution: "1280x720",
+    });
+  });
+
+  it("varies only the step count in the steps test", () => {
+    const flux3 = expandTest("steps", prompts, { models: ["flux3_klein_nvfp4"] });
+    expect(flux3.map((run) => run.settings.num_inference_steps)).toEqual([16, 30, 45]);
+    const { num_inference_steps: _a, ...first } = flux3[0]!.settings;
+    for (const run of flux3) {
+      const { num_inference_steps: _b, ...rest } = run.settings;
+      expect(rest).toEqual(first);
+    }
+  });
+
+  it("puts the Krea 2 and FLUX 3 arms in the native test (Q3)", () => {
+    expect(expandTest("native", prompts).map((run) => [run.model, run.settings.resolution])).toEqual([
+      ["minimax_h3_image", "5472x3072"],
+      ["qwen_image_21_7B", "2752x1536"],
+      ["krea2_turbo_edit", "2048x1152"],
+      ["flux3_klein_nvfp4", "2048x1152"],
+    ]);
+  });
+
+  it("references the text-only render in Krea's long-prompt KI arms, and keeps it under --model", () => {
+    const krea = expandTest("long-prompt", prompts, { models: ["krea2_turbo_edit"] });
+    const ids = krea.map((run) => run.id);
+    expect(ids).toEqual([
+      "long-prompt/krea2_turbo_edit/duck-first/s4242",
+      "long-prompt/krea2_turbo_edit/duck-last/s4242",
+      "long-prompt/krea2_turbo_edit/duck-last-ki/s4242",
+      "long-prompt/krea2_turbo_edit/short-ki/s4242",
+    ]);
+    for (const run of krea.filter((r) => r.refsFrom)) {
+      expect(run.refsFrom).toEqual(["long-prompt/krea2_turbo_edit/duck-last/s4242"]);
+      expect(ids.indexOf(run.refsFrom![0]!)).toBeLessThan(ids.indexOf(run.id));
+      expect(run.settings.video_prompt_type).toBe("KI");
+    }
+  });
+
+  it("replaces a test's seeds", () => {
+    const runs = expandTest("bakeoff", prompts, { seeds: [5] });
+    expect(runs).toHaveLength(9);
+    expect(new Set(runs.map((run) => run.settings.seed))).toEqual(new Set([5]));
+  });
+
+  it("asks for the reference test's two inputs, and uses them in KI order", () => {
+    expect(missingInputs(expandTest("reference", prompts))).toEqual(["--carried", "--photo"]);
+    const runs = expandTest("reference", prompts, {
+      inputs: { carriedFrame: "C:/frames/carried.png", characterPhoto: "C:/library/maya.png" },
+    });
+    expect(missingInputs(runs)).toEqual([]);
+    for (const run of runs) {
+      expect(run.settings).toMatchObject({ video_prompt_type: "KI", image_refs: ["C:/frames/carried.png", "C:/library/maya.png"] });
+    }
+    expect(runs.find((run) => run.model === "minimax_h3_image")!.settings.resolution).toBe("5472x3072");
+  });
+
+  it("puts a dependency's output first in image_refs, and refuses when it did not render", () => {
+    const [, , ki] = expandTest("long-prompt", prompts, { models: ["krea2_turbo_edit"] });
+    const outputs = new Map([["long-prompt/krea2_turbo_edit/duck-last/s4242", "C:/out/duck-last.jpg"]]);
+    expect(withResolvedRefs(ki!, outputs).image_refs).toEqual(["C:/out/duck-last.jpg"]);
+    expect(() => withResolvedRefs(ki!, new Map())).toThrow(/did not render/);
+  });
+});
+
+describe("the recent-render guard", () => {
+  let dir: string | undefined;
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  const outputAged = (seconds: number) => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "image-ab-guard-"));
+    const file = path.join(dir, "2026-12-21-10h35m52s_seed4242.jpg");
+    writeFileSync(file, "jpeg");
+    const when = (Date.now() - seconds * 1000) / 1000;
+    utimesSync(file, when, when);
+    return dir;
+  };
+
+  it("refuses a minute after a render", () => {
+    const result = renderGuard({ outputDir: outputAged(60), force: false });
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toMatch(/last 3 minutes.*--force/s);
+  });
+
+  it("allows four minutes after one", () => {
+    expect(renderGuard({ outputDir: outputAged(240), force: false })).toEqual({ ok: true });
+  });
+
+  it("is overridden by --force", () => {
+    expect(renderGuard({ outputDir: outputAged(60), force: true }).ok).toBe(true);
+  });
+
+  it("refuses when it cannot look", () => {
+    expect(renderGuard({ outputDir: undefined, force: false }).ok).toBe(false);
+    expect(renderGuard({ outputDir: path.join(os.tmpdir(), "image-ab-no-such-dir"), force: false }).ok).toBe(false);
+  });
+});
+
+describe("the results row", () => {
+  const [run] = expandTest("steps", prompts);
+  const startedAt = new Date("2026-12-21T10:40:39.000Z");
+
+  it("records the prompt as its hash and word count, never its text", () => {
+    const row = resultRow(run!, run!.settings, {
+      startedAt, seconds: 7.84, file: "C:/out/a.jpg", outputSize: "1280x720", firstOnModel: true,
+    });
+    expect(row).toMatchObject({
+      id: "steps/flux3_klein_nvfp4/steps-16/s777", test: "steps", model: "flux3_klein_nvfp4", seed: 777,
+      seconds: 7.8, file: "C:/out/a.jpg", outputSize: "1280x720", startedAt: "2026-12-21T10:40:39.000Z",
+      firstOnModel: true, settings: { num_inference_steps: 16, prompt: { words: 359 } },
+    });
+    expect((row.settings.prompt as { sha256: string }).sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(row)).not.toContain("bookshop");
+  });
+
+  it("records a failure with no time and no file", () => {
+    const row = resultRow(run!, run!.settings, { startedAt, error: "WanGP is already generating." });
+    expect(row).toMatchObject({ seconds: null, file: null, error: "WanGP is already generating." });
+    expect(JSON.stringify(row)).not.toContain("bookshop");
+  });
+});
+
+describe("the command line", () => {
+  it("lists the six tests in --help", () => {
+    const help = helpText(prompts);
+    for (const test of AB_TEST_NAMES) expect(help).toMatch(new RegExp(`^  ${test}\\s+\\d+ runs`, "m"));
+    expect(parseArgs(["--help"]).help).toBe(true);
+  });
+
+  it("reads options in either form", () => {
+    expect(parseArgs(["steps", "--model", "z_image,flux2_klein_9b", "--seed=7", "--force", "--out", "r.jsonl"]))
+      .toEqual({
+        test: "steps", models: ["z_image", "flux2_klein_9b"], seeds: [7], force: true, dryRun: false, help: false, out: "r.jsonl",
+      });
+    expect(() => parseArgs(["steps", "--seed", "x"])).toThrow(/whole numbers/);
+    expect(() => parseArgs(["steps", "--bogus"])).toThrow(/Unknown option/);
+  });
+});
