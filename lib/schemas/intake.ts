@@ -10,6 +10,7 @@ import {
   DIALOGUE_DEPTHS,
   GENERATION_MODES,
   KEYFRAME_CHECK_MODES,
+  KEYFRAME_RESOLUTION_PRESETS,
   MAX_AFTERMATH_SCENES,
   MAX_CLIMAX_CHARACTERS,
   MAX_CONCEPT_CHARACTERS,
@@ -166,9 +167,10 @@ export const updateProjectModelsSchema = z.object({
   /**
    * Frame quality. Editable because it is the usual draft-then-final dial:
    * rough out a storyboard cheaply, then re-render the keepers at high.
+   * Keyframes alone may choose `native` (SPEC-014 M5).
    */
-  resolutionPreset: z.enum(RESOLUTION_PRESETS).optional(),
-  /** Clip frame quality, when it should differ from the keyframes. */
+  resolutionPreset: z.enum(KEYFRAME_RESOLUTION_PRESETS).optional(),
+  /** Clip frame quality, when it should differ from the keyframes. Never `native`. */
   videoResolutionPreset: z.enum(RESOLUTION_PRESETS).optional(),
   /** Which MiniMax H3 variant clips render on. See `projectSchema.videoTier`. */
   videoTier: z.enum(["fl2va", "ref2va"]).optional(),

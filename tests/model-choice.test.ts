@@ -271,3 +271,32 @@ describe("image CFG on the settings screen", () => {
     expect((await getProjectRecord(id)).project.imageGuidanceByModel).toEqual({ flux2_klein_base_9b: 6 });
   });
 });
+
+/** SPEC-014 M5: what Native renders, shown before it is chosen (R6). */
+describe("the Native keyframe size on the settings screen", () => {
+  const nativeShown = async (projectId: string) => {
+    const response = await modelChoice(new Request("http://localhost/"), { params: Promise.resolve({ projectId }) });
+    return ((await response.json()) as { image: { native?: unknown } }).image.native;
+  };
+  const project = (imageModel: string, aspectRatio: Project["aspectRatio"] = "16:9") => createProject({
+    concept: "Two climbers wait out a storm in a bothy.",
+    requestedDurationSeconds: 40,
+    imageModel,
+    aspectRatio,
+  });
+
+  it("names the size and the measured text-only cost for the rendering model", async () => {
+    setWangpClient(new FixtureWangpClient(["minimax_h3_image", "qwen_image_21_turbo_7B", "krea2_turbo_edit"]));
+
+    const h3 = await project("minimax_h3_image");
+    expect(await nativeShown(h3.id)).toEqual({ size: "5472x3072", measured: { seconds: 40, gpu: "RTX 5070 Ti" } });
+
+    // Follows the project's shape, and a model with sizes but no timing has no cost.
+    const turbo = await project("qwen_image_21_turbo_7B", "9:16");
+    expect(await nativeShown(turbo.id)).toEqual({ size: "1536x2752" });
+
+    // No known size: the screen says Native renders at High.
+    const krea = await project("krea2_turbo_edit");
+    expect(await nativeShown(krea.id)).toBeNull();
+  });
+});

@@ -5,7 +5,7 @@ import type { SceneAttempt } from "@/lib/schemas/generation";
 import { repository } from "@/lib/db/store";
 import { getProjectRecord } from "@/lib/services/project-service";
 import { buildImageManifest, buildVideoManifest, imageModelEditsSourceFrames, runToCompletion } from "@/lib/services/wangp-service";
-import type { CastReference, FrameOptions } from "@/lib/services/wangp-service";
+import type { CastReference, FrameOptions, VideoFrameOptions } from "@/lib/services/wangp-service";
 import type { WangpGenerationSettings } from "@/lib/schemas/wangp";
 import type { SeamBreak } from "@/lib/media/seam";
 import { resolveSceneLoras } from "@/lib/services/lora-service";
@@ -104,14 +104,20 @@ function peopleInFrame(
 }
 
 /** Frame shape and quality, which together decide the render resolution. */
+function frameOf(project: ProjectRecord["project"], kind?: "image"): FrameOptions;
+function frameOf(project: ProjectRecord["project"], kind: "video"): VideoFrameOptions;
 function frameOf(project: ProjectRecord["project"], kind: "image" | "video" = "image"): FrameOptions {
-  return {
-    aspectRatio: project.aspectRatio,
-    resolutionPreset:
-      kind === "video"
-        ? (project.videoResolutionPreset ?? project.resolutionPreset)
-        : project.resolutionPreset,
-  };
+  if (kind === "image") {
+    return { aspectRatio: project.aspectRatio, resolutionPreset: project.resolutionPreset };
+  }
+  const preset = project.videoResolutionPreset ?? project.resolutionPreset;
+  // Clips never render at Native (SPEC-014 M5). Choosing it stores a clip
+  // preset, so this is reached only by a record written some other way.
+  if (preset === "native") {
+    logEvent("wangp.resolution.native_video", { projectId: project.id, preset: "high" });
+    return { aspectRatio: project.aspectRatio, resolutionPreset: "high" };
+  }
+  return { aspectRatio: project.aspectRatio, resolutionPreset: preset };
 }
 
 /** Refuse rather than silently render past what the project asked for. */

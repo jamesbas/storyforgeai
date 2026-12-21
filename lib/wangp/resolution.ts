@@ -1,6 +1,7 @@
-import type { AspectRatio, ResolutionPreset } from "@/lib/types";
+import type { AspectRatio, KeyframeResolutionPreset, ResolutionPreset } from "@/lib/types";
 import type { ModelFamily } from "@/lib/wangp/family";
 import { isFiboFamily, isMinimaxFamily } from "@/lib/wangp/family";
+import type { NativeAspect } from "@/lib/wangp/image-capabilities";
 
 /**
  * The frame size a job should render at.
@@ -20,8 +21,27 @@ const SIZES: Record<Exclude<AspectRatio, "custom">, Record<ResolutionPreset, str
   "1:1": { draft: "512x512", standard: "768x768", high: "1024x1024" },
 };
 
-/** How much the preset scales the configured step floor. */
-const STEP_SCALE: Record<ResolutionPreset, number> = { draft: 0.6, standard: 1, high: 1.5 };
+/**
+ * How much the preset scales the configured step floor. `native` only reaches
+ * it without a trusted recipe (MCP v1, a server before 1.30.0), where Native
+ * renders at the High size and so takes High's scale.
+ */
+const STEP_SCALE: Record<KeyframeResolutionPreset, number> = {
+  draft: 0.6, standard: 1, high: 1.5, native: 1.5,
+};
+
+/**
+ * The table size for an aspect and preset. Native is the model's own size
+ * when one is known for this aspect (SPEC-014 M5), and High otherwise (Q3).
+ */
+function tableSize(
+  aspectRatio: Exclude<AspectRatio, "custom">,
+  preset: KeyframeResolutionPreset,
+  native: Partial<Record<NativeAspect, string>> | undefined,
+): string {
+  if (preset === "native") return native?.[aspectRatio] ?? SIZES[aspectRatio].high;
+  return SIZES[aspectRatio][preset];
+}
 
 function parse(size: string): { width: number; height: number } | undefined {
   const match = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(size.trim());
@@ -61,14 +81,18 @@ function alignToBlock(size: string, block: number): string {
  */
 export function resolveResolution(args: {
   aspectRatio: AspectRatio;
-  preset: ResolutionPreset;
+  preset: KeyframeResolutionPreset;
   /** Used verbatim for the `custom` aspect ratio, which we cannot infer. */
   fallback: string;
   allowed?: readonly string[];
   family?: ModelFamily;
+  /** The rendering model's native sizes (`profile.native.sizes`), read only at `native`. */
+  native?: Partial<Record<NativeAspect, string>>;
 }): string {
   let target =
-    args.aspectRatio === "custom" ? args.fallback : SIZES[args.aspectRatio][args.preset];
+    args.aspectRatio === "custom"
+      ? args.fallback
+      : tableSize(args.aspectRatio, args.preset, args.native);
   if (args.family && isFiboFamily(args.family)) {
     const sizes = { "16:9": "1424x800", "9:16": "800x1424", "1:1": "1024x1024" };
     if (args.aspectRatio !== "custom") target = sizes[args.aspectRatio];
@@ -122,7 +146,7 @@ export function resolveResolution(args: {
  * recipe (MCP v1, or a server older than 1.30.0): with one, the recipe is the
  * count at every preset and quality changes the frame size alone (SPEC-014 D2).
  */
-export function stepFloorFor(preset: ResolutionPreset, floor: number): number {
+export function stepFloorFor(preset: KeyframeResolutionPreset, floor: number): number {
   return Math.max(1, Math.round(floor * STEP_SCALE[preset]));
 }
 

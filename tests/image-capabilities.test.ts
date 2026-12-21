@@ -102,7 +102,7 @@ describe("imageModelProfile from a v2 definition", () => {
     });
   });
 
-  it("carries the measured native sizes for H3 Image and Qwen 2.1 only", () => {
+  it("carries the measured native sizes for H3 Image, Qwen 2.1 and FLUX 3 Klein only", () => {
     expect(profileOf("minimax_h3_image").native).toEqual({
       sizes: { "16:9": "5472x3072", "9:16": "3072x5472", "1:1": "4096x4096" },
       minCanvasPixels: 2048 * 2048,
@@ -113,8 +113,17 @@ describe("imageModelProfile from a v2 definition", () => {
     expect(profileOf("qwen_image_21_turbo_7B").native).toEqual({
       sizes: { "16:9": "2752x1536", "9:16": "1536x2752", "1:1": "2048x2048" },
     });
+    // Step 6 (Q3): 16:9 and 9:16 only, so a square project stays at High;
+    // timed on the NVFP4 checkpoint alone.
+    expect(profileOf("flux3_klein_nvfp4").native).toEqual({
+      sizes: { "16:9": "2048x1152", "9:16": "1152x2048" },
+      measured: { seconds: 13.9, gpu: "RTX 5070 Ti" },
+    });
+    expect(profileOf("flux3_klein_base").native).toEqual({
+      sizes: { "16:9": "2048x1152", "9:16": "1152x2048" },
+    });
+    // Krea 2's gain at 2048×1152 was within noise: it stays at High.
     expect(profileOf("krea2_turbo_edit").native).toBeUndefined();
-    expect(profileOf("flux3_klein_nvfp4").native).toBeUndefined();
   });
 });
 

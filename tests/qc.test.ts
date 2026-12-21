@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import { writeFile, rm } from "node:fs/promises";
+import { TINY_PNG } from "@/tests/fixtures/images";
 import type { ZodType, ZodTypeDef } from "zod";
 import { evaluateQc, loadQcImages } from "@/lib/agents/qc-agent";
 import type { GenerateOptions, PlanningProvider } from "@/lib/agents/llm/provider";
@@ -77,7 +78,7 @@ describe("what the QC agent is actually shown", () => {
   /** A real file on disk, since the agent reads and encodes it. */
   async function frame() {
     const file = path.join(os.tmpdir(), `qc-${Date.now()}-${Math.random()}.png`);
-    await writeFile(file, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    await writeFile(file, TINY_PNG);
     return file;
   }
 
@@ -192,7 +193,7 @@ describe("reading keyframes for a vision model", () => {
 
   it("encodes a readable frame as a data URL", async () => {
     const file = path.join(os.tmpdir(), `qc-${Date.now()}.png`);
-    await writeFile(file, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    await writeFile(file, TINY_PNG);
     try {
       const [url] = await loadQcImages([file]);
       expect(url).toMatch(/^data:image\/png;base64,/);

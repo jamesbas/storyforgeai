@@ -353,6 +353,8 @@ export const RESOLUTION_DOCS: Readonly<Record<string, string>> = {
     "Balanced quality and render time — 1280×720 at 16:9. The default for review cuts.",
   high:
     "Largest frame — 1920×1088 at 16:9; clips also run more automatic steps. Slowest and most VRAM-hungry; use for final renders only.",
+  native:
+    "Keyframes only — the image model's own best size. At 16:9: 5472×3072 (about 16 MP) on MiniMax H3 Image, 2752×1536 on Qwen Image 2.1, 2048×1152 on FLUX 3 Klein. A model, or an aspect ratio, with no known native size renders at High. Checks, thumbnails and clips use smaller copies; clips keep their own quality.",
 };
 
 export const CREATIVE_MODE_DOCS: Readonly<Record<string, string>> = {

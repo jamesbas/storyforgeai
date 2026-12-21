@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import sharp from "sharp";
+import { LARGE_IMAGE_LONG_SIDE, PREVIEW_LONG_SIDE } from "@/lib/media/derivatives";
 import { logEvent } from "@/lib/telemetry";
 
 /**
@@ -9,8 +11,8 @@ import { logEvent } from "@/lib/telemetry";
  * uploaded references, and two callers should not each own a base64 encoder with
  * its own idea of the size limit.
  *
- * Skip-on-error throughout. A file this host cannot read is a missing input, not
- * a failure of whatever was going to look at it.
+ * Skip-on-error throughout. A file this host cannot read or decode is a missing
+ * input, not a failure of whatever was going to look at it.
  */
 
 /** Formats a vision model accepts. WanGP writes png and jpeg. */
@@ -23,9 +25,10 @@ const MIME: Readonly<Record<string, string>> = {
 };
 
 /**
- * The largest image worth sending. A local vision model turns pixels into
- * tokens, and a full 1920x1088 frame can cost more prompt budget than the whole
- * scene card — for a judgement a smaller copy supports just as well.
+ * Past this an image is shrunk rather than sent. A local vision model turns
+ * pixels into tokens, and a full 1920x1088 frame can cost more prompt budget
+ * than the whole scene card — for a judgement a smaller copy supports just as
+ * well.
  */
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 
@@ -37,6 +40,55 @@ const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
  * name every remaining image as its neighbour.
  */
 export type LoadedImage = { path: string; url: string };
+
+/**
+ * The data URL for one image, or null when it cannot be decoded.
+ *
+ * An image within every non-Native preset (long side ≤ 2048 px, ≤ 6 MB) is
+ * sent byte for byte, exactly as before (SPEC-014 Q5). A larger one — a Native
+ * keyframe, a big concept upload — is sent as an in-memory JPEG at 1536 px on
+ * the long side instead of being skipped.
+ */
+async function encode(
+  bytes: Buffer,
+  mime: string,
+  purpose: string,
+  label: string,
+): Promise<string | null> {
+  let width: number | undefined;
+  let height: number | undefined;
+  try {
+    ({ width, height } = await sharp(bytes).metadata());
+  } catch {
+    // Unset dimensions are treated the same way below.
+  }
+  if (!width || !height) {
+    logEvent("image.skipped", { purpose, path: label, reason: "undecodable", bytes: bytes.byteLength });
+    return null;
+  }
+  if (Math.max(width, height) <= LARGE_IMAGE_LONG_SIDE && bytes.byteLength <= MAX_IMAGE_BYTES) {
+    return `data:${mime};base64,${bytes.toString("base64")}`;
+  }
+  try {
+    const { data, info } = await sharp(bytes)
+      .rotate()
+      .resize({ width: PREVIEW_LONG_SIDE, height: PREVIEW_LONG_SIDE, fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 90 })
+      .toBuffer({ resolveWithObject: true });
+    logEvent("image.downscaled", {
+      purpose,
+      path: label,
+      fromPx: `${width}x${height}`,
+      toPx: `${info.width}x${info.height}`,
+      bytes: data.byteLength,
+    });
+    return `data:image/jpeg;base64,${data.toString("base64")}`;
+  } catch {
+    logEvent("image.skipped", { purpose, path: label, reason: "undecodable", bytes: bytes.byteLength });
+    return null;
+  }
+}
 
 export async function loadImagesAsDataUrls(
   paths: readonly (string | undefined)[],
@@ -50,16 +102,15 @@ export async function loadImagesAsDataUrls(
       logEvent("image.skipped", { purpose, path: file, reason: "unsupported_format" });
       continue;
     }
+    let bytes: Buffer;
     try {
-      const bytes = await readFile(file);
-      if (bytes.byteLength > MAX_IMAGE_BYTES) {
-        logEvent("image.skipped", { purpose, path: file, reason: "too_large", bytes: bytes.byteLength });
-        continue;
-      }
-      urls.push({ path: file, url: `data:${mime};base64,${bytes.toString("base64")}` });
+      bytes = await readFile(file);
     } catch {
       logEvent("image.skipped", { purpose, path: file, reason: "unreadable" });
+      continue;
     }
+    const url = await encode(bytes, mime, purpose, file);
+    if (url) urls.push({ path: file, url });
   }
   return urls;
 }
@@ -88,16 +139,15 @@ export async function uploadsAsDataUrls(
       logEvent("image.skipped", { purpose, path: file.name, reason: "unsupported_format" });
       continue;
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      logEvent("image.skipped", { purpose, path: file.name, reason: "too_large", bytes: file.size });
-      continue;
-    }
+    let bytes: Buffer;
     try {
-      const bytes = Buffer.from(await file.arrayBuffer());
-      urls.push(`data:${mime};base64,${bytes.toString("base64")}`);
+      bytes = Buffer.from(await file.arrayBuffer());
     } catch {
       logEvent("image.skipped", { purpose, path: file.name, reason: "unreadable" });
+      continue;
     }
+    const url = await encode(bytes, mime, purpose, file.name);
+    if (url) urls.push(url);
   }
   return urls;
 }

@@ -10,6 +10,9 @@ import {
 import { conceptVisualsPayload } from "@/lib/agents/concept-visuals";
 import { variantExplorerAgent } from "@/lib/agents/canvas-agents";
 import { uploadsAsDataUrls } from "@/lib/media/data-url";
+import { randomBytes } from "node:crypto";
+import sharp from "sharp";
+import { tinyPngBytes } from "@/tests/fixtures/images";
 import { conceptVisualsSchema } from "@/lib/schemas/agents";
 import type { PlanningProvider, GenerateOptions } from "@/lib/agents/llm/provider";
 import type { EnhanceConceptInput } from "@/lib/schemas/intake";
@@ -265,8 +268,7 @@ describe("the Variant Explorer reading reference images", () => {
  */
 describe("encoding an upload that never reaches disk", () => {
   /** jsdom's File lacks arrayBuffer(); the encoder needs only these three. */
-  function upload(type: string, size = 4, name = "a.png"): File {
-    const bytes = new Uint8Array(size);
+  function upload(type: string, bytes: Uint8Array = tinyPngBytes(), name = "a.png"): File {
     return {
       name,
       type,
@@ -286,10 +288,27 @@ describe("encoding an upload that never reaches disk", () => {
     expect(await uploadsAsDataUrls([upload("text/html")], "test")).toEqual([]);
   });
 
-  /** A local vision model turns pixels into tokens; an oversized frame can cost
-   * more prompt budget than the answer is worth. */
-  it("skips an image past the size cap", async () => {
-    expect(await uploadsAsDataUrls([upload("image/png", 7 * 1024 * 1024)], "test")).toEqual([]);
+  /**
+   * A local vision model turns pixels into tokens, so a file past 6 MB is sent
+   * as a smaller JPEG — no longer skipped, which silently dropped the 6–8 MB
+   * uploads the concept form accepts (SPEC-014 M5).
+   */
+  it("sends a 7 MB upload downscaled rather than skipping it", async () => {
+    const side = 1600;
+    const noise = await sharp(randomBytes(side * side * 3), { raw: { width: side, height: side, channels: 3 } })
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+    expect(noise.byteLength).toBeGreaterThan(7 * 1024 * 1024);
+
+    const urls = await uploadsAsDataUrls([upload("image/png", new Uint8Array(noise))], "test");
+
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toMatch(/^data:image\/jpeg;base64,/);
+    expect(Buffer.from(urls[0]!.split(",")[1]!, "base64").byteLength).toBeLessThan(6 * 1024 * 1024);
+  });
+
+  it("skips an upload it cannot decode", async () => {
+    expect(await uploadsAsDataUrls([upload("image/png", new Uint8Array([1, 2, 3, 4]))], "test")).toEqual([]);
   });
 
   it("skips the bad one and keeps the rest", async () => {

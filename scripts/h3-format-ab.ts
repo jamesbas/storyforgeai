@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import type { KeyframeResolutionPreset, ResolutionPreset } from "@/lib/types";
 
 /**
  * The rollout gate for `H3_NATIVE_PROMPT_FORMAT`.
@@ -33,6 +34,9 @@ const MODEL = process.env.H3_AB_MODEL ?? "minimax_h3_fl2va_pruned";
 
 const flagValue = (name: string): string | undefined =>
   process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+
+const clipPreset = (preset: KeyframeResolutionPreset): ResolutionPreset =>
+  preset === "native" ? "high" : preset;
 
 async function emit() {
   const projectId = process.argv[2];
@@ -69,9 +73,10 @@ async function emit() {
     steps: record.project.videoSteps,
     // Without this the manifest falls back to the standard preset and renders
     // at 720p, which is not what the project asked for or what H3 is held to.
+    // Clips never render at Native, so a stray one renders at High as in the app.
     frame: {
       aspectRatio: record.project.aspectRatio,
-      resolutionPreset: record.project.videoResolutionPreset ?? record.project.resolutionPreset,
+      resolutionPreset: clipPreset(record.project.videoResolutionPreset ?? record.project.resolutionPreset),
     },
     durationSeconds: scene.trimAtEndSeconds ?? scene.targetDurationSeconds,
     soundscape: scene.prompts.videoSoundscape ?? scene.sfxNotes,

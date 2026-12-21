@@ -74,7 +74,11 @@ export type ImageModelProfile = {
   nag?: { min: number; max: number; default: number };
   textEncoder: ImageTextEncoder;
   promptFamily: ImagePromptFamily;
-  /** Measured native keyframe sizes (data only until M5). Definition profiles only. */
+  /**
+   * Measured native keyframe sizes, used by the Native keyframe preset (M5).
+   * Definition profiles only; an aspect with no entry renders at High.
+   * `measured` is a text-only render, warm, without reference images.
+   */
   native?: {
     sizes: Partial<Record<NativeAspect, string>>;
     minCanvasPixels?: number;
@@ -160,6 +164,18 @@ const QWEN21_NATIVE_SIZES: Partial<Record<NativeAspect, string>> = {
   "9:16": "1536x2752",
   "1:1": "2048x2048",
 };
+
+/**
+ * FLUX 3 Klein at 2048×1152 scored 9.0 against 7.0 at 1280×720 (SPEC-014 Q3,
+ * Step 6). 1:1 was not measured, so a square project stays at High.
+ */
+const FLUX3_NATIVE_SIZES: Partial<Record<NativeAspect, string>> = {
+  "16:9": "2048x1152",
+  "9:16": "1152x2048",
+};
+
+/** The one FLUX 3 checkpoint timed at its native size (13.9 s warm). */
+const FLUX3_TIMED_MODEL = "flux3_klein_nvfp4";
 
 function matchesAny(names: readonly (string | undefined)[], tokens: readonly string[]): boolean {
   return names.some((name) => {
@@ -395,6 +411,11 @@ function nativeFor(
       minCanvasPixels: 2048 * 2048,
       measured: { seconds: 40, gpu: RTX_5070_TI },
     };
+  }
+  if (promptFamily === "flux3") {
+    return identity.modelType === FLUX3_TIMED_MODEL
+      ? { sizes: { ...FLUX3_NATIVE_SIZES }, measured: { seconds: 13.9, gpu: RTX_5070_TI } }
+      : { sizes: { ...FLUX3_NATIVE_SIZES } };
   }
   if (promptFamily !== "qwen21") return undefined;
   // Only the standard checkpoint has been timed at its native 2K (151 s).

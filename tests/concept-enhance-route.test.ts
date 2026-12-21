@@ -9,6 +9,7 @@ import {
   type PlanningProvider,
 } from "@/lib/agents/llm/provider";
 import { CONCEPT_FROM_IMAGES_SYSTEM, REFERENCE_READER_SYSTEM } from "@/lib/agents/concept-enhancer";
+import { tinyPngBytes } from "@/tests/fixtures/images";
 
 vi.mock("@/lib/agents/llm/provider", async (original) => ({
   ...(await original<typeof import("@/lib/agents/llm/provider")>()),
@@ -42,7 +43,7 @@ function request(concept: string, images = 0): Request {
   form.append("concept", concept);
   form.append("requestedDurationSeconds", "60");
   for (let i = 0; i < images; i++) {
-    form.append("images", new File([new Uint8Array(4)], `ref-${i}.png`, { type: "image/png" }));
+    form.append("images", new File([tinyPngBytes()], `ref-${i}.png`, { type: "image/png" }));
   }
   return new Request("http://localhost/api/concept/enhance", { method: "POST", body: form });
 }

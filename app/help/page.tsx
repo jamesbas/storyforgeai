@@ -346,6 +346,22 @@ export default function HelpPage() {
             Quality sets the frame size. At 16:9 that is 848×480, 1280×720 and 1920×1088.
           </p>
           <p className={p}>
+            <strong>Native</strong> is a fourth keyframe quality: the size the rendering image
+            model works best at, where one is known. MiniMax H3 Image renders 5472×3072 at 16:9
+            (about 16 MP; 3072×5472 at 9:16, 4096×4096 square) in about 40 seconds text-only on an
+            RTX 5070 Ti, little more than it spends at the smaller sizes, because it always works on
+            a canvas of at least 4 MP. Qwen Image 2.1 renders 2752×1536 at its native 2K, about 150
+            seconds; FLUX 3 Klein 2048×1152 at 16:9 or 9:16. Any other model, or aspect ratio,
+            renders at High, and the settings screen says so beside the button. Reference images (a
+            carried frame, character photographs) add time: an H3 Image keyframe with both took
+            about 100 seconds. A 16 MP frame is about 5 MB on disk. Keyframe checks and the
+            storyboard thumbnails use a 1536-pixel copy, and clips receive a copy of at most 4 MP, so
+            neither has to handle the full frame. Clips never render at Native: choosing it for
+            keyframes keeps the clips at the quality they had. A face swap returns a frame of about
+            1 MP at any quality, so a face-swapped Native keyframe is not 16 MP; the frame as
+            rendered is kept beside it.
+          </p>
+          <p className={p}>
             Keyframes and clips are set separately on the project settings screen. They are different
             budgets: a video model can be slow enough that large clips are impractical, while the
             keyframes — which are what fix identity, wardrobe and set — have no reason to be rendered

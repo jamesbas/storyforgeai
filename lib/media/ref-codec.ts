@@ -61,3 +61,11 @@ export function parseMediaRef(assetId: string): MediaRef | null {
 export function mediaUrl(projectId: string, assetId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(assetId)}`;
 }
+
+/**
+ * The thumbnail form of an image's media URL. The server sends a 1536-px copy
+ * of a Native keyframe and the image itself otherwise (SPEC-014 M5).
+ */
+export function previewVariantUrl(url: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}variant=preview`;
+}

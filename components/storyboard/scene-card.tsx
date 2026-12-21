@@ -14,6 +14,7 @@ import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { ArtifactExecution } from "@/lib/schemas/provenance";
 import type { SceneAttempt } from "@/lib/schemas/generation";
 import type { MediaDescriptor } from "@/lib/media/refs";
+import { previewVariantUrl } from "@/lib/media/ref-codec";
 import type { AspectRatio } from "@/lib/types";
 import { countSpokenWords, inferDialogueMode, lintDialogue, WORDS_PER_SECOND } from "@/lib/agents/media-prompt-spec";
 
@@ -167,7 +168,7 @@ function MediaTile({ descriptor }: { descriptor: MediaDescriptor }) {
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={descriptor.url}
+          src={previewVariantUrl(descriptor.url)}
           alt={descriptor.label}
           loading="lazy"
           className="w-full rounded-md border border-white/10 bg-black object-cover"

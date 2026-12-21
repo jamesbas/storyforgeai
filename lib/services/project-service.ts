@@ -8,7 +8,7 @@ import {
 import { createProjectSchema, renameProjectSchema, updateProjectModelsSchema } from "@/lib/schemas/intake";
 import { computeSegmentation } from "@/lib/duration";
 import { DEFAULT_SCENE_CONTINUITY, generationStages } from "@/lib/types";
-import type { ProjectStatus } from "@/lib/types";
+import type { KeyframeResolutionPreset, ProjectStatus, ResolutionPreset } from "@/lib/types";
 import {
   pruneSceneLoras,
   pruneSelectionSet,
@@ -284,6 +284,24 @@ async function applyImageGuidancePatch(
   return Object.keys(next).length ? next : undefined;
 }
 
+/**
+ * The clip preset after a settings write.
+ *
+ * Clips never render at Native (SPEC-014 M5), and an absent clip preset means
+ * "follow the keyframes". So choosing Native keyframes with no clip preset of
+ * its own pins the clips to the keyframe preset they followed until now, and
+ * they render exactly as before. A stray stored `native` (no clip preset can
+ * hold one) pins them to High, as `frameOf` would.
+ */
+function videoPresetAfter(
+  project: ProjectRecord["project"],
+  patch: { resolutionPreset?: KeyframeResolutionPreset; videoResolutionPreset?: ResolutionPreset },
+): ResolutionPreset | undefined {
+  const current = patch.videoResolutionPreset ?? project.videoResolutionPreset;
+  if (current || patch.resolutionPreset !== "native") return current;
+  return project.resolutionPreset === "native" ? "high" : project.resolutionPreset;
+}
+
 export async function updateProjectModels(id: string, raw: unknown): Promise<ProjectRecord> {
   const patch = updateProjectModelsSchema.parse(raw);
   const record = await getProjectRecord(id);
@@ -355,7 +373,7 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       checkFirst: patch.checkFirst ?? record.project.checkFirst,
       keyframeCheck: patch.keyframeCheck ?? record.project.keyframeCheck,
       resolutionPreset: patch.resolutionPreset ?? record.project.resolutionPreset,
-      videoResolutionPreset: patch.videoResolutionPreset ?? record.project.videoResolutionPreset,
+      videoResolutionPreset: videoPresetAfter(record.project, patch),
       videoTier: patch.videoTier ?? record.project.videoTier,
       ...resegment(record, patch.segmentSeconds),
       sceneContinuity: patch.sceneContinuity ?? record.project.sceneContinuity,

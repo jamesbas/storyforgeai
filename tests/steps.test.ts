@@ -10,7 +10,7 @@ import { buildVideoManifest, previewImageSteps } from "@/lib/services/wangp-serv
 import { MockWangpClient } from "@/lib/wangp/mock-client";
 import { setWangpClient } from "@/lib/wangp/factory";
 import type { LoraSelection } from "@/lib/schemas/lora";
-import type { ResolutionPreset } from "@/lib/types";
+import type { KeyframeResolutionPreset, ResolutionPreset } from "@/lib/types";
 import {
   catalogueEntry,
   v1Schema,
@@ -272,7 +272,7 @@ const TABLE: Row[] = [
 const imageSteps = (
   model: FixtureModelType,
   schema: ReturnType<typeof v2Schema>,
-  preset: ResolutionPreset,
+  preset: KeyframeResolutionPreset,
   overrides = {},
   loras: LoraSelection[] = [],
 ) => previewImageSteps(catalogueEntry(model), schema, loras, overrides, preset);
@@ -311,6 +311,12 @@ describe("image steps on a trusted recipe", () => {
     expect(imageSteps("qwen_image_21_7B", v2Schema("qwen_image_21_7B"), "standard", {
       imageModel: "krea2_turbo", imageSteps: 12,
     })).toMatchObject({ steps: 40, reason: "recipe" });
+  });
+
+  /** SPEC-014 M5: Native changes the frame size, never a trusted recipe. */
+  it.each(TABLE)("$model keeps its recipe at Native, and High's floor on v1", ({ model, today, after, reason }) => {
+    expect(imageSteps(model, v2Schema(model), "native")).toMatchObject({ steps: after, reason });
+    expect(imageSteps(model, v1Schema(model), "native")?.steps).toBe(today[2]);
   });
 });
 

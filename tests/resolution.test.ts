@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { resolveResolution, stepFloorFor } from "@/lib/wangp/resolution";
+import { imageModelProfile } from "@/lib/wangp/image-capabilities";
+import { familyOfModel } from "@/lib/wangp/family";
+import { catalogueEntry, v1Schema, v2Schema, type FixtureModelType } from "@/tests/fixtures/wangp-image-models";
 
 /**
  * Frame size and quality.
@@ -138,9 +141,55 @@ describe("the step floor", () => {
     expect(stepFloorFor("draft", 30)).toBe(18);
     expect(stepFloorFor("standard", 30)).toBe(30);
     expect(stepFloorFor("high", 30)).toBe(45);
+    // Native without a trusted recipe renders at High, so it takes High's floor.
+    expect(stepFloorFor("native", 30)).toBe(45);
   });
 
   it("never drops below one step", () => {
     expect(stepFloorFor("draft", 1)).toBe(1);
+  });
+});
+
+/**
+ * Native is the rendering model's own size where one has been measured
+ * (SPEC-014 M5); anywhere else it is High (Q3).
+ */
+describe("the Native keyframe size", () => {
+  const native = (modelType: FixtureModelType, aspectRatio: "16:9" | "9:16" | "1:1" | "custom", schema = v2Schema(modelType)) => {
+    const model = catalogueEntry(modelType);
+    return resolveResolution({
+      ...base,
+      aspectRatio,
+      preset: "native",
+      family: familyOfModel(model),
+      native: imageModelProfile(schema, model).native?.sizes,
+    });
+  };
+
+  it.each([
+    ["minimax_h3_image", "16:9", "5472x3072"],
+    ["minimax_h3_image", "9:16", "3072x5472"],
+    ["minimax_h3_image", "1:1", "4096x4096"],
+    ["qwen_image_21_7B", "16:9", "2752x1536"],
+    ["qwen_image_21_7B", "9:16", "1536x2752"],
+    ["qwen_image_21_7B", "1:1", "2048x2048"],
+    ["flux3_klein_nvfp4", "16:9", "2048x1152"],
+    ["flux3_klein_nvfp4", "9:16", "1152x2048"],
+    // No square size was measured for FLUX 3, and none at all for Krea 2.
+    ["flux3_klein_nvfp4", "1:1", "1024x1024"],
+    ["krea2_turbo_edit", "16:9", "1920x1088"],
+    ["krea2_turbo_edit", "9:16", "1088x1920"],
+    ["krea2_turbo_edit", "1:1", "1024x1024"],
+  ] as const)("renders %s at %s as %s", (modelType, aspectRatio, expected) => {
+    expect(native(modelType, aspectRatio)).toBe(expected);
+  });
+
+  it("keeps the configured size for a custom aspect ratio", () => {
+    expect(native("qwen_image_21_7B", "custom")).toBe(base.fallback);
+  });
+
+  it("renders at High without a definition profile (MCP v1)", () => {
+    expect(native("minimax_h3_image", "16:9", v1Schema("minimax_h3_image"))).toBe("1920x1088");
+    expect(native("qwen_image_21_7B", "9:16", v1Schema("qwen_image_21_7B"))).toBe("1088x1920");
   });
 });

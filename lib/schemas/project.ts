@@ -16,6 +16,7 @@ import {
   MIN_SEGMENT_SECONDS,
   MODEL_STRATEGIES,
   PROJECT_STATUSES,
+  KEYFRAME_RESOLUTION_PRESETS,
   RESOLUTION_PRESETS,
   SCENE_CONTINUITY_MODES,
 } from "@/lib/types";
@@ -73,13 +74,15 @@ export const projectSchema = z.object({
   generatedDurationSeconds: z.number().int().nonnegative(),
   finalTrimSeconds: z.number().int().nonnegative(),
   aspectRatio: z.enum(ASPECT_RATIOS),
-  resolutionPreset: z.enum(RESOLUTION_PRESETS),
+  /** Keyframe quality; `native` is keyframe-only (SPEC-014 M5). */
+  resolutionPreset: z.enum(KEYFRAME_RESOLUTION_PRESETS),
   /**
    * Frame quality for clips, when it should differ from the keyframes. Absent
    * means clips follow `resolutionPreset`, which is how every project behaved
    * before this existed. Split because a heavy video model can force a low
    * clip resolution without dragging the keyframes down with it — and the
-   * keyframes are what establish identity, wardrobe and set.
+   * keyframes are what establish identity, wardrobe and set. Never `native`:
+   * choosing Native keyframes stores the previous preset here when none is set.
    */
   videoResolutionPreset: z.enum(RESOLUTION_PRESETS).optional(),
   style: z.string(),

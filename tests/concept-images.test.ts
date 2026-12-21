@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, afterAll, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { tinyPngBytes } from "@/tests/fixtures/images";
 
 /**
  * Concept images: what gets stored, and what gets read from them.
@@ -54,7 +55,7 @@ afterAll(async () => {
 });
 
 /** The node test env's File has no arrayBuffer(); the upload path needs three fields. */
-function upload(type: string, bytes = new Uint8Array([1, 2, 3, 4]), name = "photo.txt"): File {
+function upload(type: string, bytes = tinyPngBytes(), name = "photo.txt"): File {
   return {
     name,
     type,

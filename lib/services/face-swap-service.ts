@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { config } from "@/lib/config";
 import { logEvent } from "@/lib/telemetry";
 import { getWangpClient } from "@/lib/wangp/factory";
@@ -132,6 +133,16 @@ export function swapTargetClause(
   return faceSwapTargetClauseFor(method, parts.join(" "));
 }
 
+/** The swapped frame's size, for the log; nothing when it cannot be read. */
+async function inputPixelsOf(imagePath: string): Promise<{ inputSize?: string; inputPixels?: number }> {
+  try {
+    const { width, height } = await sharp(imagePath).metadata();
+    return width && height ? { inputSize: `${width}x${height}`, inputPixels: width * height } : {};
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Swap the face in `imagePath`, returning the new image, or null when the swap
  * could not run.
@@ -232,6 +243,7 @@ export async function swapFace(
       model_type: model.modelType,
     };
 
+    const started = Date.now();
     const job = await client.generate(settings);
     const finished = await pollToCompletion(job.id);
     const output = finished.generatedFiles[0];
@@ -247,6 +259,9 @@ export async function swapFace(
       method,
       model: model.modelType,
       steps: settings.num_inference_steps,
+      // SPEC-014 Q9: what a swap costs at the frame's size.
+      ...(await inputPixelsOf(imagePath)),
+      seconds: Math.round((Date.now() - started) / 100) / 10,
     });
     return output;
   } catch (err) {

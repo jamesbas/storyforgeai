@@ -13,9 +13,9 @@ import type { LoraSelectionSet } from "@/lib/schemas/lora";
 import type { WangpModel } from "@/lib/schemas/wangp";
 import type { Character } from "@/lib/schemas/character";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
-import type { DialogueDepth, KeyframeCheckMode, ResolutionPreset } from "@/lib/types";
+import type { DialogueDepth, KeyframeCheckMode, KeyframeResolutionPreset, ResolutionPreset } from "@/lib/types";
 import { keyframeCheckMode } from "@/lib/schemas/scene-check";
-import { MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS, RESOLUTION_PRESETS } from "@/lib/types";
+import { KEYFRAME_RESOLUTION_PRESETS, MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS, RESOLUTION_PRESETS } from "@/lib/types";
 import { RESOLUTION_DOCS } from "@/lib/presets";
 import { clampPreset, resolveResolution, videoResolutionCeiling } from "@/lib/wangp/resolution";
 import { clipLengthGuidance } from "@/lib/wangp/clip-length";
@@ -28,7 +28,7 @@ import {
 import { familyOf, isMinimaxFamily, type ModelFamily } from "@/lib/wangp/family";
 import { isStandardQwen21Model } from "@/lib/wangp/qwen21";
 import { imageStepOverride, type ImageStepOverride } from "@/lib/wangp/steps";
-import type { ImageGuidanceChoice, ImageStepsChoice } from "@/lib/services/wangp-service";
+import type { ImageGuidanceChoice, ImageNativeChoice, ImageStepsChoice } from "@/lib/services/wangp-service";
 
 type ModelsResponse = { models: WangpModel[]; total: number; availabilityKnown: boolean };
 
@@ -46,7 +46,14 @@ type ModelChoice = {
   refsNeededFor?: { characters: boolean; carriedFrames: boolean };
   /** Pins WanGP has never heard of, as opposed to pins it overrode for a reason. */
   pinMissing?: { image: boolean; video: boolean };
-  image: { modelType: string; name: string; steps?: ImageStepsChoice; guidance?: ImageGuidanceChoice } | null;
+  image: {
+    modelType: string;
+    name: string;
+    steps?: ImageStepsChoice;
+    guidance?: ImageGuidanceChoice;
+    /** The Native keyframe size; null when none is known (renders at High). */
+    native?: ImageNativeChoice;
+  } | null;
   video: { modelType: string; name: string } | null;
 };
 
@@ -167,7 +174,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       videoSteps?: number | null;
       videoAcceleratorProfile?: string | null;
       referenceCompression?: ReferenceCompression;
-      resolutionPreset?: ResolutionPreset;
+      resolutionPreset?: KeyframeResolutionPreset;
       videoResolutionPreset?: ResolutionPreset;
       segmentSeconds?: number;
       qcEnabled?: boolean;
@@ -250,7 +257,10 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
   const castSize = Math.min(usesCharacters ? project.characterIds?.length ?? 1 : 1, 3);
 
   const wangpReachable = choice ? choice.status.ok : undefined;
-  const videoPreset = project.videoResolutionPreset ?? project.resolutionPreset;
+  // Clips never render at Native; a stray one renders at High, as on the server.
+  const videoPreset =
+    project.videoResolutionPreset ??
+    (project.resolutionPreset === "native" ? "high" : project.resolutionPreset);
   const pendingClip = clipSeconds ?? project.segmentSeconds;
 
   // Two independent reasons a job carries reference images. Naming the wrong
@@ -722,16 +732,16 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
 
           {(
             [
-              ["Keyframes", project.resolutionPreset, undefined, undefined] as const,
-              ["Clips", videoPreset, videoCeiling, videoFamily] as const,
+              ["Keyframes", project.resolutionPreset, undefined, undefined, KEYFRAME_RESOLUTION_PRESETS] as const,
+              ["Clips", videoPreset, videoCeiling, videoFamily, RESOLUTION_PRESETS] as const,
             ]
-          ).map(([label, current, ceiling, family]) => (
+          ).map(([label, current, ceiling, family, presets]) => (
             <div key={label} className="space-y-1">
               <span className="text-xs text-slate-400">{label}</span>
               <div className="flex flex-wrap gap-2">
-                {RESOLUTION_PRESETS.map((preset) => {
+                {presets.map((preset) => {
                   const active = current === preset;
-                  const held = clampPreset(preset, ceiling) !== preset;
+                  const held = preset !== "native" && clampPreset(preset, ceiling) !== preset;
                   return (
                     <button
                       key={preset}
@@ -743,7 +753,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
                         void save(
                           label === "Keyframes"
                             ? { resolutionPreset: preset }
-                            : { videoResolutionPreset: preset },
+                            : { videoResolutionPreset: preset as ResolutionPreset },
                         );
                       }}
                       className={`rounded-md border px-3 py-1.5 text-xs capitalize disabled:opacity-50 ${
@@ -754,17 +764,24 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
                     >
                       {preset}
                       <span className="ml-2 font-mono text-[10px] text-slate-500">
-                        {resolveResolution({
-                          aspectRatio: project.aspectRatio,
-                          preset,
-                          fallback: "model default",
-                          family,
-                        })}
+                        {preset === "native" && choice?.image?.native
+                          ? choice.image.native.size
+                          : resolveResolution({
+                              aspectRatio: project.aspectRatio,
+                              preset,
+                              fallback: "model default",
+                              family,
+                            })}
                       </span>
                     </button>
                   );
                 })}
               </div>
+              {label === "Keyframes" && choice?.image && choice.image.native !== undefined ? (
+                <p className="text-xs text-slate-400" data-testid="keyframe-native-hint">
+                  {nativeHint(choice.image.native, choice.image.name)}
+                </p>
+              ) : null}
             </div>
           ))}
 
@@ -1244,6 +1261,19 @@ function ImageGuidanceField({
 /** "Lightning-8steps" rather than a full filename. */
 function loraLabel(name: string): string {
   return name.replace(/\.(safetensors|ckpt|pt|bin)$/i, "");
+}
+
+/**
+ * What Native means for the rendering model. The measured time is a text-only
+ * render: reference images (a carried frame, character photos) add to it.
+ */
+function nativeHint(native: ImageNativeChoice, modelName: string): string {
+  if (!native) return `No native size known for ${modelName}; Native keyframes render at High.`;
+  const size = native.size.replace("x", "×");
+  const cost = native.measured
+    ? ` · about ${Math.round(native.measured.seconds)} s per keyframe text-only (measured on ${native.measured.gpu}); reference images add time`
+    : " · not yet timed";
+  return `Native on ${modelName}: ${size}${cost}. Clips keep their own quality.`;
 }
 
 /** Why the automatic count is what it is, as the placeholder says it. */

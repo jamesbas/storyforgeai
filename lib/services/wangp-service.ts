@@ -66,10 +66,11 @@ import {
   type ReferenceCompression,
 } from "@/lib/wangp/reference-compression";
 import { resolveResolution, stepFloorFor, clampPreset, videoResolutionCeiling } from "@/lib/wangp/resolution";
+import { ensureVideoInput } from "@/lib/media/derivatives";
 import { appendTriggerWords, catalogForModel, reconcileLoras } from "@/lib/services/lora-service";
 import type { ResolvedLora } from "@/lib/services/lora-service";
 import type { LoraKind, LoraSelection } from "@/lib/schemas/lora";
-import type { AspectRatio, ResolutionPreset } from "@/lib/types";
+import type { AspectRatio, KeyframeResolutionPreset, ResolutionPreset } from "@/lib/types";
 import { SEGMENT_SECONDS } from "@/lib/types";
 import type {
   WangpGenerationSettings,
@@ -104,12 +105,15 @@ export type WangpStatus = {
  * The project settings that decide frame size and quality.
  *
  * Passed together because they only mean anything together: the aspect ratio
- * picks the shape and the preset picks the size along it.
+ * picks the shape and the preset picks the size along it. Keyframes may be
+ * `native`; a clip's frame options never are (`VideoFrameOptions`).
  */
 export type FrameOptions = {
   aspectRatio: AspectRatio;
-  resolutionPreset: ResolutionPreset;
+  resolutionPreset: KeyframeResolutionPreset;
 };
+
+export type VideoFrameOptions = FrameOptions & { resolutionPreset: ResolutionPreset };
 
 export async function getWangpStatus(): Promise<WangpStatus> {
   const client = getWangpClient();
@@ -715,6 +719,18 @@ export function withoutHashLines(prompt: string): { text: string; lines: number 
   return { text, lines };
 }
 
+/** A clip's start and end frames as the video model should receive them. */
+async function clipFrames(args: { imageStart?: string; imageEnd?: string }): Promise<{
+  imageStart?: string;
+  imageEnd?: string;
+}> {
+  const [imageStart, imageEnd] = await Promise.all([
+    args.imageStart ? ensureVideoInput(args.imageStart) : undefined,
+    args.imageEnd ? ensureVideoInput(args.imageEnd) : undefined,
+  ]);
+  return { ...(imageStart ? { imageStart } : {}), ...(imageEnd ? { imageEnd } : {}) };
+}
+
 /**
  * Discovery-first manifest build: pick a video model that supports start frames,
  * fetch its schema, then override only validated fields (spec Section 11.3).
@@ -738,8 +754,8 @@ export async function buildVideoManifest(args: {
   durationSeconds?: number;
   /** Per-project step override. Undefined lets `resolveSteps` decide. */
   steps?: number;
-  /** Project aspect ratio and quality preset. */
-  frame?: FrameOptions;
+  /** Project aspect ratio and clip quality preset (never `native`). */
+  frame?: VideoFrameOptions;
   /** Ambience and audience-only score, for the families that field them apart. */
   soundscape?: string;
   score?: string;
@@ -768,6 +784,10 @@ export async function buildVideoManifest(args: {
   /** H3 reference compression. Sent only to a model that offers it. */
   referenceCompression?: ReferenceCompression;
 }): Promise<WangpGenerationSettings> {
+  // A keyframe over 4 MP (Native) reaches the clip as a ≤ 4 MP copy, through
+  // native start/end inputs and H3 references alike; any other is sent as it
+  // is (SPEC-014 M5). Done first, so nothing below sees the full-size path.
+  args = { ...args, ...(await clipFrames(args)) };
   const client = getWangpClient();
   const videoModels = await client.listModels("video");
   const model = pickVideoModel(videoModels, args);
@@ -896,7 +916,7 @@ export async function buildVideoManifest(args: {
   // Built rather than only patched: a caller with no frame options still has a
   // preset — the default one — and dropping the object here threw the clamp
   // away while the telemetry above went on reporting that it had been applied.
-  const frame: FrameOptions = {
+  const frame: VideoFrameOptions = {
     aspectRatio: args.frame?.aspectRatio ?? (config.defaults.aspectRatio as AspectRatio),
     resolutionPreset: preset,
   };
@@ -975,14 +995,17 @@ function resolutionFor(
   frame: FrameOptions | undefined,
   context: { sceneId: string; purpose: WangpPurpose; modelType: string },
   family?: ModelFamily,
+  native?: ImageModelProfile["native"],
 ): string {
   const allowed = schema.fields.find((field) => field.name === "resolution")?.allowed;
+  const aspectRatio = frame?.aspectRatio ?? config.defaults.aspectRatio as AspectRatio;
   const resolution = resolveResolution({
-    aspectRatio: frame?.aspectRatio ?? config.defaults.aspectRatio as AspectRatio,
+    aspectRatio,
     preset: frame?.resolutionPreset ?? "standard",
     fallback: config.defaults.resolution,
     allowed: allowed?.map(String),
     family,
+    native: native?.sizes,
   });
 
   logEvent("wangp.resolution.resolved", {
@@ -990,6 +1013,10 @@ function resolutionFor(
     resolution,
     aspectRatio: frame?.aspectRatio,
     preset: frame?.resolutionPreset,
+    // Native with no known size for this model and aspect renders at High (Q3).
+    ...(frame?.resolutionPreset === "native" && aspectRatio !== "custom"
+      ? { nativeSize: native?.sizes[aspectRatio] ?? null }
+      : {}),
   });
   return resolution;
 }
@@ -1054,7 +1081,7 @@ export function previewImageSteps(
   schema: WangpModelSchema,
   loras: readonly LoraSelection[],
   overrides: ImageStepSettings,
-  preset: ResolutionPreset,
+  preset: KeyframeResolutionPreset,
   absolute?: number,
   profile: ImageModelProfile = imageModelProfile(schema, model),
 ): ImageStepDecision | undefined {
@@ -1084,7 +1111,7 @@ function imageStepsFor(
   schema: WangpModelSchema,
   loras: readonly ResolvedLora[],
   overrides: ImageStepSettings,
-  preset: ResolutionPreset,
+  preset: KeyframeResolutionPreset,
   absolute: number | undefined,
   context: { sceneId: string; purpose: WangpPurpose },
   profile: ImageModelProfile,
@@ -1188,17 +1215,49 @@ export type ImageGuidanceChoice = {
 };
 
 /**
- * The image step count and Guidance (CFG) the settings screen shows for a
- * project, each undefined when the model's schema cannot be read. Project-level
- * LoRAs only: a scene's own LoRA stack can change its count.
+ * What the Native keyframe preset renders for this model at the project's
+ * aspect ratio (SPEC-014 M5), or null when no native size is known and Native
+ * renders at High (Q3). `measured` is a text-only render on the named GPU.
+ */
+export type ImageNativeChoice = {
+  size: string;
+  measured?: { seconds: number; gpu: string };
+} | null;
+
+function nativeChoice(
+  schema: WangpModelSchema,
+  model: Pick<WangpModel, "modelType" | "metadata">,
+  aspectRatio: AspectRatio,
+  profile: ImageModelProfile,
+): ImageNativeChoice {
+  const native = profile.native;
+  if (aspectRatio === "custom" || !native?.sizes[aspectRatio]) return null;
+  const allowed = schema.fields.find((field) => field.name === "resolution")?.allowed;
+  // Through the same resolver as the render, so the size shown is the size made.
+  const size = resolveResolution({
+    aspectRatio,
+    preset: "native",
+    fallback: config.defaults.resolution,
+    allowed: allowed?.map(String),
+    family: familyOfModel(model),
+    native: native.sizes,
+  });
+  return { size, ...(native.measured ? { measured: { ...native.measured } } : {}) };
+}
+
+/**
+ * The image step count, Guidance (CFG) and Native size the settings screen
+ * shows for a project, each undefined when the model's schema cannot be read.
+ * Project-level LoRAs only: a scene's own LoRA stack can change its count.
  */
 export async function projectImageSettings(
   project: Pick<
     import("@/lib/schemas/project").Project,
-    "imageModel" | "imageSteps" | "imageStepsByModel" | "imageGuidanceByModel" | "loras" | "resolutionPreset"
+    | "imageModel" | "imageSteps" | "imageStepsByModel" | "imageGuidanceByModel" | "loras"
+    | "resolutionPreset" | "aspectRatio"
   >,
   model: WangpModel,
-): Promise<{ steps?: ImageStepsChoice; guidance?: ImageGuidanceChoice }> {
+): Promise<{ steps?: ImageStepsChoice; guidance?: ImageGuidanceChoice; native?: ImageNativeChoice }> {
   let schema: WangpModelSchema;
   try {
     schema = await getWangpClient().getModelSchema(model.modelType);
@@ -1246,6 +1305,7 @@ export async function projectImageSettings(
       ...(bounds.allowed?.length ? { allowed: bounds.allowed } : {}),
       ...(stored !== undefined ? { override: stored } : {}),
     },
+    native: nativeChoice(schema, model, project.aspectRatio, profile),
   };
 }
 
@@ -1626,7 +1686,7 @@ export async function buildImageManifest(args: {
       sceneId: args.sceneId,
       purpose: args.purpose,
       modelType: model.modelType,
-    }, family),
+    }, family, profile.native),
     seed: args.seed,
     guidanceScale: guidance.sent,
     sampleSolver: qwen21.sampleSolver,
