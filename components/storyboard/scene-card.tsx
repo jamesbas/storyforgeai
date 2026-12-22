@@ -7,6 +7,7 @@ import { SceneOrderControls } from "@/components/storyboard/scene-order-controls
 import { SceneCardEditor } from "@/components/storyboard/scene-card-editor";
 import { SceneWardrobePanel } from "@/components/storyboard/scene-wardrobe-panel";
 import { SceneStatePanel } from "@/components/storyboard/scene-state-panel";
+import { ActiveRenderPanel, SavedRenderDetails } from "@/components/storyboard/render-details";
 import type { LoraSelectionSet, SceneLoraOverride } from "@/lib/schemas/lora";
 import type { Character } from "@/lib/schemas/character";
 import type { WardrobeChange } from "@/lib/schemas/wardrobe";
@@ -14,7 +15,9 @@ import type { SceneState } from "@/lib/schemas/scene-state";
 import type { Scene } from "@/lib/schemas/storyboard";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { ArtifactExecution } from "@/lib/schemas/provenance";
-import type { SceneAttempt } from "@/lib/schemas/generation";
+import type { SceneAttempt, ScenePreview } from "@/lib/schemas/generation";
+import { renderDetailsFor } from "@/lib/schemas/render-details";
+import type { ActiveRender } from "@/lib/services/active-render";
 import type { MediaDescriptor } from "@/lib/media/refs";
 import { previewVariantUrl } from "@/lib/media/ref-codec";
 import type { AspectRatio } from "@/lib/types";
@@ -99,6 +102,10 @@ type SceneCardProps = {
   /** SPEC-004 record for this scene's image-prompt pass; owns source and version. */
   promptExecution?: ArtifactExecution;
   previewWarnings?: readonly string[];
+  /** This scene's one-frame previews, for the settings they were rendered with. */
+  preview?: ScenePreview;
+  /** The image this scene is rendering right now. */
+  activeRender?: ActiveRender;
   onPromptsSaved?: (record: ProjectRecord) => void;
   /** The project's pinned cast, for the wardrobe panel. Empty hides it. */
   cast?: readonly Character[];
@@ -205,6 +212,8 @@ export function SceneCard({
   triggerWords,
   promptExecution,
   previewWarnings,
+  preview,
+  activeRender,
   onPromptsSaved,
   videoFamily,
   rendersVideo,
@@ -258,6 +267,20 @@ export function SceneCard({
   const hasAdoptedPreview = Boolean(
     attempt?.startImageFromPreview || attempt?.endImageFromPreview,
   );
+  const renders = [
+    {
+      label: "Start frame",
+      details: renderDetailsFor(attempt?.frameRenders, attempt?.startImagePath, attempt?.startImageSourcePath),
+      swapped: Boolean(attempt?.startImageSourcePath),
+    },
+    {
+      label: "End frame",
+      details: renderDetailsFor(attempt?.frameRenders, attempt?.endImagePath, attempt?.endImageSourcePath),
+      swapped: Boolean(attempt?.endImageSourcePath),
+    },
+    { label: "Start frame preview", details: renderDetailsFor(preview?.frameRenders, preview?.startFramePath) },
+    { label: "End frame preview", details: renderDetailsFor(preview?.frameRenders, preview?.endFramePath) },
+  ];
 
   return (
     <article
@@ -449,6 +472,11 @@ export function SceneCard({
 
       {(onGenerate || attempt) && (
         <div className="mt-4 border-t border-white/10 pt-3" data-testid="scene-media">
+          {activeRender ? (
+            <div className="mb-3">
+              <ActiveRenderPanel render={activeRender} />
+            </div>
+          ) : null}
           {previewWarnings?.length ? (
             <div className="text-xs text-amber-200">
               Preview prompt warnings:
@@ -538,6 +566,16 @@ export function SceneCard({
               ))}
             </div>
           )}
+
+          {renders.some((entry) => entry.details) ? (
+            <div className="mt-3 space-y-2">
+              {renders.map(({ label, details, swapped }) =>
+                details ? (
+                  <SavedRenderDetails key={label} label={label} details={details} swapped={swapped} />
+                ) : null,
+              )}
+            </div>
+          ) : null}
 
           {supersededBy !== undefined ? (
             <p

@@ -13,6 +13,9 @@ import {
   type FaceSwapMethod,
 } from "@/lib/wangp/face-swap-preset";
 import { singlePromptGenType } from "@/lib/wangp/settings";
+import { textEncoderFor } from "@/lib/wangp/image-capabilities";
+import { beginRender, type RenderHandle, type RenderTarget } from "@/lib/services/active-render";
+import { describeImageJob } from "@/lib/services/render-details";
 import {
   faceSwapMethodOf,
   faceSwapPromptOf,
@@ -155,6 +158,8 @@ export async function swapFace(
   character: Character,
   context: { sceneId: string; purpose: string },
   frame: { wardrobe?: string; others?: readonly FramePerson[] } = {},
+  /** Whose frame this is, so the pass shows on screen while it runs. */
+  target?: RenderTarget,
 ): Promise<string | null> {
   const references = referenceImagesOf(character);
   const reference = references[0];
@@ -192,6 +197,7 @@ export async function swapFace(
   const referencePath = resolveReferenceImagePath(reference);
   if (!referencePath) return null;
 
+  let live: RenderHandle | undefined;
   try {
     const client = getWangpClient();
     const images = await client.listModels("image");
@@ -243,9 +249,23 @@ export async function swapFace(
       model_type: model.modelType,
     };
 
+    const input = await inputPixelsOf(imagePath);
+    live = target && beginRender(target, describeImageJob({
+      job: "face_swap",
+      model,
+      settings,
+      encoder: textEncoderFor(model.modelType, model.metadata.baseModelType),
+      size: input.inputSize,
+      stepsSource: steps ? "project_override" : "face_swap",
+      guidanceSource: "face_swap",
+      photos: 1,
+      sourceFrame: true,
+    }));
+
     const started = Date.now();
     const job = await client.generate(settings);
-    const finished = await pollToCompletion(job.id);
+    live?.onProgress(job);
+    const finished = await pollToCompletion(job.id, live?.onProgress);
     const output = finished.generatedFiles[0];
 
     if (!output) {
@@ -260,7 +280,7 @@ export async function swapFace(
       model: model.modelType,
       steps: settings.num_inference_steps,
       // SPEC-014 Q9: what a swap costs at the frame's size.
-      ...(await inputPixelsOf(imagePath)),
+      ...input,
       seconds: Math.round((Date.now() - started) / 100) / 10,
     });
     return output;
@@ -272,10 +292,12 @@ export async function swapFace(
       message: err instanceof Error ? err.message : String(err),
     });
     return null;
+  } finally {
+    live?.end();
   }
 }
 
-async function pollToCompletion(jobId: string) {
+async function pollToCompletion(jobId: string, onProgress?: RenderHandle["onProgress"]) {
   const client = getWangpClient();
   const live = client.mode === "live";
   const attempts = live ? config.wangp.maxPollAttempts : 10;
@@ -283,6 +305,7 @@ async function pollToCompletion(jobId: string) {
 
   for (let i = 0; i < attempts; i += 1) {
     const job = await client.getJob(jobId);
+    onProgress?.(job);
     if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
       return job;
     }

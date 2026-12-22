@@ -180,7 +180,7 @@ describe("WanGP MCP v2.1 compact job state", () => {
       done: false,
       progress: { phase: "inference", current_step: 6, total_steps: 8, progress: 40 },
       result: null,
-    })).toMatchObject({ status: "running", progress: 75 });
+    })).toMatchObject({ status: "running", progress: 75, phase: "inference", step: 6, totalSteps: 8 });
   });
 
   it("recognizes a running phase even before it has a known step count", () => {

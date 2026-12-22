@@ -28,6 +28,8 @@ import { OrderImpactDialog } from "@/components/storyboard/order-impact-dialog";
 import { InsertSceneDialog } from "@/components/storyboard/insert-scene-dialog";
 import { DeleteSceneDialog } from "@/components/storyboard/delete-scene-dialog";
 import { chipLabel, phaseLabel } from "@/components/storyboard/phase-labels";
+import { ActiveRenderPanel, renderChipLabel } from "@/components/storyboard/render-details";
+import { useActiveRender } from "@/components/storyboard/use-active-render";
 import { CASCADE_NOTICE, followOnNotice } from "@/components/storyboard/rerun-notices";
 import { AsyncStatus } from "@/components/shared/async-status";
 import { RunError } from "@/components/shared/run-error";
@@ -748,6 +750,8 @@ export function StoryboardView({ projectId }: { projectId: string }) {
   );
 
   useLoadEffect(loadQueue);
+
+  const activeRender = useActiveRender(projectId, Boolean(queue?.active) || sceneBusy !== null);
 
   /**
    * On-demand scene checks. Re-read whenever the project changes, because an
@@ -2155,13 +2159,19 @@ export function StoryboardView({ projectId }: { projectId: string }) {
               />
             ) : null}
 
+            {activeRender ? (
+              <div className="mt-3">
+                <ActiveRenderPanel render={activeRender} />
+              </div>
+            ) : null}
+
             {queue?.entries.length ? (
               <ul className="mt-3 flex flex-wrap gap-2">
                 {queue.entries.map((entry) => (
                   <li
                     key={entry.sceneId}
                     title={entry.error ?? entry.state}
-                    className={`rounded-md border px-2 py-1 text-xs ${
+                    className={`rounded-md border text-xs hover:bg-white/5 ${
                       entry.state === "completed"
                         ? "border-emerald-500/40 text-emerald-300"
                         : entry.state === "running"
@@ -2173,8 +2183,13 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                               : "border-white/10 text-slate-400"
                     }`}
                   >
-                    Scene {entry.sceneNumber} · {chipLabel(entry, stages.video)}
-                    {entry.attempts > 1 ? ` · try ${entry.attempts}` : ""}
+                    <a href={`#scene-${entry.sceneId}`} className="block px-2 py-1">
+                      Scene {entry.sceneNumber} ·{" "}
+                      {entry.state === "running" && activeRender?.sceneId === entry.sceneId
+                        ? renderChipLabel(activeRender)
+                        : chipLabel(entry, stages.video)}
+                      {entry.attempts > 1 ? ` · try ${entry.attempts}` : ""}
+                    </a>
                   </li>
                 ))}
               </ul>
@@ -2281,6 +2296,8 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                   onFeedbackBusyChange={setPromptToolsBusy}
                   promptExecution={latestExecution(record.executions, `${scene.id}.image_prompt`)}
                   previewWarnings={record.previews?.[scene.id]?.promptWarnings}
+                  preview={record.previews?.[scene.id]}
+                  activeRender={activeRender?.sceneId === scene.id ? activeRender : undefined}
                   onPromptsSaved={(next) => setRecord(next)}
                   isFirst={index === 0}
                   isLast={index === storyboard.scenes.length - 1}

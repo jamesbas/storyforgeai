@@ -2,6 +2,8 @@ import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 import type { SceneAttempt } from "@/lib/schemas/generation";
+import { rendersInUse, type ImageRenderDetails } from "@/lib/schemas/render-details";
+import { beginRender } from "@/lib/services/active-render";
 import { repository } from "@/lib/db/store";
 import { getProjectRecord } from "@/lib/services/project-service";
 import { buildImageManifest, buildVideoManifest, imageModelEditsSourceFrames, runToCompletion } from "@/lib/services/wangp-service";
@@ -794,11 +796,26 @@ async function swapFrame(
     const swapped = await swapFace(current, subject, { sceneId: scene.id, purpose }, {
       wardrobe: present.find((p) => p.id === subject.id)?.wardrobe,
       others: present.filter((p) => p.id !== subject.id),
+    }, {
+      projectId: record.project.id,
+      sceneId: scene.id,
+      sceneNumber: scene.sceneNumber,
+      frame: purpose === "start_frame" ? "start" : "end",
+      swap: { character: subject.name, pass: index + 1, of: selectedSubjects.length },
     });
     if (swapped) current = swapped;
   }
   return current === rendered ? { path: rendered } : { path: current, source: rendered };
 }
+
+type RenderedKeyframe = {
+  id: string;
+  path?: string;
+  source?: string;
+  promptWarnings?: string[];
+  /** What the render was sent, with the file it produced. */
+  details?: ImageRenderDetails;
+};
 
 /**
  * Render one keyframe for a scene.
@@ -815,14 +832,26 @@ async function renderKeyframe(
   castRefs: string[],
   extraRefs: string[] = [],
   swapSubjects: readonly Character[] = [],
-): Promise<{ id: string; path?: string; source?: string; promptWarnings?: string[] }> {
+): Promise<RenderedKeyframe> {
   const manifest = await keyframeManifest(record, scene, purpose, prompt, castRefs, extraRefs);
-  const job = await runToCompletion(manifest.settings);
-  const rendered = job.generatedFiles[0];
+  const live = manifest.details && beginRender({
+    projectId: record.project.id,
+    sceneId: scene.id,
+    sceneNumber: scene.sceneNumber,
+    frame: purpose === "start_frame" ? "start" : "end",
+  }, manifest.details);
+  let rendered: string | undefined;
+  try {
+    const job = await runToCompletion(manifest.settings, { onProgress: live?.onProgress });
+    rendered = job.generatedFiles[0];
+  } finally {
+    live?.end();
+  }
   if (!rendered) return { id: manifest.id };
 
   return {
     id: manifest.id, promptWarnings: manifest.promptWarnings,
+    details: manifest.details && { ...manifest.details, file: rendered, seconds: live?.seconds() },
     ...(await swapFrame(record, scene, purpose, rendered, prompt, swapSubjects)),
   };
 }
@@ -879,17 +908,26 @@ export async function generateSceneKeyframe(
   if (!result.path) throw new ValidationError(`WanGP returned no image for the ${purpose}.`);
 
   const previous = seeded.previews?.[sceneId];
+  const startFramePath = purpose === "start_frame" ? result.path : previous?.startFramePath;
+  const endFramePath = purpose === "end_frame" ? result.path : previous?.endFramePath;
   const updated: ProjectRecord = {
     ...seeded,
     previews: {
       ...(seeded.previews ?? {}),
       [sceneId]: {
         ...previous,
-        ...(purpose === "start_frame"
-          ? { startFramePath: result.path }
-          : { endFramePath: result.path }),
+        startFramePath,
+        endFramePath,
         updatedAt: new Date().toISOString(),
         promptWarnings: result.promptWarnings,
+        // Filed under the picture shown: a preview is swapped inline and keeps no original.
+        frameRenders: rendersInUse(
+          [
+            ...(previous?.frameRenders ?? []),
+            result.details && { ...result.details, file: result.path },
+          ],
+          [startFramePath, endFramePath],
+        ),
       },
     },
     project: { ...seeded.project, updatedAt: new Date().toISOString() },
@@ -997,6 +1035,9 @@ export async function adoptScenePreview(
           endImageFromPreview: true,
         }),
   };
+  replaced.frameRenders = rendersInUse(
+    [...(target.frameRenders ?? []), ...(preview?.frameRenders ?? [])], framesOf(replaced),
+  );
 
   const nextAttempts: Record<string, SceneAttempt[]> = {
     ...(record.attempts ?? {}),
@@ -1029,6 +1070,14 @@ export async function adoptScenePreview(
   });
 
   return { record: updated, cascadedTo, clipStale: Boolean(target.videoPath) };
+}
+
+/** Every keyframe file an attempt points at, pre-swap originals included. */
+function framesOf(attempt: SceneAttempt): (string | undefined)[] {
+  return [
+    attempt.startImagePath, attempt.endImagePath,
+    attempt.startImageSourcePath, attempt.endImageSourcePath,
+  ];
 }
 
 /** Drop one of a scene's preview frames, and the entry itself once both are gone. */
@@ -1176,6 +1225,8 @@ export async function generateProjectMediaPhased(
       endSource?: string;
       /** The end frame was rendered as an edit of the start frame. */
       conditionOnStart?: boolean;
+      /** What each render in this batch was sent, re-renders included. */
+      renders?: ImageRenderDetails[];
     }
   >();
 
@@ -1234,6 +1285,7 @@ export async function generateProjectMediaPhased(
       let startPath = inherited;
       let startId: string | undefined;
       const frameWarnings: string[] = [];
+      const renders: ImageRenderDetails[] = [];
 
       if (!startPath) {
         const rendered = await run(() =>
@@ -1242,6 +1294,7 @@ export async function generateProjectMediaPhased(
         startPath = rendered.path;
         startId = rendered.id;
         frameWarnings.push(...(rendered.promptWarnings ?? []));
+        if (rendered.details) renders.push(rendered.details);
       }
 
       const conditionOnStart = Boolean(startPath) &&
@@ -1258,8 +1311,10 @@ export async function generateProjectMediaPhased(
           [],
         ),
       );
+      if (endRender.details) renders.push(endRender.details);
 
       const rendered = {
+        renders,
         start: startPath,
         end: endRender.path,
         startId,
@@ -1309,10 +1364,16 @@ export async function generateProjectMediaPhased(
       hooks,
       rerender: async (seeded, scene, which, start, conditionOnStart) => {
         const out: { start?: { path: string; id: string }; end?: { path: string; id: string } } = {};
+        // Kept whichever way the check goes; only the frame that is kept will match one.
+        const keep = (details: ImageRenderDetails | undefined) => {
+          const entry = frames.get(scene.id);
+          if (entry && details) entry.renders = [...(entry.renders ?? []), details];
+        };
         if (which.start) {
           const again = await run(() => renderKeyframe(seeded, scene, "start_frame",
             scene.prompts.startFramePrompt, castRefsFor(scene, scene.prompts.startFramePrompt, "start"), [], []));
           if (again.path) out.start = { path: again.path, id: again.id };
+          keep(again.details);
         }
         if (which.end) {
           const from = out.start?.path ?? start;
@@ -1320,6 +1381,7 @@ export async function generateProjectMediaPhased(
             endFramePromptFor(seeded, scene, conditionOnStart), castRefsFor(scene, scene.prompts.endFramePrompt, "end"),
             conditionOnStart && from ? [from] : [], []));
           if (again.path) out.end = { path: again.path, id: again.id };
+          keep(again.details);
         }
         return out;
       },
@@ -1442,6 +1504,12 @@ export async function generateProjectMediaPhased(
         const result = await swapFace(current, subject, { sceneId: "batch", purpose: "keyframe" }, {
           wardrobe: present.find((p) => p.id === subject.id)?.wardrobe,
           others: present.filter((p) => p.id !== subject.id),
+        }, owner && {
+          projectId,
+          sceneId: owner.id,
+          sceneNumber: owner.sceneNumber,
+          frame: frames.get(owner.id)?.start === original ? "start" : "end",
+          swap: { character: subject.name, pass: index + 1, of: subjects.length },
         });
         if (result) current = result;
         hooks.onPhaseProgress?.((passes += 1), 0);
@@ -1571,6 +1639,7 @@ type BatchFrames = {
   attemptId?: string;
   inherited?: boolean;
   conditionOnStart?: boolean;
+  renders?: ImageRenderDetails[];
 };
 
 type RenderedFrame = { path: string; id: string };
@@ -1762,7 +1831,9 @@ async function checkBatchKeyframes(
     if (outcome !== "original" && plan.seed !== undefined) await pinSceneSeed(projectId, scene.id, plan.seed);
     if (kept.start !== entry.start || kept.end !== entry.end) {
       frames.set(scene.id, { ...entry, ...kept });
-      if (entry.attemptId) await rebankKeyframes(projectId, scene.id, entry.attemptId, kept);
+      if (entry.attemptId) {
+        await rebankKeyframes(projectId, scene.id, entry.attemptId, { ...kept, renders: entry.renders });
+      }
     }
     finalEnd.set(scene.id, kept.end);
     if (ownFailed || outcome !== "original") {
@@ -1779,7 +1850,9 @@ async function rebankKeyframes(
   projectId: string,
   sceneId: string,
   attemptId: string,
-  frames: { start?: string; startId?: string; end?: string; endId?: string },
+  frames: {
+    start?: string; startId?: string; end?: string; endId?: string; renders?: ImageRenderDetails[];
+  },
 ): Promise<void> {
   const record = await getProjectRecord(projectId);
   const attempts = record.attempts?.[sceneId] ?? [];
@@ -1794,6 +1867,7 @@ async function rebankKeyframes(
             startImagePath: frames.start,
             endImagePath: frames.end,
             settingsIds: [frames.startId, frames.endId].filter((id): id is string => id !== undefined),
+            frameRenders: rendersInUse(frames.renders ?? [], [frames.start, frames.end]),
           }
         : attempt),
     },
@@ -1982,6 +2056,7 @@ async function bankKeyframes(
     inherited?: boolean;
     imported?: boolean;
     promptWarnings?: string[];
+    renders?: ImageRenderDetails[];
   },
 ): Promise<string> {
   const record = await getProjectRecord(projectId);
@@ -1996,6 +2071,7 @@ async function bankKeyframes(
     startImageImported: frames.imported || undefined,
     settingsIds: [frames.startId, frames.endId].filter((id): id is string => id !== undefined),
     promptWarnings: frames.promptWarnings,
+    frameRenders: rendersInUse(frames.renders ?? [], [frames.start, frames.end]),
     approved: false,
     createdAt: new Date().toISOString(),
   };
@@ -2189,7 +2265,9 @@ async function completeAttempt(
     videoPath?: string;
     videoSettingsId?: string;
     promptWarnings?: string[];
-    frames: { start?: string; end?: string; startId?: string; endId?: string };
+    frames: {
+      start?: string; end?: string; startId?: string; endId?: string; renders?: ImageRenderDetails[];
+    };
   },
 ): Promise<SceneAttempt> {
   const existing = record.attempts?.[scene.id] ?? [];
@@ -2227,6 +2305,7 @@ async function completeAttempt(
       (id): id is string => id !== undefined,
     ),
     promptWarnings: args.promptWarnings,
+    frameRenders: rendersInUse(args.frames.renders ?? [], [args.frames.start, args.frames.end]),
     approved: false,
     createdAt: new Date().toISOString(),
   };
@@ -2519,7 +2598,7 @@ export async function generateSceneMedia(
     purpose: "start_frame" | "end_frame",
     prompt: string,
     extraRefs: string[] = [],
-  ): Promise<{ id: string; path?: string; source?: string; promptWarnings?: string[] }> =>
+  ): Promise<RenderedKeyframe> =>
     renderKeyframe(
       record,
       scene,
@@ -2646,6 +2725,7 @@ export async function generateSceneMedia(
     approved: false,
     createdAt: new Date().toISOString(),
   };
+  attempt.frameRenders = rendersInUse([start?.details, end.details], framesOf(attempt));
 
   return persistThenScore(projectId, scene, attempt, existing, record, renderVideo);
 }
@@ -2727,10 +2807,17 @@ export async function swapAttemptFrame(
     await resolveProjectCast(record.project),
     purpose === "start_frame" ? "start" : "end",
   );
-  for (const subject of subjects.filter((subject) => present.some((person) => person.id === subject.id))) {
+  const selectedSubjects = subjects.filter((subject) => present.some((person) => person.id === subject.id));
+  for (const [index, subject] of selectedSubjects.entries()) {
     const result = await swapFace(current, subject, { sceneId, purpose }, {
       wardrobe: present.find((p) => p.id === subject.id)?.wardrobe,
       others: present.filter((p) => p.id !== subject.id),
+    }, {
+      projectId,
+      sceneId,
+      sceneNumber: scene.sceneNumber,
+      frame: purpose === "start_frame" ? "start" : "end",
+      swap: { character: subject.name, pass: index + 1, of: selectedSubjects.length },
     });
     if (result) {
       current = result;
@@ -2997,6 +3084,7 @@ export async function importAttemptFrame(
           endImageFromPreview: undefined,
         }),
   };
+  replaced.frameRenders = rendersInUse(target.frameRenders ?? [], framesOf(replaced));
 
   const nextAttempts: Record<string, SceneAttempt[]> = {
     ...(record.attempts ?? {}),

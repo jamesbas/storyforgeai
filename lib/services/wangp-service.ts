@@ -88,6 +88,7 @@ import { unloadPlanningModelForGeneration } from "@/lib/services/llm-runtime-ser
 import { isStandardQwen21Model, QWEN21_STANDARD_GUIDANCE, qwen21ImageOverrides } from "@/lib/wangp/qwen21";
 import { encoderTokenFields, imagePromptLength, imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import { countWords } from "@/lib/agents/media-prompt-spec";
+import { describeImageJob } from "@/lib/services/render-details";
 import {
   legendAllowed,
   legendStyleFor,
@@ -1132,8 +1133,8 @@ export function previewImageSteps(
 
 /**
  * `previewImageSteps` for a render, logged with what the count was decided from.
- * Undefined under an accelerator profile that sets the count: the profile
- * writes it, and `loadAcceleratorProfile` has logged it.
+ * Not logged under an accelerator profile that sets the count:
+ * `loadAcceleratorProfile` has logged it.
  */
 function imageStepsFor(
   model: Pick<WangpModel, "modelType" | "metadata">,
@@ -1145,9 +1146,9 @@ function imageStepsFor(
   context: { sceneId: string; purpose: WangpPurpose },
   profile: ImageModelProfile,
   accelerator?: AppliedProfile,
-): number | undefined {
+): ImageStepDecision | undefined {
   const decision = previewImageSteps(model, schema, loras, overrides, preset, absolute, profile, accelerator);
-  if (!decision || decision.reason === "accelerator_profile") return undefined;
+  if (!decision || decision.reason === "accelerator_profile") return decision;
 
   logEvent("wangp.steps.resolved", {
     ...context,
@@ -1160,7 +1161,7 @@ function imageStepsFor(
     distilledBy: profile.distilledBy,
     profileSource: profile.source,
   });
-  return decision.steps;
+  return decision;
 }
 
 /** What the settings screen shows for a project's image step count. */
@@ -1550,6 +1551,8 @@ export type RunOptions = {
    * queue uses it to persist the id and nothing else.
    */
   onSubmitted?: (jobId: string) => Promise<void> | void;
+  /** Called with the job once accepted and after every poll, for a live display. */
+  onProgress?: (job: WangpJob) => void;
 };
 
 export async function runToCompletion(
@@ -1581,10 +1584,12 @@ export async function runToCompletion(
     // Persisted before the first poll: a crash after this point is resumable,
     // a crash before it is not, and that distinction is the whole of FR-11.
     await options.onSubmitted?.(job.id);
+    options.onProgress?.(job);
 
     for (let i = 0; i < attempts && !TERMINAL.includes(job.status); i += 1) {
       await delay(intervalMs);
       job = await client.getJob(job.id);
+      options.onProgress?.(job);
     }
 
     logEvent("wangp.job.polled", { jobId: job.id, status: job.status });
@@ -1813,6 +1818,17 @@ export async function buildImageManifest(args: {
       });
     }
   }
+  const steps = imageStepsFor(
+    model,
+    schema,
+    loras,
+    args.stepOverrides ?? {},
+    args.frame?.resolutionPreset ?? "standard",
+    args.steps,
+    context,
+    profile,
+    accelerator,
+  );
   const manifest = buildSettingsManifest(schema, {
     sceneId: args.sceneId,
     purpose: args.purpose,
@@ -1834,17 +1850,8 @@ export async function buildImageManifest(args: {
     guidanceScale: guidance.sent,
     sampleSolver: qwen21.sampleSolver,
     customSettings: qwen21.customSettings,
-    steps: imageStepsFor(
-      model,
-      schema,
-      loras,
-      args.stepOverrides ?? {},
-      args.frame?.resolutionPreset ?? "standard",
-      args.steps,
-      context,
-      profile,
-      accelerator,
-    ),
+    // An accelerator profile writes its own count.
+    steps: steps?.reason === "accelerator_profile" ? undefined : steps?.steps,
     ...(accelerator ? { acceleratorProfile: accelerator } : {}),
   });
   if (fibo) {
@@ -1908,6 +1915,19 @@ export async function buildImageManifest(args: {
       ...(warnWords !== undefined ? { counted: imagePromptLength(prompt, lengthContext)?.counted ?? "words" } : {}),
     });
   }
+  manifest.details = describeImageJob({
+    job: "keyframe",
+    model,
+    settings: manifest.settings,
+    encoder: profile.textEncoder,
+    stepsSource: steps?.reason,
+    guidanceSource: guidance.source,
+    guidanceActive: guidanceActive(profile, guidance.effective),
+    negative: negativePath,
+    profile: accelerator?.name,
+    photos: photoCount,
+    sourceFrame: Boolean(imageGuide) || sceneReference,
+  });
   return manifest;
 }
 

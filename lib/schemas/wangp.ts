@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { imageRenderDetailsSchema } from "@/lib/schemas/render-details";
 
 /** WanGP model as returned by MCP discovery (spec Section 5.2 / 11.3). */
 export const wangpModelSchema = z.object({
@@ -141,6 +142,10 @@ export const wangpJobSchema = z.object({
   id: z.string(),
   status: wangpJobStatusSchema,
   progress: z.number().min(0).max(100),
+  /** What WanGP says it is doing, e.g. "loading_model", and the step it is on. Only while running. */
+  phase: z.string().optional(),
+  step: z.number().optional(),
+  totalSteps: z.number().optional(),
   generatedFiles: z.array(z.string()),
   errors: z.array(z.string()),
 });
@@ -191,6 +196,8 @@ export const wangpGenerationSettingsSchema = z.object({
   generatedFiles: z.array(z.string()),
   errors: z.array(z.string()),
   promptWarnings: z.array(z.string()).optional(),
+  /** Image jobs: the settings as the user is shown them. */
+  details: imageRenderDetailsSchema.optional(),
   reproducibility: z.object({
     storyforgeVersion: z.string(),
     modelName: z.string(),

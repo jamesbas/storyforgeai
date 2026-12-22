@@ -661,6 +661,45 @@ export default function HelpPage() {
             them would quietly degrade them to plain cuts.
           </p>
 
+          <h3 className={h3}>What a keyframe is rendered with (Storyboard screen)</h3>
+          <p className={p}>
+            While an image renders, a panel above the scene chips shows its image model, size, steps,
+            CFG, and the length of its prompt in words and tokens, with the current step and the time
+            so far. The scene&apos;s own card shows the same panel, which is where to look after{" "}
+            <strong>Generate media</strong> or a one-frame preview. Clicking a chip jumps to that
+            scene. Face swaps appear here with their own model and steps; clips do not.
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li className={li}>
+              <strong>Waiting for the GPU</strong> means another render, or the planning model, still
+              has it. <strong>Loading the model</strong> can take longer than the render itself.
+            </li>
+            <li className={li}>
+              <strong>Prompt tokens</strong> are shown against what the model reads, where that is
+              known. A <strong>~</strong> marks an estimate from the word count. Counts are exact on
+              Krea 2, FLUX.2 Klein and Z-Image when <code>PROMPT_TOKENIZER_PATH</code> is set.
+            </li>
+            <li className={li}>
+              <strong>CFG … (off)</strong> means guidance has no effect at that value on this model,
+              which is normal for Turbo and other distilled models.
+            </li>
+            <li className={li}>
+              <strong>More details</strong> says where the steps and CFG came from, and lists the
+              seed, LoRAs, reference images, and what happened to the negative prompt.
+            </li>
+            <li className={li}>
+              <strong>Prompt sent to the model</strong> is the exact text. It differs from the scene
+              card because reference notes, LoRA trigger words and exclusions are added at render time.
+            </li>
+          </ul>
+          <p className={p}>
+            Each finished keyframe keeps these under <strong>Start frame render details</strong> and{" "}
+            <strong>End frame render details</strong> on its card. A frame carried over from the
+            previous scene, imported, or rendered before version 3.55 has none, and a face-swapped
+            frame shows the render underneath the swap. The step is read from WanGP about every 3
+            seconds, so a fast render skips some.
+          </p>
+
           <h3 className={h3}>Rearranging the running order (Storyboard screen)</h3>
           <p className={p}>
             Each scene card carries <strong>Move up</strong> and <strong>Move down</strong> at the

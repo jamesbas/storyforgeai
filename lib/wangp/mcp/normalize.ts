@@ -681,5 +681,17 @@ export function normalizeJob(value: unknown, fallbackId?: string): WangpJob {
       ? 100
       : Math.min(100, Math.max(0, reportedProgress ?? finite(source.progress) ?? 0));
 
-  return { id, status, progress, generatedFiles, errors };
+  const phase = typeof progressState?.phase === "string" && progressState.phase ? progressState.phase : undefined;
+  const live = status === "running";
+  return {
+    id,
+    status,
+    progress,
+    generatedFiles,
+    errors,
+    ...(live && phase !== undefined ? { phase } : {}),
+    ...(live && currentStep !== undefined && totalSteps !== undefined && totalSteps > 0
+      ? { step: currentStep, totalSteps }
+      : {}),
+  };
 }

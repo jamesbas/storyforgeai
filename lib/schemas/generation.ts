@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { maybe } from "@/lib/schemas/maybe";
+import { imageRenderDetailsSchema } from "@/lib/schemas/render-details";
 
 /** QC result (spec Section 16). */
 export const qcResultSchema = z.object({
@@ -51,6 +52,8 @@ export const sceneAttemptSchema = z.object({
   audioPath: maybe(z.string()),
   settingsIds: z.array(z.string()),
   promptWarnings: maybe(z.array(z.string())),
+  /** What each rendered keyframe was sent, matched to a frame by file. Absent on older attempts. */
+  frameRenders: maybe(z.array(imageRenderDetailsSchema)),
   qcResult: maybe(qcResultSchema),
   approved: z.boolean(),
   createdAt: z.string(),
@@ -72,5 +75,6 @@ export const scenePreviewSchema = z.object({
   endFramePath: maybe(z.string()),
   updatedAt: z.string(),
   promptWarnings: maybe(z.array(z.string())),
+  frameRenders: maybe(z.array(imageRenderDetailsSchema)),
 });
 export type ScenePreview = z.infer<typeof scenePreviewSchema>;
