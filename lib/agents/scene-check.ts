@@ -13,9 +13,9 @@ import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { sceneRequirements } from "@/lib/agents/requirement-binding";
 import {
-  sceneStateTimeline, stateFacts, stateWords, type ResolvedState, type StateWords,
+  physicalChecksOn, sceneStateTimeline, stateFacts, stateWords, type ResolvedState, type StateWords,
 } from "@/lib/agents/scene-state";
-import { stateIssues, type StateGateCode } from "@/lib/agents/state-gate";
+import { KEYFRAME_STATE_CODES, stateIssues, type StateGateCode } from "@/lib/agents/state-gate";
 import type { SceneStates } from "@/lib/schemas/scene-state";
 import type { FrameParticipantPair } from "@/lib/agents/frame-contract";
 import {
@@ -233,6 +233,17 @@ function opensOnPrevious(sources: SceneCheckSources): boolean {
 function keyframeIdentity(sources: SceneCheckSources): { start?: string; end?: string } {
   const { start, end } = sources.renderedFrames ?? sources.frames ?? {};
   return { ...(start && !sources.startInherited ? { start } : {}), ...(end ? { end } : {}) };
+}
+
+/** What a finished check can say of the physical checks. Undefined where the project does not track them. */
+export function physicalCoverage(sources: SceneCheckSources, input: SceneCheckInput): SceneCheck["physical"] {
+  if (!physicalChecksOn(sources.project)) return undefined;
+  const physical = physicalStateOf(sources);
+  if (!physical) return "unread";
+  // The rules read everything recorded, also of people the card leaves out of the
+  // frame; a look at the frames is held only to what the frame should show.
+  const looked = input.depth === "keyframes" ? input.state : stateWords(physical);
+  return looked && (looked.start.length || looked.end.length) ? "included" : "nothing_recorded";
 }
 
 /** What this scene's own frames must show of bodies and objects. Undefined when that is nothing. */
@@ -898,9 +909,6 @@ export const KEYFRAME_STATE_DIRECTIVE =
   "small to make out, hidden or out of frame, or about hands that are out of frame. Where the person " +
   "is not in the frame at all, report person_missing and neither of these. Use severity 'warning' " +
   "for both. As evidence quote the line from `held`, copied exactly, with source 'state'.";
-/** The findings only a recorded state can support. */
-const KEYFRAME_STATE_CODES = new Set(["restraint_broken", "object_misplaced"]);
-
 /** The category a keyframe finding belongs in, whatever the model called it. */
 const KEYFRAME_CATEGORY: Record<string, SceneFinding["category"]> = {
   seat_wrong: "concept",

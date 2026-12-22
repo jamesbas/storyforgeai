@@ -1702,6 +1702,13 @@ story slice or rendered frames — change. Status is computed server-side
   trim. `input.state` and `STATE_REVIEW_DIRECTIVE` exist only where there is a state, so no
   other project's hash moves. Every finding that rests on a
   state is a `warning`, the model's included: `resolveFollowUp` holds on errors only.
+- **Unread cards.** `readUnreadCards` (`scene-state-reading.ts`) reads every card in
+  `unreadScenes` and merges the result into the record as it is by then, so an edit or a
+  correction made meanwhile wins. `POST /scene-states` calls it for *Read all cards*, and the
+  check queue calls it once per run before the first check (`readCardsFirst`), except for
+  checks queued `afterRender`: a render never starts planning work. A failure does not stop
+  the checks. `SceneCheck.physical` records whether the state was part of a result
+  (`physicalCoverage`): `included`, `nothing_recorded` or `unread`.
 - **Keyframes against the state.** For a keyframe check `input.state` holds only
   `stateFacts` sentences, uncapped and without a carried start frame, sent as
   `expected.<frame>.held` with `KEYFRAME_STATE_DIRECTIVE`. `restsOnState` then drops a

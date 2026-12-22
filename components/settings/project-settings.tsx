@@ -1111,8 +1111,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             hands are, then keeps it from scene to scene. The keyframe prompts state it, the clip prompt
             is told what changes, and the Scene Check warns where something changes with no reason or an
             arm cannot reach. These are advice: they never hold a render. It costs about one short
-            planning call for every six scenes, the next time prompts are written, and one when a card is
-            edited. Correct a reading on the scene&apos;s <strong>Physical state</strong> row.
+            planning call for every six scenes, the next time you write prompts, run a scene check or press
+            <strong> Read all cards</strong> on the storyboard, and one when a card is edited. Correct a reading on the scene&apos;s <strong>Physical state</strong> row.
             {isRealisticStyle(project.style) ? "" : (
               <strong> This project&apos;s style does not follow everyday physics, so it is not used here.</strong>
             )}

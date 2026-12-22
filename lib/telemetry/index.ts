@@ -99,6 +99,8 @@ export type TelemetryEvent =
   | "scene_check.enqueued"
   | "scene_check.started"
   | "scene_check.finished"
+  | "scene_check.cards_failed"
+  | "scene_state.read"
   | "scene_check.failed"
   | "scene_check.cancelled"
   | "scene_check.findings_dropped"

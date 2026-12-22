@@ -26,6 +26,15 @@ export const STATE_GATE_CODES = [
 ] as const;
 export type StateGateCode = (typeof STATE_GATE_CODES)[number];
 
+/** What a look at the rendered frames can report against the recorded state. */
+export const KEYFRAME_STATE_CODES: ReadonlySet<string> = new Set(["restraint_broken", "object_misplaced"]);
+
+const PHYSICAL_CODES: ReadonlySet<string> = new Set([...STATE_GATE_CODES, ...KEYFRAME_STATE_CODES, "state_missing_in_prompt"]);
+
+/** Whether a scene check finding comes from the physical checks: a rule on the recorded state, or one quoting it. */
+export const isPhysicalFinding = (finding: { code: string; evidence: readonly { source: string }[] }): boolean =>
+  PHYSICAL_CODES.has(finding.code) || finding.evidence.some((item) => item.source === "state");
+
 export type StateIssue = {
   code: StateGateCode;
   /** Who or what it is about, which keeps two findings of one code apart. */

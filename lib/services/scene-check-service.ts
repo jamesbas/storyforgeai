@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   buildSceneCheckInput,
+  physicalCoverage,
   ruleFindings,
   runDeepCheck,
   runKeyframeCheck,
@@ -24,6 +25,7 @@ import {
   updateScenePrompts,
 } from "@/lib/services/project-service";
 import { resolveProjectCast } from "@/lib/services/character-service";
+import { readUnreadCards } from "@/lib/services/scene-state-reading";
 import {
   clearFinished,
   enqueueKeyframeRerun,
@@ -72,7 +74,15 @@ export type SceneCheckEntry = {
   afterRender?: boolean;
 };
 
-type CheckStore = { entries: SceneCheckEntry[]; running: boolean; followUps: Map<string, RenderFollowUp> };
+/** The scene cards being read for their physical state before the checks that need it. */
+export type CardReading = { state: "reading" | "done"; done: number; total: number; startedAt: string };
+
+type CheckStore = {
+  entries: SceneCheckEntry[];
+  running: boolean;
+  followUps: Map<string, RenderFollowUp>;
+  reading: Map<string, CardReading>;
+};
 
 /**
  * "Check first" on a rerun: what to render once the checks finish.
@@ -94,8 +104,9 @@ export type RenderFollowUp = {
 const globalRef = globalThis as unknown as { __storyforgeSceneChecks?: CheckStore };
 
 function store(): CheckStore {
-  globalRef.__storyforgeSceneChecks ??= { entries: [], running: false, followUps: new Map() };
+  globalRef.__storyforgeSceneChecks ??= { entries: [], running: false, followUps: new Map(), reading: new Map() };
   globalRef.__storyforgeSceneChecks.followUps ??= new Map();
+  globalRef.__storyforgeSceneChecks.reading ??= new Map();
   return globalRef.__storyforgeSceneChecks;
 }
 
@@ -104,6 +115,8 @@ export type SceneCheckProgress = {
   active: boolean;
   remaining: number;
   followUp?: RenderFollowUp;
+  /** Set once this run had cards to read, and kept until the next run starts. */
+  cards?: CardReading;
 };
 
 export function getSceneCheckProgress(projectId: string): SceneCheckProgress {
@@ -112,7 +125,8 @@ export function getSceneCheckProgress(projectId: string): SceneCheckProgress {
     .sort((a, b) => a.sceneNumber - b.sceneNumber);
   const remaining = entries.filter((e) => e.state === "pending" || e.state === "running").length;
   const followUp = store().followUps.get(projectId);
-  return { entries, active: remaining > 0, remaining, ...(followUp ? { followUp } : {}) };
+  const cards = store().reading.get(projectId);
+  return { entries, active: remaining > 0, remaining, ...(followUp ? { followUp } : {}), ...(cards ? { cards } : {}) };
 }
 
 /** Projects with checks pending or running — for the GPU-wide busy check. */
@@ -230,6 +244,7 @@ export async function enqueueSceneChecks(
   // A new run starts from a clean slate once nothing is left in flight.
   if (!getSceneCheckProgress(projectId).active) {
     state.entries = state.entries.filter((entry) => entry.projectId !== projectId);
+    if (state.reading.get(projectId)?.state === "done") state.reading.delete(projectId);
     if (state.followUps.get(projectId)?.state !== "waiting") state.followUps.delete(projectId);
   }
   const waiting = new Set(state.entries
@@ -274,10 +289,18 @@ async function drain(): Promise<void> {
   if (state.running) return;
   state.running = true;
   let afterRender = false;
+  /** Projects whose cards this run has already tried to read, so one it cannot read is tried once. */
+  const cardsTried = new Set<string>();
   try {
     for (;;) {
       const entry = state.entries.find((candidate) => candidate.state === "pending");
       if (!entry) break;
+      if (!entry.afterRender && !cardsTried.has(entry.projectId)) {
+        cardsTried.add(entry.projectId);
+        await readCardsFirst(entry.projectId);
+        // Looked for again, because it may have been cancelled meanwhile.
+        continue;
+      }
       afterRender ||= Boolean(entry.afterRender);
       entry.state = "running";
       entry.startedAt = new Date().toISOString();
@@ -290,13 +313,40 @@ async function drain(): Promise<void> {
         logEvent("scene_check.failed", { projectId: entry.projectId, sceneId: entry.sceneId, error: entry.error });
       }
       entry.finishedAt = new Date().toISOString();
-      if (!getSceneCheckProgress(entry.projectId).active) await resolveFollowUp(entry.projectId);
+      if (!getSceneCheckProgress(entry.projectId).active) {
+        cardsTried.delete(entry.projectId);
+        await resolveFollowUp(entry.projectId);
+      }
     }
   } finally {
     state.running = false;
   }
   // The render that queued these has already unloaded the engine once; the checks loaded it again.
   if (afterRender) await releaseEngineAfterChecks();
+}
+
+/**
+ * Read the cards nobody has read yet before the checks that would use them.
+ *
+ * Without this a project that turned physical checks on after its storyboard was
+ * written was checked without them, and nothing said so. The whole board is read
+ * rather than the scenes picked, because each scene's state carries on from the
+ * one before it. Checks that follow a render skip it: a render never sets off
+ * planning work. If it fails the checks still run, and each says it was left out.
+ */
+async function readCardsFirst(projectId: string): Promise<void> {
+  const { reading } = store();
+  const startedAt = new Date().toISOString();
+  try {
+    await readUnreadCards(projectId, {
+      onProgress: ({ done = 0, total = 0 }) => reading.set(projectId, { state: "reading", done, total, startedAt }),
+      shouldStop: () => !store().entries.some((entry) => entry.projectId === projectId && entry.state === "pending"),
+    });
+  } catch (err) {
+    logEvent("scene_check.cards_failed", { projectId, error: err instanceof Error ? err.message : String(err) });
+  }
+  const now = reading.get(projectId);
+  if (now) reading.set(projectId, { ...now, state: "done", done: now.total });
 }
 
 async function releaseEngineAfterChecks(): Promise<void> {
@@ -330,7 +380,7 @@ export async function checkSceneNow(
   const rules = ruleFindings(sources);
   const provider = getPlanningProvider();
   const previous = record.sceneChecks?.[sceneId]?.[depth];
-  const check = depth === "quick"
+  const result = depth === "quick"
     ? await runQuickCheck({ input, rules, provider, previous, sceneId })
     : depth === "keyframes"
       ? await keyframeCheckOf(sources, input, previous)
@@ -346,6 +396,7 @@ export async function checkSceneNow(
             images: vision ? await loadQcImages([sources.frames?.start, sources.frames?.end]) : [],
           });
         })();
+  const check = withPhysical(result, sources, input);
 
   await saveCheck(projectId, sceneId, check);
   logEvent("scene_check.finished", {
@@ -353,6 +404,20 @@ export async function checkSceneNow(
     findings: check.findings.length, durationMs: check.durationMs,
   });
   return check;
+}
+
+/**
+ * Record whether the physical checks were part of this result. The rules on them
+ * run whatever the reviewer answered, but a look at the frames that never
+ * happened looked at nothing.
+ */
+function withPhysical(
+  check: SceneCheck,
+  sources: Parameters<typeof physicalCoverage>[0],
+  input: ReturnType<typeof buildSceneCheckInput>,
+): SceneCheck {
+  const physical = check.depth === "keyframes" && check.coverage === "failed" ? undefined : physicalCoverage(sources, input);
+  return physical ? { ...check, physical } : check;
 }
 
 /**
@@ -415,7 +480,9 @@ export async function checkRenderedKeyframes(
   // Freshly rendered, so these are the renders themselves; the swap comes later.
   sources.renderedFrames = sources.frames;
   const input = buildSceneCheckInput(sources, "keyframes");
-  const check = await lookAtKeyframes(sources, input, record.sceneChecks?.[sceneId]?.keyframes, frames.startInherited);
+  const check = withPhysical(
+    await lookAtKeyframes(sources, input, record.sceneChecks?.[sceneId]?.keyframes, frames.startInherited), sources, input,
+  );
   await saveCheck(projectId, sceneId, check);
   logEvent("scene_check.keyframes", {
     projectId, sceneId, coverage: check.coverage, findings: check.findings.length, durationMs: check.durationMs,

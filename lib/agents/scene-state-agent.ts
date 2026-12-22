@@ -12,7 +12,7 @@ import type { FailureReason } from "@/lib/schemas/provenance";
 import type { PlanningProvider, ProviderResult } from "@/lib/agents/llm/provider";
 import { composeExecution, providerCall, type ExecutionCollector } from "@/lib/agents/provenance";
 import { PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
-import { currentState, physicalChecksOn, sceneStateTimeline } from "@/lib/agents/scene-state";
+import { currentState, physicalChecksOn, sceneStateTimeline, unreadScenes } from "@/lib/agents/scene-state";
 import type { ProgressReporter } from "@/lib/agents/types";
 import { cardFingerprint } from "@/lib/storyboard/card-fingerprint";
 
@@ -112,13 +112,14 @@ export async function ensureSceneStates(
     onProgress?: ProgressReporter;
     /** Read only this scene's card, leaving any other that is out of date. */
     only?: string;
+    /** Asked before each call. What was read by then is kept. */
+    shouldStop?: () => boolean;
   } = {},
 ): Promise<{ states: SceneStates; fresh: boolean } | undefined> {
   if (!physicalChecksOn(project) || !scenes.length) return undefined;
   const states: SceneStates = { ...stored };
-  const stale = new Set(scenes
-    .filter((scene) => (options.only === undefined || scene.id === options.only) &&
-      !currentState(states, scene) && states[scene.id]?.source !== "user")
+  const stale = new Set(unreadScenes(scenes, states)
+    .filter((scene) => options.only === undefined || scene.id === options.only)
     .map((scene) => scene.id));
   if (!stale.size || !provider) return { states, fresh: false };
 
@@ -129,6 +130,7 @@ export async function ensureSceneStates(
   let format: string | undefined;
   let failure: { reason: FailureReason; detail?: string } | undefined;
   for (const [index, batch] of batches.entries()) {
+    if (options.shouldStop?.()) break;
     options.onProgress?.({ phase: "Reading the physical state", done: index, total: batches.length });
     const before = scenes[batch.from - 1];
     const previousEnd: FrameState | undefined = before && sceneStateTimeline(project, scenes, states).get(before.id)?.end;

@@ -11,6 +11,33 @@ import {
   type SceneFinding,
 } from "@/lib/schemas/scene-check";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
+import { isPhysicalFinding } from "@/lib/agents/state-gate";
+
+/** Whether the project tracks physical state; `style` when it is on but the look need not obey physics. */
+export type PhysicalSetting = "on" | "off" | "style";
+
+/** One line saying whether the physical checks were part of a result, so their silence is never mistaken for a pass. */
+function PhysicalLine({ check, setting }: { check: SceneCheck; setting: PhysicalSetting }) {
+  const found = check.findings.filter(isPhysicalFinding).length;
+  const [text, warn] = ((): [string, boolean] => {
+    if (found) return [`included — ${found} of the findings below, marked "physical".`, false];
+    if (check.physical === "included") return ["included — no problems found.", false];
+    if (check.physical === "nothing_recorded") {
+      return ["included, but nobody held and nothing carried is recorded here, so there was nothing to check.", false];
+    }
+    if (check.physical === "unread") {
+      return ["not included, because this scene's card has no up-to-date reading. Open Physical state to read or correct it, then check again.", true];
+    }
+    if (setting === "off") return ["off for this project. Turn them on in Project settings, under Scene check.", false];
+    if (setting === "style") return ["not used, because this project's style need not follow everyday physics.", false];
+    return ["not included in this result. Run the check again to include them.", true];
+  })();
+  return (
+    <p className={`text-[11px] ${warn ? "text-amber-200/90" : "text-slate-400"}`} data-testid="scene-check-physical">
+      Physical checks: {text}
+    </p>
+  );
+}
 
 export const DEPTH_LABEL: Record<SceneCheckDepth, string> = {
   quick: "Quick",
@@ -162,6 +189,7 @@ export function SceneCheckPanel({
   status,
   running,
   busy,
+  physical,
   onRun,
   onAccept,
   onApplied,
@@ -179,6 +207,7 @@ export function SceneCheckPanel({
   /** This scene's place in a running batch, if it has one. */
   running?: { depth: SceneCheckDepth; state: "pending" | "running" };
   busy?: boolean;
+  physical?: PhysicalSetting;
   onRun: (depth: SceneCheckDepth) => void;
   onAccept: (depth: SceneCheckDepth, findingId: string, accepted: boolean) => void;
   onApplied: (record: ProjectRecord) => void;
@@ -420,6 +449,7 @@ export function SceneCheckPanel({
               </p>
             ) : null}
             {check.detail ? <p className="text-[11px] text-sky-200/80">{check.detail}</p> : null}
+            {physical ? <PhysicalLine check={check} setting={physical} /> : null}
             {rerender.message ? (
               <p
                 className={`text-[11px] ${rerender.failed ? "text-red-300" : "text-sky-200/90"}`}
@@ -486,6 +516,9 @@ export function SceneCheckPanel({
                           {finding.origin === "rule" ? "rule" : finding.origin === "vision" ? "seen in frame" : "review"}
                           {finding.certainty === "underspecified" ? " · underspecified" : ""}
                         </span>
+                        {isPhysicalFinding(finding) ? (
+                          <span className="rounded border border-white/15 px-1 text-[10px] text-slate-300">physical</span>
+                        ) : null}
                         {accepted ? <span className="text-slate-400">accepted as intentional</span> : null}
                         {finding.fixed ? (
                           <span className="text-green-300" data-testid="scene-check-finding-fixed">fix applied · re-check to confirm</span>

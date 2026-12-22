@@ -2559,9 +2559,17 @@ export default function HelpPage() {
           <p className={p}>
             <strong>Physical checks</strong> (project settings, under Scene check) keeps track of who
             is held and by what, who has each object and where the hands are. It is on for new
-            projects and off for existing ones. Each card is read once, when prompts are written, and
-            again only if it changes. A scene that carries on from the last one opens where that one
-            ended; a real cut starts bodies afresh and keeps who has what.
+            projects and off for existing ones. Each card is read once, when prompts are written or
+            before a scene check you start, and again only if it changes. A scene that carries on from
+            the last one opens where that one ended; a real cut starts bodies afresh and keeps who has
+            what.
+          </p>
+          <p className={p}>
+            If you turn it on for a storyboard already written, the storyboard page says how many cards
+            are not read yet. Press <strong>Read all cards</strong> to read them; your prompts are not
+            changed. Every check result then says whether the physical checks were included, and their
+            findings are marked <em>physical</em>. The first reading puts earlier Quick and Deep
+            results out of date, because they were made without it.
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li className={li}>

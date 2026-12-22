@@ -31,6 +31,15 @@ export function currentState(states: SceneStates | undefined, scene: StateScene)
   return state && state.card === cardFingerprint(scene) ? state : undefined;
 }
 
+/**
+ * The scenes whose card has still to be read: never read, or changed since. A
+ * correction made by hand is not one of them, even once its card has changed,
+ * because nothing reads over it unless asked.
+ */
+export function unreadScenes<S extends StateScene>(scenes: readonly S[], states: SceneStates | undefined): S[] {
+  return scenes.filter((scene) => !currentState(states, scene) && states?.[scene.id]?.source !== "user");
+}
+
 // ---------------------------------------------------------------------------
 // Names. The reader is told to use the same words every time and mostly does.
 

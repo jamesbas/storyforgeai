@@ -246,6 +246,7 @@ export function SceneStatePanel({ scene, projectId, state, busy = false, onSaved
           className="rounded-md border border-white/15 px-3 py-1.5 text-xs hover:border-accent disabled:opacity-50">
           {working === "read" ? "Reading…" : state ? "Read the card again" : "Read the card"}
         </button>
+        {busy ? <span className="self-center text-xs text-slate-500">Available when the current run finishes.</span> : null}
       </div>
       {saved ? (
         <p className="mt-2 text-xs text-emerald-300">

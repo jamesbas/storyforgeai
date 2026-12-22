@@ -17,6 +17,7 @@ import { SceneCheckFixAll } from "@/components/storyboard/scene-check-fix-all";
 import { keyframeCheckMode } from "@/lib/schemas/scene-check";
 import { physicalChecksOn } from "@/lib/agents/scene-state";
 import { useSceneChecks } from "@/components/storyboard/use-scene-checks";
+import { PhysicalStateTools } from "@/components/storyboard/physical-state-tools";
 import { BulkPromptTools } from "@/components/storyboard/bulk-prompt-tools";
 import { SelectedScenePromptTools } from "@/components/storyboard/selected-scene-prompt-tools";
 import { LlmThroughputMeter } from "@/components/shared/llm-throughput-meter";
@@ -2005,6 +2006,17 @@ export function StoryboardView({ projectId }: { projectId: string }) {
               />
             ) : null}
 
+            {storyboard.scenes.length > 0 && physicalChecksOn(record.project) ? (
+              <PhysicalStateTools
+                projectId={projectId}
+                scenes={storyboard.scenes}
+                states={record.sceneStates}
+                disabled={busy || rewritingAll || promptToolsBusy || Boolean(remoteAgent) || Boolean(queue?.active) || queueBusy || Boolean(sceneBusy) || Boolean(sceneChecks.data?.progress.active)}
+                onSaved={setRecord}
+                onBusyChange={setPromptToolsBusy}
+              />
+            ) : null}
+
             {storyboard.scenes.length > 0 ? (
               <SceneCheckTools
                 scenes={storyboard.scenes}
@@ -2387,6 +2399,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                         return entry ? { depth: entry.depth, state: entry.state as "pending" | "running" } : undefined;
                       })()}
                       busy={sceneBusy === scene.id || promptToolsBusy || sceneChecks.data?.fixRun?.state === "fixing"}
+                      physical={record.project.physicalChecks !== "on" ? "off" : physicalChecksOn(record.project) ? "on" : "style"}
                       onRun={(depth) => void sceneChecks.run([scene.id], depth)}
                       onAccept={(depth, findingId, accepted) =>
                         void sceneChecks.accept(scene.id, depth, findingId, accepted)

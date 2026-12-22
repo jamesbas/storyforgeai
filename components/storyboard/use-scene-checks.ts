@@ -41,6 +41,7 @@ export function useSceneChecks(
   });
   const followUpState = useRef<string | undefined>(undefined);
   const fixRunMark = useRef<string | undefined>(undefined);
+  const cardsMark = useRef<string | undefined>(undefined);
 
   const refresh = useCallback(async (isCurrent: () => boolean = () => true, version?: string) => {
     try {
@@ -60,6 +61,11 @@ export function useSceneChecks(
       const mark = fixRun ? `${fixRun.startedAt}:${fixRun.processed}:${fixRun.state}` : undefined;
       if (fixRunMark.current !== undefined && mark !== fixRunMark.current) rendersQueued.current?.();
       fixRunMark.current = mark;
+      // Cards read ahead of a check are saved on the project, which this page holds a copy of.
+      const cards = next.progress.cards;
+      const cardsRead = cards?.state === "done" ? cards.startedAt : undefined;
+      if (cardsRead && cardsRead !== cardsMark.current) rendersQueued.current?.();
+      cardsMark.current = cardsRead ?? cardsMark.current;
     } catch {
       // Status is best-effort; the next poll or edit tries again.
     }
@@ -73,7 +79,7 @@ export function useSceneChecks(
   useLoadEffect(loadForVersion);
 
   const fixing = data?.fixRun?.state === "fixing" || data?.fixRun?.state === "rendering";
-  const waiting = Boolean(data?.progress.active) || data?.progress.followUp?.state === "waiting" || fixing;
+  const waiting = Boolean(data?.progress.active) || data?.progress.cards?.state === "reading" || data?.progress.followUp?.state === "waiting" || fixing;
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setInterval(() => void refresh(), 2500);

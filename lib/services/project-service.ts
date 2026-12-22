@@ -114,7 +114,7 @@ export function appendHistory(
 }
 
 /** Fold a run's provenance into the record, keeping the retention bounds. */
-function withExecutions(
+export function withExecutions(
   existing: ArtifactExecution[] | undefined,
   produced: ArtifactExecution[],
 ): ArtifactExecution[] | undefined {

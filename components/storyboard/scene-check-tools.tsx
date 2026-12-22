@@ -48,7 +48,9 @@ export function SceneCheckTools({
         Check selected scenes
         {progress?.active ? (
           <span className="ml-2 text-sky-300">
-            {running ? `checking scene ${running.sceneNumber}` : "queued"} · {progress.remaining} left
+            {progress.cards?.state === "reading"
+              ? `reading the scene cards first (${progress.cards.done + 1} of ${progress.cards.total})`
+              : running ? `checking scene ${running.sceneNumber}` : "queued"} · {progress.remaining} left
           </span>
         ) : null}
       </summary>
@@ -60,7 +62,9 @@ export function SceneCheckTools({
           the story beat, the scenes either side and the rendered keyframes; <strong>Keyframes</strong>{" "}
           looks only at the rendered keyframes — who sits where, how many people, the place, the
           clothing and whether the action is shown. Nothing is changed:
-          each finding offers a fix you can preview and apply, or accept as intentional.
+          each finding offers a fix you can preview and apply, or accept as intentional. With{" "}
+          <strong>Physical checks</strong> on in the project settings, any card not read yet is read
+          first, and each result says whether they were included.
         </p>
         {renderActive ? (
           <p className="text-[11px] text-amber-200/80">
