@@ -10,8 +10,10 @@ import {
   parseArgs,
   renderGuard,
   resultRow,
+  withProfile,
   withResolvedRefs,
 } from "@/scripts/image-ab/harness";
+import { parseAcceleratorProfile } from "@/lib/wangp/accelerator-profile";
 import {
   AB_TEST_NAMES,
   expandTest,
@@ -48,7 +50,7 @@ describe("the test registry", () => {
   it("expands every named test to the §8.6 run count", () => {
     const counts = Object.fromEntries(AB_TEST_NAMES.map((test) => [test, expandTest(test, prompts).length]));
     expect(counts).toEqual({
-      "negative-pairs": 11, steps: 9, "long-prompt": 10, bakeoff: 18, native: 4, reference: 5, handoff: 10,
+      "negative-pairs": 11, steps: 9, "long-prompt": 10, bakeoff: 18, native: 4, reference: 5, handoff: 10, profiles: 52,
     });
   });
 
@@ -206,6 +208,53 @@ describe("the test registry", () => {
     const other = expandTest("reference", prompts, { inputs: { ...inputs, subject: "Tracey" } });
     expect(other[1]!.settings.prompt).toMatch(/<image2> is a photograph of the person the prompt names first\.$/);
     expect(expandTest("reference", prompts, { inputs })).toHaveLength(10);
+  });
+
+  /** SPEC-016 §15.2: every profile against its model's recipe, at 720p and Native. */
+  it("pairs each accelerator profile with its model's recipe at 1280x720 and Native", () => {
+    const runs = expandTest("profiles", prompts, { seeds: [777] });
+    const arms = (model: string) => runs.filter((run) => run.model === model).map((run) => run.id.split("/")[2]);
+    expect(arms("minimax_h3_image")).toEqual([
+      "recipe@1280x720", "pdmd-2-steps@1280x720", "pdmd-4-steps@1280x720",
+      "recipe@5472x3072", "pdmd-2-steps@5472x3072", "pdmd-4-steps@5472x3072",
+    ]);
+    expect(arms("qwen_image_21_turbo_7B")).toEqual(["recipe@1280x720", "recipe@2752x1536"]);
+    expect(arms("flux3_klein_base")).toEqual([
+      "recipe@1280x720", "anyflow-2.0-klein-base-4-steps@1280x720",
+      "recipe@2048x1152", "anyflow-2.0-klein-base-4-steps@2048x1152",
+    ]);
+    expect(arms("qwen_image_21_7B")).toHaveLength(14);
+    const pdmd = runs.find((run) => run.id === "profiles/minimax_h3_image/pdmd-4-steps@5472x3072/s777")!;
+    expect(pdmd.profile).toBe("accelerator_profile:minimax_h3_image/pDMD 4 Steps.json");
+    expect(pdmd.settings).toMatchObject({ prompt: prompts.appendixA, resolution: "5472x3072" });
+    expect(runs.find((run) => run.id.includes("/recipe@"))).not.toHaveProperty("profile");
+    // A negative sent at the profile's CFG 1, against what StoryForge sends.
+    const tomato = runs.filter((run) => run.id.includes("tomato"));
+    expect(tomato.map((run) => [run.settings.negative_prompt, run.profile])).toEqual([
+      ["", "accelerator_profile:qwen21/Viggle Turbo v0.2.1 6 Steps.json"],
+      [TOMATO_NEGATIVE, "accelerator_profile:qwen21/Viggle Turbo v0.2.1 6 Steps.json"],
+    ]);
+  });
+
+  it("lays a profile over an arm's recipe as the render does: its steps, CFG, sampler and LoRAs", () => {
+    const recipe = expandTest("profiles", prompts, { seeds: [777] })
+      .find((run) => run.id === "profiles/qwen_image_21_7B/viggle-turbo-v0.2.1-6-steps@1280x720/s777")!;
+    // The arm itself still carries the recipe; the runner applies the profile.
+    expect(recipe.settings).toMatchObject({ num_inference_steps: 40, guidance_scale: 4, sample_solver: "default" });
+    const profile = parseAcceleratorProfile(recipe.profile!, {
+      activated_loras: ["viggle.safetensors"], loras_multipliers: "1", num_inference_steps: 6,
+      sample_solver: "viggle_v02", guidance_scale: 1, negative_prompt: "",
+      custom_settings: { qwen21_kv_cache: "Disabled", rgba: "Disabled" },
+    });
+    const submitted = withProfile(recipe.settings, profile);
+    expect(submitted).toMatchObject({
+      num_inference_steps: 6, guidance_scale: 1, sample_solver: "viggle_v02",
+      custom_settings: { qwen21_kv_cache: "Disabled", rgba: "Disabled" },
+      activated_loras: ["viggle.safetensors"], loras_multipliers: "1",
+      prompt: recipe.settings.prompt, resolution: "1280x720", seed: 777,
+    });
+    // The profile never carries the job's own fields in.
+    expect(submitted).not.toHaveProperty("negative_prompt");
   });
 });
 

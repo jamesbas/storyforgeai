@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { loraSelectionSetSchema, sceneLoraMapSchema } from "@/lib/schemas/lora";
 import { MAX_REFERENCE_IMAGES } from "@/lib/schemas/character";
-import { imageGuidanceForSchema, imageStepsForSchema } from "@/lib/schemas/project";
+import { imageAcceleratorProfileForSchema, imageGuidanceForSchema, imageStepsForSchema } from "@/lib/schemas/project";
 import { REFERENCE_COMPRESSION_LEVELS } from "@/lib/wangp/reference-compression";
 import {
   ASPECT_RATIOS,
@@ -157,6 +157,11 @@ export const updateProjectModelsSchema = z.object({
    * `guidance: null` removes it. Undefined leaves every model's value alone.
    */
   imageGuidanceFor: imageGuidanceForSchema.optional(),
+  /**
+   * Accelerator profile for one image model: `{ modelType, profileId }` sets
+   * it, `profileId: null` removes it. Undefined leaves every model's alone.
+   */
+  imageAcceleratorProfileFor: imageAcceleratorProfileForSchema.optional(),
   /** Video denoising steps. Undefined means "decide from the model and its LoRA stack". */
   videoSteps: z.number().int().min(1).max(200).nullable().optional(),
   /** WanGP accelerator profile id for the video model; null clears it. */

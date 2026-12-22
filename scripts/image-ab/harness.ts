@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { countWords } from "@/lib/agents/media-prompt-spec";
+import { applyProfileSettings, type AppliedProfile } from "@/lib/wangp/accelerator-profile";
 import {
   AB_TEST_NAMES,
   AB_TESTS,
@@ -211,6 +212,20 @@ export function withResolvedRefs(run: AbRun, outputs: ReadonlyMap<string, string
 /** A prompt as the results file records it: identifiable, never quoted. */
 export function promptDigest(prompt: string): { sha256: string; words: number } {
   return { sha256: createHash("sha256").update(prompt).digest("hex"), words: countWords(prompt) };
+}
+
+/**
+ * An arm's settings with a WanGP accelerator profile laid over them, as
+ * StoryForge's keyframe render applies one (SPEC-016): the profile's sampler,
+ * CFG, custom settings and step count replace the recipe's, and its LoRAs are
+ * the stack, with multipliers exactly as WanGP wrote them.
+ */
+export function withProfile(settings: Record<string, unknown>, profile: AppliedProfile): Record<string, unknown> {
+  const next = { ...settings };
+  applyProfileSettings(next, profile);
+  next.activated_loras = profile.loras.map((lora) => lora.name);
+  next.loras_multipliers = profile.loras.map((lora) => lora.multiplier).join(" ");
+  return next;
 }
 
 /** What StoryForge itself would do with the arm's model, from the live profile. */

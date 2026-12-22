@@ -92,6 +92,7 @@ import { applyImageStepsPatch } from "@/lib/wangp/steps";
 import { namedNativeSize } from "@/lib/wangp/image-capabilities";
 import { guidanceRangeError } from "@/lib/wangp/settings";
 import { getWangpClient } from "@/lib/wangp/factory";
+import { profileName } from "@/lib/wangp/accelerator-profile";
 import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 import type { WangpModelSchema } from "@/lib/schemas/wangp";
 import { logEvent } from "@/lib/telemetry";
@@ -308,6 +309,37 @@ async function applyImageGuidancePatch(
 }
 
 /**
+ * One image model's accelerator profile write (SPEC-016). The id is checked
+ * against the profiles WanGP lists for that model, so a profile the model does
+ * not offer is refused on the screen rather than at render. With WanGP
+ * unreachable it is stored, and checked again at render.
+ */
+async function applyImageAcceleratorProfilePatch(
+  current: Record<string, string> | undefined,
+  change: { modelType: string; profileId: string | null } | undefined,
+): Promise<Record<string, string> | undefined> {
+  if (!change) return current;
+  const next = { ...current };
+  if (change.profileId === null) {
+    delete next[change.modelType];
+  } else {
+    let offered: { id: string }[] | undefined;
+    try {
+      offered = (await getWangpClient().listAcceleratorProfiles?.(change.modelType)) ?? [];
+    } catch {
+      offered = undefined;
+    }
+    if (offered && !offered.some((profile) => profile.id === change.profileId)) {
+      throw new ValidationError(
+        `The accelerator profile "${profileName(change.profileId)}" is not offered for ${change.modelType}.`,
+      );
+    }
+    next[change.modelType] = change.profileId;
+  }
+  return Object.keys(next).length ? next : undefined;
+}
+
+/**
  * The clip preset after a settings write.
  *
  * Clips never render at Native (SPEC-014 M5), and an absent clip preset means
@@ -377,6 +409,10 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       imageGuidanceByModel: await applyImageGuidancePatch(
         record.project.imageGuidanceByModel,
         patch.imageGuidanceFor,
+      ),
+      imageAcceleratorProfiles: await applyImageAcceleratorProfilePatch(
+        record.project.imageAcceleratorProfiles,
+        patch.imageAcceleratorProfileFor,
       ),
       videoSteps: resolveSteps(patch.videoSteps, record.project.videoSteps),
       // A profile belongs to the model it was listed for, so a new video pin

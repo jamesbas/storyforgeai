@@ -10,9 +10,11 @@ import {
   promptDigest,
   renderGuard,
   resultRow,
+  withProfile,
   withResolvedRefs,
   type StoryforgeLabels,
 } from "./image-ab/harness";
+import type { AppliedProfile } from "@/lib/wangp/accelerator-profile";
 import { expandTest, RECIPES, testModels, type AbRun } from "./image-ab/tests";
 
 /**
@@ -23,6 +25,7 @@ import { expandTest, RECIPES, testModels, type AbRun } from "./image-ab/tests";
  *   npm run image:ab -- steps --model flux3_klein_nvfp4
  *   npm run image:ab -- reference --carried <frame.png> --photo <person.png>
  *   npm run image:ab -- handoff --carried <f> --photo <p> --prompt-file <edit.txt> --legend --subject Maya
+ *   npm run image:ab -- profiles --model qwen_image_21_7B,minimax_h3_image
  *
  * Each named test (`scripts/image-ab/tests.ts`) submits hand-built settings
  * with `runToCompletion`, the pattern of `krea-negative-ab.ts`, so StoryForge's
@@ -92,7 +95,8 @@ async function main(): Promise<number> {
     for (const run of runs) {
       const shown = { ...run.settings, prompt: promptDigest(String(run.settings.prompt)) };
       log(`${run.label}\n  ${run.variable}\n  ${JSON.stringify(shown)}` +
-        (run.refsFrom?.length ? `\n  image_refs first: output of ${run.refsFrom.join(", ")}` : ""));
+        (run.refsFrom?.length ? `\n  image_refs first: output of ${run.refsFrom.join(", ")}` : "") +
+        (run.profile ? `\n  accelerator profile, laid over these settings at run time: ${run.profile}` : ""));
     }
     log(`\n${runs.length} run(s); nothing submitted.`);
     return 0;
@@ -130,9 +134,32 @@ async function main(): Promise<number> {
 
   const { previewImageSteps, runToCompletion } = await import("@/lib/services/wangp-service");
   const { imageModelProfile, negativeReach, wordCeilingFor } = await import("@/lib/wangp/image-capabilities");
+  const { parseAcceleratorProfile } = await import("@/lib/wangp/accelerator-profile");
   const client = getWangpClient();
   const catalogue = await client.listModels("image");
   const drifted = new Set<string>();
+
+  // Profile arms (SPEC-016): skipped, with a note, where WanGP does not list
+  // the model, reports its weights missing, or does not offer the profile.
+  // WanGP's v2 catalogue does not report availability, so a listed model whose
+  // weights are absent still renders, after WanGP downloads them.
+  const profiles = new Map<string, AppliedProfile>();
+  const skipped = new Map<string, string>();
+  for (const run of runs.filter((entry) => entry.profile)) {
+    const key = `${run.model} ${run.profile}`;
+    if (profiles.has(key) || skipped.has(key)) continue;
+    const listed = catalogue.find((entry) => entry.modelType === run.model);
+    const offered = listed && listed.metadata.availability !== "missing"
+      ? await client.getAcceleratorProfile?.(run.model, run.profile!)
+      : undefined;
+    if (offered) profiles.set(key, parseAcceleratorProfile(run.profile!, offered));
+    else skipped.set(key, !listed
+      ? `${run.model} is not in WanGP's catalogue`
+      : listed.metadata.availability === "missing"
+        ? `${run.model}'s weights are missing`
+        : `WanGP does not offer ${run.profile} for ${run.model}`);
+  }
+  for (const [, reason] of skipped) console.warn(`Skipping profile arms: ${reason}.`);
 
   /** What StoryForge would do with this model; a label only, never applied. */
   async function labelsFor(run: AbRun, submitted: Record<string, unknown>): Promise<StoryforgeLabels | undefined> {
@@ -148,7 +175,8 @@ async function main(): Promise<number> {
       drifted.add(run.model);
       console.warn(`  recipe drift: the registry says ${registered} steps for ${run.model}, WanGP now ${profile.recipe.steps}.`);
     }
-    const steps = previewImageSteps(model, schema, [], {}, "standard", undefined, profile);
+    const accelerator = run.profile ? profiles.get(`${run.model} ${run.profile}`) : undefined;
+    const steps = previewImageSteps(model, schema, [], {}, "standard", undefined, profile, accelerator);
     const negative = String(submitted.negative_prompt ?? "").trim()
       ? negativeReach(profile, {
           guidance: numeric(submitted.guidance_scale) ?? profile.recipe.guidance,
@@ -174,15 +202,23 @@ async function main(): Promise<number> {
   const outputs = new Map<string, string>();
   const seenModels = new Set<string>();
   let failures = 0;
+  let skips = 0;
   for (const [index, run] of runs.entries()) {
     const startedAt = new Date();
     let submitted = run.settings;
+    const profileKey = run.profile ? `${run.model} ${run.profile}` : undefined;
+    if (profileKey && skipped.has(profileKey)) {
+      skips += 1;
+      log(`\n[${index + 1}/${runs.length}] ${run.label}\n  skipped: ${skipped.get(profileKey)}`);
+      continue;
+    }
     // WanGP loads a model on its first job, so that run's time includes the load.
     const firstOnModel = !seenModels.has(run.model);
     seenModels.add(run.model);
     log(`\n[${index + 1}/${runs.length}] ${run.label}${firstOnModel ? " (first on this model: includes loading it)" : ""}\n  ${run.variable}`);
     try {
       submitted = withResolvedRefs(run, outputs);
+      if (profileKey) submitted = withProfile(submitted, profiles.get(profileKey)!);
       const storyforge = await labelsFor(run, submitted).catch((error: unknown) => {
         console.warn(`  (no StoryForge labels: ${error instanceof Error ? error.message : error})`);
         return undefined;
@@ -205,7 +241,8 @@ async function main(): Promise<number> {
     }
   }
 
-  log(`\n${runs.length - failures} of ${runs.length} rendered; results appended to ${out}.`);
+  log(`\n${runs.length - failures - skips} of ${runs.length} rendered` +
+    `${skips ? `, ${skips} skipped` : ""}; results appended to ${out}.`);
   log("Open the images side by side: JPEG encoding is not deterministic, so bytes decide nothing.");
   return failures ? 1 : 0;
 }

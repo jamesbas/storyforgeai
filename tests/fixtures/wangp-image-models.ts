@@ -1,4 +1,5 @@
 import type { WangpModel, WangpModelSchema } from "@/lib/schemas/wangp";
+import { profileName, type AcceleratorProfileSummary } from "@/lib/wangp/accelerator-profile";
 import { normalizeModelSchema } from "@/lib/wangp/mcp/normalize";
 import { MockWangpClient } from "@/lib/wangp/mock-client";
 
@@ -142,6 +143,84 @@ export const WANGP_IMAGE_MODELS = {
 
 export type FixtureModelType = keyof typeof WANGP_IMAGE_MODELS;
 
+export type WangpProfileFixture = { id: string; recommended?: boolean; content: Record<string, unknown> };
+
+const QWEN21_LORAS = "https://huggingface.co/DeepBeepMeep/Qwen_image_2/resolve/main/loras";
+const QWEN21_PROFILE_SETTINGS = {
+  guidance_scale: 1,
+  negative_prompt: "",
+  custom_settings: { qwen21_kv_cache: "Disabled", rgba: "Disabled" },
+};
+
+/**
+ * Image accelerator profiles (SPEC-016) as `wangp_model(action="profiles")`
+ * served them on 2026-12-21: the list's ids and recommended mark, and each
+ * profile's content read by `setting_id`. A subset per model; FLUX 3 Klein
+ * NVFP4 and Krea 2 offer none. Turbo Alpha is the one that sets no CFG.
+ */
+export const WANGP_IMAGE_PROFILES: Partial<Record<FixtureModelType, WangpProfileFixture[]>> = {
+  qwen_image_21_7B: [
+    {
+      id: "accelerator_profile:qwen21/Pruna v0.1 8 Steps.json",
+      recommended: true,
+      content: {
+        activated_loras: [`${QWEN21_LORAS}/p_qwen_image_2.1_8step_v0.1.safetensors`],
+        loras_multipliers: "1",
+        num_inference_steps: 8,
+        sample_solver: "pruna",
+        ...QWEN21_PROFILE_SETTINGS,
+      },
+    },
+    {
+      id: "accelerator_profile:qwen21/Viggle Turbo v0.2.1 6 Steps.json",
+      content: {
+        activated_loras: [`${QWEN21_LORAS}/Qwen-Image-2.1-viggle-turbo-v0.2.1-6step-lora-r256.safetensors`],
+        loras_multipliers: "1",
+        num_inference_steps: 6,
+        sample_solver: "viggle_v02",
+        ...QWEN21_PROFILE_SETTINGS,
+      },
+    },
+  ],
+  minimax_h3_image: [
+    {
+      id: "accelerator_profile:minimax_h3_image/pDMD 4 Steps.json",
+      content: {
+        activated_loras: ["https://huggingface.co/DeepBeepMeep/MiniMax-H3/resolve/main/loras/minimax_h3_pdmd_2nfe_bf16.safetensors"],
+        loras_multipliers: "1.0",
+        num_inference_steps: 4,
+        guidance_phases: 1,
+        custom_sigmas: "",
+        guidance_scale: 1,
+      },
+    },
+  ],
+  flux3_klein_base: [
+    {
+      id: "accelerator_profile:flux3_klein_base/AnyFlow 2.0 Klein Base 4 Steps.json",
+      content: {
+        activated_loras: ["body", "head1", "head2", "head3", "head4"].map((part) =>
+          `https://huggingface.co/DeepBeepMeep/Flux3/resolve/main/loras/anyflow2_flux3_klein_base_4step_${part}_bf16.safetensors`),
+        loras_multipliers: "1 1,0,0,0 0,1,0,0 0,0,1,0 0,0,0,1",
+        num_inference_steps: 4,
+        guidance_scale: 1,
+        guidance_phases: 1,
+      },
+    },
+  ],
+  flux_krea: [
+    {
+      id: "accelerator_profile:flux/Turbo Alpha 10 Steps.json",
+      content: {
+        activated_loras: ["https://huggingface.co/DeepBeepMeep/Flux/resolve/main/loras_accelerators/FLUX.1-Turbo-Alpha.safetensors"],
+        loras_multipliers: "1",
+        num_inference_steps: 10,
+        embedded_guidance_scale: 3.5,
+      },
+    },
+  ],
+};
+
 function fixture(modelType: FixtureModelType): WangpImageModelFixture {
   return WANGP_IMAGE_MODELS[modelType];
 }
@@ -252,5 +331,21 @@ export class FixtureWangpClient extends MockWangpClient {
       ],
       ...(qwen21 ? { customSettings: [{ id: "qwen21_kv_cache", allowed: ["Disabled", "INT8"] }] } : {}),
     });
+  }
+
+  /** The fixture's accelerator profiles for a served model (SPEC-016); none for the rest. */
+  async listAcceleratorProfiles(modelType: string): Promise<AcceleratorProfileSummary[]> {
+    if (!this.models.includes(modelType as FixtureModelType)) return [];
+    return (WANGP_IMAGE_PROFILES[modelType as FixtureModelType] ?? []).map((profile) => ({
+      id: profile.id,
+      name: profileName(profile.id),
+      recommended: profile.recommended === true,
+    }));
+  }
+
+  /** A profile's content, only for one the model lists, as the live client reads it. */
+  async getAcceleratorProfile(modelType: string, profileId: string): Promise<Record<string, unknown> | undefined> {
+    if (!this.models.includes(modelType as FixtureModelType)) return undefined;
+    return WANGP_IMAGE_PROFILES[modelType as FixtureModelType]?.find((profile) => profile.id === profileId)?.content;
   }
 }

@@ -276,6 +276,46 @@ describe("image CFG on the settings screen", () => {
   });
 });
 
+/** SPEC-016: what an accelerator profile sets, and the user's values it sets aside. */
+describe("an image accelerator profile on the settings screen", () => {
+  const imageShown = async (projectId: string) => {
+    const response = await modelChoice(new Request("http://localhost/"), { params: Promise.resolve({ projectId }) });
+    return ((await response.json()) as { image: Record<string, unknown> }).image;
+  };
+
+  it("shows the profile's count and CFG, with the user's values for the model set aside", async () => {
+    setWangpClient(new FixtureWangpClient(["qwen_image_21_7B"]));
+    const { id } = await createProject({
+      concept: "Two climbers wait out a storm in a bothy.",
+      requestedDurationSeconds: 40,
+      imageModel: "qwen_image_21_7B",
+    });
+    await updateProjectModels(id, {
+      imageStepsFor: { modelType: "qwen_image_21_7B", steps: 50 },
+      imageGuidanceFor: { modelType: "qwen_image_21_7B", guidance: 5 },
+    });
+    expect(await imageShown(id)).toMatchObject({
+      steps: { value: 50, reason: "project_override" },
+      guidance: { value: 5, source: "override" },
+    });
+
+    const viggle = "accelerator_profile:qwen21/Viggle Turbo v0.2.1 6 Steps.json";
+    await updateProjectModels(id, { imageAcceleratorProfileFor: { modelType: "qwen_image_21_7B", profileId: viggle } });
+    const shown = await imageShown(id);
+    expect(shown).toMatchObject({
+      profile: { id: viggle, name: "Viggle Turbo v0.2.1 6 Steps", steps: 6, guidance: 1 },
+      steps: { value: 6, reason: "accelerator_profile", setAside: { steps: 50 } },
+      guidance: { value: 1, source: "accelerator_profile", setAside: 5, override: 5 },
+    });
+    expect(shown.steps).not.toHaveProperty("override");
+
+    await updateProjectModels(id, { imageAcceleratorProfileFor: { modelType: "qwen_image_21_7B", profileId: null } });
+    const cleared = await imageShown(id);
+    expect(cleared).not.toHaveProperty("profile");
+    expect(cleared).toMatchObject({ steps: { value: 50 }, guidance: { value: 5 } });
+  });
+});
+
 /** SPEC-014 M5: what Native renders, shown before it is chosen (R6). */
 describe("the Native keyframe size on the settings screen", () => {
   const nativeShown = async (projectId: string) => {

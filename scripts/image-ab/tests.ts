@@ -1,5 +1,6 @@
 import { QWEN21_STANDARD_GUIDANCE } from "@/lib/wangp/qwen21";
 import { imagePromptFamilyOf } from "@/lib/wangp/image-capabilities";
+import { profileName } from "@/lib/wangp/accelerator-profile";
 import { legendStyleFor, legendSubject, referenceLegend, withReferenceLegend } from "@/lib/wangp/reference-legend";
 
 /**
@@ -26,6 +27,7 @@ export const AB_TEST_NAMES = [
   "native",
   "reference",
   "handoff",
+  "profiles",
 ] as const;
 export type AbTestName = (typeof AB_TEST_NAMES)[number];
 
@@ -63,6 +65,12 @@ export type AbRun = {
   settings: Record<string, unknown>;
   /** Runs whose first output is put in `image_refs` ahead of anything already there. */
   refsFrom?: string[];
+  /**
+   * A WanGP accelerator profile id (SPEC-016). The runner reads it from WanGP
+   * and applies it over `settings` the way StoryForge's render does, so the
+   * profile's steps, CFG, sampler and LoRAs replace the recipe's.
+   */
+  profile?: string;
 };
 
 /** Stands in for a `reference` input not given on the command line; never submitted. */
@@ -100,6 +108,7 @@ export const RECIPES = {
     extra: { sample_solver: "default", custom_settings: { qwen21_kv_cache: "INT8" } },
   },
   flux3_klein_nvfp4: { steps: 16 },
+  flux3_klein_base: { steps: 50, guidance: 3.5 },
   flux2_klein_9b: { steps: 4 },
   flux2_klein_base_9b: { steps: 30, guidance: 4 },
   z_image: { steps: 8 },
@@ -124,6 +133,30 @@ const SQUARE = "1024x1024";
 const HD = "1280x720";
 /** H3 Image's measured native 16:9 size (SPEC-014 §8.1). */
 const H3_NATIVE = "5472x3072";
+/** Qwen 2.1's and FLUX 3 Klein's Native 16:9 sizes (SPEC-014 M5). */
+const QWEN21_NATIVE = "2752x1536";
+const FLUX3_NATIVE = "2048x1152";
+
+/**
+ * WanGP's accelerator profiles for the image models StoryForge renders
+ * keyframes on (SPEC-016 §2.1), as WanGP 21.33 listed them on 2026-12-21.
+ * "(Reset)" profiles are left out: they restore the recipe, which the recipe
+ * arm already is.
+ */
+export const IMAGE_PROFILES = {
+  qwen_image_21_7B: [
+    "accelerator_profile:qwen21/Pruna v0.1 5 Steps.json",
+    "accelerator_profile:qwen21/Pruna v0.1 8 Steps.json",
+    "accelerator_profile:qwen21/Viggle Turbo 4 Steps.json",
+    "accelerator_profile:qwen21/Viggle Turbo v0.2 5 Steps.json",
+    "accelerator_profile:qwen21/Viggle Turbo v0.2.1 6 Steps.json",
+  ],
+  minimax_h3_image: [
+    "accelerator_profile:minimax_h3_image/pDMD 2 Steps.json",
+    "accelerator_profile:minimax_h3_image/pDMD 4 Steps.json",
+  ],
+  flux3_klein_base: ["accelerator_profile:flux3_klein_base/AnyFlow 2.0 Klein Base 4 Steps.json"],
+} as const;
 
 function settingsFor(
   model: AbModel,
@@ -174,6 +207,7 @@ type Arm = {
   variable: string;
   settings: (seed: number) => Record<string, unknown>;
   refsFrom?: string[];
+  profile?: string;
 };
 
 type TestDefinition = {
@@ -298,6 +332,45 @@ function referenceArms(prompts: AbPrompts, inputs: AbInputs): Arm[] {
 }
 
 /**
+ * Each model's WanGP accelerator profiles against its recipe, at 1280x720 and
+ * at the Native size StoryForge renders (SPEC-016 §15.2), with Qwen 2.1 Turbo
+ * as the distilled checkpoint a Qwen 2.1 profile has to beat. Profile arms
+ * carry the recipe's settings; the runner lays the profile over them.
+ */
+function profileArms(prompts: AbPrompts): Arm[] {
+  const plan: [AbModel, string[], readonly string[]][] = [
+    ["qwen_image_21_7B", [HD, QWEN21_NATIVE], IMAGE_PROFILES.qwen_image_21_7B],
+    ["qwen_image_21_turbo_7B", [HD, QWEN21_NATIVE], []],
+    ["minimax_h3_image", [HD, H3_NATIVE], IMAGE_PROFILES.minimax_h3_image],
+    ["flux3_klein_base", [HD, FLUX3_NATIVE], IMAGE_PROFILES.flux3_klein_base],
+  ];
+  const appendixA = (model: AbModel, resolution: string) => (seed: number) =>
+    settingsFor(model, { prompt: prompts.appendixA, seed, resolution });
+  const arms = plan.flatMap(([model, sizes, profiles]) => sizes.flatMap((resolution): Arm[] => [
+    { model, arm: `recipe@${resolution}`, variable: `recipe, ${resolution}`, settings: appendixA(model, resolution) },
+    ...profiles.map((profile): Arm => ({
+      model,
+      arm: `${profileName(profile).toLowerCase().replace(/\s+/g, "-")}@${resolution}`,
+      variable: `accelerator profile ${profileName(profile)}, ${resolution}`,
+      settings: appendixA(model, resolution),
+      profile,
+    })),
+  ]));
+  // FR-4: at the profile's CFG 1 a sent negative should change nothing, which
+  // is why StoryForge sends none (a lone "red" folds to nothing).
+  const viggle = IMAGE_PROFILES.qwen_image_21_7B[4];
+  const tomato = (arm: string, variable: string, negative: string): Arm => ({
+    model: "qwen_image_21_7B", arm, variable, profile: viggle,
+    settings: (seed) => settingsFor("qwen_image_21_7B", { prompt: TOMATO_PROMPT, seed, resolution: SQUARE, negative }),
+  });
+  return [
+    ...arms,
+    tomato("tomato-as-sent", "Viggle Turbo v0.2.1, tomato, no negative (what StoryForge sends at CFG 1)", ""),
+    tomato("tomato-negative-red", `Viggle Turbo v0.2.1, tomato, negative "${TOMATO_NEGATIVE}" sent at CFG 1`, TOMATO_NEGATIVE),
+  ];
+}
+
+/**
  * StoryForge's real hand-off (SPEC-014 Step 8): a carried frame whose person
  * already matches the photo, edited by a stored "Edit the supplied reference
  * frame …" prompt that moves pose and camera. Each model gets the frame the way
@@ -396,6 +469,11 @@ export const AB_TESTS: Record<AbTestName, TestDefinition> = {
     seeds: [777, 2024],
     arms: (_prompts, inputs) => handoffArms(inputs),
   },
+  profiles: {
+    description: "Appendix A: each WanGP accelerator profile against its model's recipe at 1280x720 and Native (Qwen 2.1, Qwen 2.1 Turbo, H3 Image, FLUX 3 Klein Base), plus a negative sent at a profile's CFG 1.",
+    seeds: [777, 2024],
+    arms: (prompts) => profileArms(prompts),
+  },
 };
 
 export function runId(test: AbTestName, model: string, arm: string, seed: number): string {
@@ -427,6 +505,7 @@ export function expandTest(
     ...(arm.refsFrom
       ? { refsFrom: arm.refsFrom.map((ref) => `${test}/${ref}/s${seed}`) }
       : {}),
+    ...(arm.profile ? { profile: arm.profile } : {}),
   })));
   if (!options.models?.length) return all;
 

@@ -55,6 +55,7 @@ import { resolvePromptBudgetSettings } from "@/lib/services/prompt-budget-settin
 import type { PromptBudgetSettings } from "@/lib/schemas/prompt-budget-settings";
 import {
   parseAcceleratorProfile,
+  profileGuidance,
   profileName,
   splitForProfile,
   type AcceleratorProfileSummary,
@@ -1071,6 +1072,8 @@ export type ImageStepDecision = StepResolution & {
   override?: ImageStepOverride;
   /** The accelerator LoRA whose filename named the count, for `lora_step_hint`. */
   lora?: string;
+  /** The user's count for this model, kept but unused while an accelerator profile sets the count. */
+  setAside?: number;
 };
 
 /**
@@ -1083,6 +1086,11 @@ export type ImageStepDecision = StepResolution & {
  *
  * `absolute` is an explicit count from a caller that has already decided
  * (scripts); otherwise the override is the user's count for this model.
+ *
+ * An accelerator profile with a step count owns it (SPEC-016 D2): its LoRAs
+ * are trained for that count, so neither the recipe, the floor nor the user's
+ * count for this model replaces it. The user's count is reported as set aside.
+ * Only an `absolute` count still wins.
  */
 export function previewImageSteps(
   model: Pick<WangpModel, "modelType" | "metadata">,
@@ -1092,7 +1100,17 @@ export function previewImageSteps(
   preset: KeyframeResolutionPreset,
   absolute?: number,
   profile: ImageModelProfile = imageModelProfile(schema, model),
+  accelerator?: AppliedProfile,
 ): ImageStepDecision | undefined {
+  if (absolute === undefined && accelerator?.steps !== undefined) {
+    const stored = imageStepOverride(overrides, model.modelType);
+    return {
+      steps: accelerator.steps,
+      reason: "accelerator_profile",
+      profile,
+      ...(stored ? { setAside: stored.steps } : {}),
+    };
+  }
   const override: ImageStepOverride | undefined = absolute !== undefined
     ? { steps: absolute, reason: "project_override" }
     : imageStepOverride(overrides, model.modelType);
@@ -1112,7 +1130,11 @@ export function previewImageSteps(
   return { ...resolution, profile, ...(override ? { override } : {}), ...(hint ? { lora: hint.lora } : {}) };
 }
 
-/** `previewImageSteps` for a render, logged with what the count was decided from. */
+/**
+ * `previewImageSteps` for a render, logged with what the count was decided from.
+ * Undefined under an accelerator profile that sets the count: the profile
+ * writes it, and `loadAcceleratorProfile` has logged it.
+ */
 function imageStepsFor(
   model: Pick<WangpModel, "modelType" | "metadata">,
   schema: WangpModelSchema,
@@ -1122,9 +1144,10 @@ function imageStepsFor(
   absolute: number | undefined,
   context: { sceneId: string; purpose: WangpPurpose },
   profile: ImageModelProfile,
+  accelerator?: AppliedProfile,
 ): number | undefined {
-  const decision = previewImageSteps(model, schema, loras, overrides, preset, absolute, profile);
-  if (!decision) return undefined;
+  const decision = previewImageSteps(model, schema, loras, overrides, preset, absolute, profile, accelerator);
+  if (!decision || decision.reason === "accelerator_profile") return undefined;
 
   logEvent("wangp.steps.resolved", {
     ...context,
@@ -1150,17 +1173,24 @@ export type ImageStepsChoice = {
   lora?: string;
   /** The user's count for this model. */
   override?: { steps: number };
+  /** The user's count for this model, kept but unused while an accelerator profile sets the count. */
+  setAside?: { steps: number };
 };
 
 /** The CFG an image job runs at, where it came from, and what is written. */
 export type ImageGuidanceDecision = {
-  /** Written to `guidance_scale`; undefined leaves WanGP's own value in place. */
+  /**
+   * Written to `guidance_scale` by StoryForge; undefined leaves WanGP's own
+   * value in place, or the accelerator profile's, which the profile writes.
+   */
   sent?: number;
-  /** What the job runs at: the value sent, else WanGP's own. Undefined when the model has none. */
+  /** What the job runs at: the value sent, the profile's, else WanGP's own. Undefined when the model has none. */
   effective?: number;
-  source: "override" | "storyforge" | "recipe";
+  source: "override" | "storyforge" | "recipe" | "accelerator_profile";
   /** A stored CFG for a model that exposes no guidance, so not sent. */
   ignoredOverride?: number;
+  /** The user's CFG for this model, kept but unused while an accelerator profile sets the CFG. */
+  setAside?: number;
 };
 
 /** StoryForge's own CFG for a model, where it has one (D3; Fibo matches WanGP). */
@@ -1178,15 +1208,29 @@ function storyforgeGuidance(model: Pick<WangpModel, "modelType" | "metadata">): 
  * when the model exposes guidance, else StoryForge's own (standard Qwen 2.1 4,
  * Fibo Dev 5, Fibo Edit Turbo 1), else WanGP's factory value, which is left in
  * place rather than written. Shared by the render and the settings screen.
+ *
+ * An accelerator profile that sets a CFG owns it (SPEC-016 D3): a turbo LoRA
+ * is trained at it, so StoryForge sends nothing over it and the user's value
+ * is set aside. A profile that sets none leaves the rules above in force.
  */
 export function previewImageGuidance(
   model: Pick<WangpModel, "modelType" | "metadata">,
   schema: WangpModelSchema,
   overrides: { imageGuidanceByModel?: Record<string, number> },
   profile: ImageModelProfile = imageModelProfile(schema, model),
+  accelerator?: AppliedProfile,
 ): ImageGuidanceDecision {
   const stored = overrides.imageGuidanceByModel?.[model.modelType];
   const usable = stored !== undefined && Number.isFinite(stored) && profile.guidance.exposed;
+  const fixed = accelerator ? profileGuidance(accelerator) : undefined;
+  if (fixed !== undefined) {
+    return {
+      effective: fixed,
+      source: "accelerator_profile",
+      ...(usable ? { setAside: stored } : {}),
+      ...(stored !== undefined && !usable ? { ignoredOverride: stored } : {}),
+    };
+  }
   const wanted = usable ? stored : storyforgeGuidance(model);
   // The same test buildSettingsManifest applies before it writes the field.
   const writable = profile.guidance.exposed || "guidance_scale" in schema.defaultSettings;
@@ -1209,7 +1253,7 @@ export type ImageGuidanceChoice = {
   source: ImageGuidanceDecision["source"];
   /** What it would run at without the user's value: StoryForge's, else WanGP's. */
   auto?: number;
-  autoSource: Exclude<ImageGuidanceDecision["source"], "override">;
+  autoSource: Exclude<ImageGuidanceDecision["source"], "override" | "accelerator_profile">;
   /** WanGP's own value for the model. */
   recipe?: number;
   min?: number;
@@ -1218,6 +1262,18 @@ export type ImageGuidanceChoice = {
   allowed?: number[];
   /** The user's stored value for this model, if any. */
   override?: number;
+  /** The user's value for this model, kept but unused while an accelerator profile sets the CFG. */
+  setAside?: number;
+};
+
+/** The accelerator profile a project applies to this image model, as the settings screen shows it. */
+export type ImageProfileChoice = {
+  id: string;
+  name: string;
+  /** The step count the profile writes, when it sets one. */
+  steps?: number;
+  /** The CFG the profile writes, when it sets one. */
+  guidance?: number;
 };
 
 /**
@@ -1255,15 +1311,23 @@ function nativeChoice(
  * The image step count, Guidance (CFG) and Native size the settings screen
  * shows for a project, each undefined when the model's schema cannot be read.
  * Project-level LoRAs only: a scene's own LoRA stack can change its count.
+ * Under the project's accelerator profile for this model, the profile's count
+ * and CFG are shown with the user's own values as set aside; a profile WanGP
+ * cannot read is left out, and the render refuses it.
  */
 export async function projectImageSettings(
   project: Pick<
     import("@/lib/schemas/project").Project,
-    | "imageModel" | "imageStepsByModel" | "imageGuidanceByModel" | "loras"
+    | "imageModel" | "imageStepsByModel" | "imageGuidanceByModel" | "imageAcceleratorProfiles" | "loras"
     | "resolutionPreset" | "aspectRatio"
   >,
   model: WangpModel,
-): Promise<{ steps?: ImageStepsChoice; guidance?: ImageGuidanceChoice; native?: ImageNativeChoice }> {
+): Promise<{
+  steps?: ImageStepsChoice;
+  guidance?: ImageGuidanceChoice;
+  native?: ImageNativeChoice;
+  profile?: ImageProfileChoice;
+}> {
   let schema: WangpModelSchema;
   try {
     schema = await getWangpClient().getModelSchema(model.modelType);
@@ -1271,10 +1335,14 @@ export async function projectImageSettings(
     return {};
   }
   const profile = imageModelProfile(schema, model);
+  const accelerator = await readAcceleratorProfile(model.modelType, project.imageAcceleratorProfiles);
+  // The stack the render resolves from: a profile's own LoRAs replace accelerators.
+  const projectLoras = project.loras?.image ?? [];
+  const loras = accelerator ? splitForProfile(projectLoras, accelerator).kept : projectLoras;
   const decision = previewImageSteps(
-    model, schema, project.loras?.image ?? [], project, project.resolutionPreset, undefined, profile,
+    model, schema, loras, project, project.resolutionPreset, undefined, profile, accelerator,
   );
-  const guidance = previewImageGuidance(model, schema, project, profile);
+  const guidance = previewImageGuidance(model, schema, project, profile, accelerator);
   const automatic = previewImageGuidance(model, schema, {}, profile);
   const { recipe } = profile;
   const bounds = profile.guidance;
@@ -1288,6 +1356,7 @@ export async function projectImageSettings(
             ...(recipe.trusted && recipe.steps !== undefined ? { recipe: recipe.steps } : {}),
             ...(decision.lora ? { lora: decision.lora } : {}),
             ...(decision.override ? { override: { steps: decision.override.steps } } : {}),
+            ...(decision.setAside !== undefined ? { setAside: { steps: decision.setAside } } : {}),
           },
         }
       : {}),
@@ -1303,14 +1372,40 @@ export async function projectImageSettings(
       ...(bounds.step !== undefined ? { step: bounds.step } : {}),
       ...(bounds.allowed?.length ? { allowed: bounds.allowed } : {}),
       ...(stored !== undefined ? { override: stored } : {}),
+      ...(guidance.setAside !== undefined ? { setAside: guidance.setAside } : {}),
     },
     native: nativeChoice(schema, model, project.aspectRatio, profile),
+    ...(accelerator
+      ? {
+          profile: {
+            id: accelerator.id,
+            name: accelerator.name,
+            ...(accelerator.steps !== undefined ? { steps: accelerator.steps } : {}),
+            ...(profileGuidance(accelerator) !== undefined ? { guidance: profileGuidance(accelerator) } : {}),
+          },
+        }
+      : {}),
   };
 }
 
 /** The accelerator profiles WanGP offers for a model; none on servers that publish none. */
 export async function listAcceleratorProfiles(modelType: string): Promise<AcceleratorProfileSummary[]> {
   return (await getWangpClient().listAcceleratorProfiles?.(modelType)) ?? [];
+}
+
+/** A project's profile for this image model as WanGP publishes it, or undefined when unset or unreadable. */
+async function readAcceleratorProfile(
+  modelType: string,
+  chosen: Record<string, string> | undefined,
+): Promise<AppliedProfile | undefined> {
+  const id = chosen?.[modelType];
+  if (!id) return undefined;
+  try {
+    const content = await getWangpClient().getAcceleratorProfile?.(modelType, id);
+    return content ? parseAcceleratorProfile(id, content) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -1328,9 +1423,12 @@ async function loadAcceleratorProfile(
 ): Promise<AppliedProfile> {
   const content = await getWangpClient().getAcceleratorProfile?.(model.modelType, profileId);
   if (!content) {
+    const where = context.purpose === "start_frame" || context.purpose === "end_frame"
+      ? "Image speed-ups"
+      : "Video speed-ups";
     throw new ValidationError(
       `The accelerator profile "${profileName(profileId)}" is not offered for ${model.name}. ` +
-        "Choose another profile, or None, under Video speed-ups in the project settings.",
+        `Choose another profile, or None, under ${where} in the project settings.`,
     );
   }
   const profile = parseAcceleratorProfile(profileId, content);
@@ -1340,12 +1438,16 @@ async function loadAcceleratorProfile(
     profile: profile.name,
     loras: profile.loras.length,
   });
-  logEvent("wangp.steps.resolved", {
-    ...context,
-    modelType: model.modelType,
-    steps: profile.steps,
-    reason: "accelerator_profile",
-  });
+  // A profile without a count leaves it to the usual resolution, which logs its own.
+  if (profile.steps !== undefined) {
+    logEvent("wangp.steps.resolved", {
+      ...context,
+      modelType: model.modelType,
+      steps: profile.steps,
+      reason: "accelerator_profile",
+      profile: profile.name,
+    });
+  }
   return profile;
 }
 
@@ -1553,6 +1655,11 @@ export async function buildImageManifest(args: {
   stepOverrides?: ImageStepSettings;
   /** The project's per-model Guidance (CFG), resolved the same way. */
   guidanceOverrides?: { imageGuidanceByModel?: Record<string, number> };
+  /**
+   * The project's accelerator profile per image model (SPEC-016), looked up
+   * for the model that renders, after any substitution.
+   */
+  acceleratorProfiles?: { imageAcceleratorProfiles?: Record<string, string> };
   /** Project aspect ratio and quality preset. */
   frame?: FrameOptions;
 }): Promise<WangpGenerationSettings> {
@@ -1590,10 +1697,26 @@ export async function buildImageManifest(args: {
 
   const schema = await client.getModelSchema(model.modelType);
   const profile = imageModelProfile(schema, model);
-  const qwen21 = qwen21ImageOverrides({
+  const context = { sceneId: args.sceneId, purpose: args.purpose };
+  const profileId = args.acceleratorProfiles?.imageAcceleratorProfiles?.[model.modelType];
+  const accelerator = profileId ? await loadAcceleratorProfile(model, profileId, context) : undefined;
+  // A profile carries its own sampler and cache settings, which StoryForge's
+  // standard Qwen 2.1 preset would otherwise overwrite.
+  const qwen21: ReturnType<typeof qwen21ImageOverrides> = accelerator ? {} : qwen21ImageOverrides({
     modelType: model.modelType, baseModelType: model.metadata.baseModelType,
   }, schema);
-  const loras = await lorasFor(model, args.loras, args.sceneId, "image");
+  const selectedLoras = await lorasFor(model, args.loras, args.sceneId, "image");
+  const { kept: loras, replaced } = accelerator
+    ? splitForProfile(selectedLoras, accelerator)
+    : { kept: selectedLoras, replaced: [] };
+  if (accelerator && replaced.length) {
+    logEvent("wangp.accelerator_profile.loras_replaced", {
+      ...context,
+      modelType: model.modelType,
+      profile: accelerator.name,
+      replacedLoras: replaced.map((lora) => lora.name),
+    });
+  }
   const family = familyOfModel(model);
   const fibo = isFiboFamily(family);
   if (family === "fibo_turbo" && !needsRefs) {
@@ -1668,7 +1791,7 @@ export async function buildImageManifest(args: {
   // Guidance first: whether an exclusion reaches the render depends on the CFG
   // the job actually runs at. Only a v2 definition can answer that; v1 keeps
   // the family rules (SPEC-014 §8.3).
-  const guidance = previewImageGuidance(model, schema, args.guidanceOverrides ?? {}, profile);
+  const guidance = previewImageGuidance(model, schema, args.guidanceOverrides ?? {}, profile, accelerator);
   const reach = profile.source === "definition"
     ? negativeReach(profile, { guidance: guidance.effective })
     : undefined;
@@ -1718,9 +1841,11 @@ export async function buildImageManifest(args: {
       args.stepOverrides ?? {},
       args.frame?.resolutionPreset ?? "standard",
       args.steps,
-      { sceneId: args.sceneId, purpose: args.purpose },
+      context,
       profile,
+      accelerator,
     ),
+    ...(accelerator ? { acceleratorProfile: accelerator } : {}),
   });
   if (fibo) {
     manifest.reproducibility = {
@@ -1754,6 +1879,7 @@ export async function buildImageManifest(args: {
     ...(qwen21.sampleSolver !== undefined
       ? { sampler: qwen21.sampleSolver, kvCache: qwen21.customSettings?.qwen21_kv_cache }
       : {}),
+    ...(accelerator ? { acceleratorProfile: accelerator.name } : {}),
     profileSource: profile.source,
   });
   if (args.validation) {

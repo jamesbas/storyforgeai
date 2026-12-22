@@ -44,6 +44,15 @@ export const imageGuidanceForSchema = z.object({
 });
 
 /**
+ * A settings write for one image model's accelerator profile: an id from
+ * WanGP's list for that model sets it, null removes it.
+ */
+export const imageAcceleratorProfileForSchema = z.object({
+  modelType: z.string().min(1),
+  profileId: z.string().min(1).nullable(),
+});
+
+/**
  * Where a concept image came from, which decides what it is allowed to do.
  *
  * A reference is aspiration: something from outside the project whose look we
@@ -148,6 +157,14 @@ export const projectSchema = z.object({
    * it has one, else WanGP's own. Structural, like `imageStepsByModel`.
    */
   imageGuidanceByModel: z.record(z.string(), z.number()).optional(),
+  /**
+   * A WanGP accelerator profile per image model type (SPEC-016): WanGP's own
+   * recipe of accelerator LoRAs, steps, CFG and sampler, applied whole when
+   * that model renders a keyframe. Per model, like `imageStepsByModel`, so a
+   * keyframe moved to another model never takes a profile chosen for this one.
+   * Absent means none.
+   */
+  imageAcceleratorProfiles: z.record(z.string(), z.string().min(1)).optional(),
   /**
    * Video denoising steps. Absent means the count is derived from the model and
    * its LoRA stack — see `resolveSteps`.

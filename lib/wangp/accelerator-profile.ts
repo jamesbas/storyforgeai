@@ -87,6 +87,35 @@ export function parseAcceleratorProfile(id: string, content: Record<string, unkn
 
 const fileName = (name: string) => (name.split(/[\\/]/).pop() ?? name).toLocaleLowerCase();
 
+/** The Guidance (CFG) a profile runs at, when it sets one. */
+export function profileGuidance(profile: Pick<AppliedProfile, "settings">): number | undefined {
+  const value = profile.settings.guidance_scale;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Write a profile's settings and step count over a job's settings, in place.
+ *
+ * Its custom settings merge into the model's; everything else it sets replaces
+ * what was there. LoRAs are not written here: they go ahead of the project's
+ * own stack, which only the manifest builder knows.
+ */
+export function applyProfileSettings(settings: Record<string, unknown>, profile: AppliedProfile): void {
+  for (const [key, value] of Object.entries(profile.settings)) {
+    if (key === "custom_settings") {
+      const current = settings.custom_settings;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+      settings.custom_settings = {
+        ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}),
+        ...value,
+      };
+    } else {
+      settings[key] = value;
+    }
+  }
+  if (profile.steps !== undefined) settings.num_inference_steps = profile.steps;
+}
+
 /**
  * Split the project's LoRAs into those that ride along with a profile and those
  * it replaces.

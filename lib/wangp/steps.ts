@@ -57,6 +57,7 @@ export type StepResolution = {
   /** Why, for logging — a silent change to step count is impossible to debug. */
   reason:
     | "project_override"
+    | "accelerator_profile"
     | "lora_step_hint"
     | "accelerated"
     | "recipe"

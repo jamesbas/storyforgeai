@@ -4,7 +4,7 @@ import { ValidationError } from "@/lib/errors";
 import { SEGMENT_SECONDS } from "@/lib/types";
 import type { LoraSelection } from "@/lib/schemas/lora";
 import type { WangpModelSchema, WangpGenerationSettings, WangpPurpose } from "@/lib/schemas/wangp";
-import type { AppliedProfile } from "@/lib/wangp/accelerator-profile";
+import { applyProfileSettings, type AppliedProfile } from "@/lib/wangp/accelerator-profile";
 
 /**
  * Frame count for a clip of `seconds` at `fps`, aligned to WanGP's 8-frame
@@ -313,21 +313,7 @@ export function guidanceRangeError(schema: WangpModelSchema, value: number): str
    // The profile replaces saved sampler state before anything else is written,
    // so the explicit per-job values below still have the last word.
    const profile = overrides.acceleratorProfile;
-   if (profile) {
-     for (const [key, value] of Object.entries(profile.settings)) {
-       if (key === "custom_settings") {
-         const current = settings.custom_settings;
-         if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
-         settings.custom_settings = {
-           ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}),
-           ...value,
-         };
-       } else {
-         settings[key] = value;
-       }
-     }
-     if (profile.steps !== undefined) settings.num_inference_steps = profile.steps;
-   }
+   if (profile) applyProfileSettings(settings, profile);
 
   const setIf = (name: string, value: unknown) => {
     if (fieldNames.has(name) && value !== undefined) settings[name] = value;
