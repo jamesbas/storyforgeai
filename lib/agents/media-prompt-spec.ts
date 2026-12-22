@@ -41,7 +41,7 @@ export type BudgetContext = {
  */
 
 /** Bumped when the rendered output changes materially. Recorded per execution. */
-export const COMPOSER_VERSION = "media-composer-v4";
+export const COMPOSER_VERSION = "media-composer-v5";
 
 export type ShotFraming = {
   /** "Medium shot", "Extreme close-up" — the first thing an image prompt says. */

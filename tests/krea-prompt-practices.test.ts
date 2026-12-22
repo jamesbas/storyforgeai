@@ -538,8 +538,8 @@ describe("image prompt directives for the finer families", () => {
     }
   });
 
-  it("records the new wording as image-prompt-v19", () => {
-    expect(PROMPT_VERSIONS.imagePrompt).toBe("image-prompt-v19");
+  it("records the wording in use as image-prompt-v20", () => {
+    expect(PROMPT_VERSIONS.imagePrompt).toBe("image-prompt-v20");
   });
 
   /** Storyboard batches share one system prompt for prefix caching; M4 must not touch it. */

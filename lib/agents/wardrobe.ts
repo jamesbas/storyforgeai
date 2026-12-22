@@ -380,7 +380,7 @@ export function othersWardrobeSuffix(others: Record<string, string>, body = ""):
 const SUBJECT_STOP_WORDS = new Set(["the", "a", "an", "and", "of", "in", "on", "at", "with"]);
 
 /** Share of a description's own words, three letters or more, that `text` repeats. */
-function wordsCovered(text: string, description: string): number {
+export function wordsCovered(text: string, description: string): number {
   const words = [...new Set(description.toLocaleLowerCase().match(/[a-z]{3,}/g) ?? [])]
     .filter((word) => !COVERAGE_FILLER.has(word));
   if (!words.length) return 1;

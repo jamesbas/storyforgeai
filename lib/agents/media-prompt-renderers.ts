@@ -72,12 +72,16 @@ export function dialogueClause(spec: MediaPromptSpec): string {
  * `alsoProtect` names sentences that are load-bearing wherever they land. The
  * Reserve their space before considering optional detail, even when a protected
  * field contains several sentences.
+ *
+ * `rank` decides which optional sentences get the room that is left: lower
+ * first, and in the order written where it ties.
  */
 export function trimToBudget(
   text: string,
   budget: number,
   protectedPrefixSentences = 1,
   alsoProtect: readonly string[] = [],
+  rank: (sentence: string) => number = () => 0,
 ): string {
   if (countWords(text) <= budget) return text;
   const keep = new Set(alsoProtect.flatMap(splitSentences).map(normaliseForCompare).filter(Boolean));
@@ -88,15 +92,17 @@ export function trimToBudget(
   let remaining = budget - sentences.reduce(
     (words, sentence, i) => words + (protectedSentences[i] ? countWords(sentence) : 0), 0,
   );
-  const kept: string[] = [];
-  for (let i = 0; i < sentences.length; i += 1) {
-    const sentence = sentences[i];
-    const cost = countWords(sentence);
-    if (!protectedSentences[i] && cost > remaining) continue;
-    kept.push(sentence);
-    if (!protectedSentences[i]) remaining -= cost;
+  const optional = sentences
+    .map((sentence, i) => ({ i, cost: countWords(sentence), rank: rank(sentence) }))
+    .filter(({ i }) => !protectedSentences[i])
+    .sort((a, b) => a.rank - b.rank || a.i - b.i);
+  const kept = new Set<number>();
+  for (const { i, cost } of optional) {
+    if (cost > remaining) continue;
+    kept.add(i);
+    remaining -= cost;
   }
-  return kept.join(" ");
+  return sentences.filter((_, i) => protectedSentences[i] || kept.has(i)).join(" ");
 }
 
 function finish(

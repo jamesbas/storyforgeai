@@ -1,4 +1,5 @@
 import { splitSentences } from "@/lib/agents/media-prompt-spec";
+import { PERSON_NOUN } from "@/lib/agents/identity";
 import { othersInFrame } from "@/lib/agents/wardrobe";
 import { statedHeadcount } from "@/lib/media/seam";
 import type { Character } from "@/lib/schemas/character";
@@ -24,6 +25,133 @@ function escaped(text: string): string {
 
 export function mentionsParticipant(text: string, name: string): boolean {
   return Object.keys(othersInFrame(text, { [name]: "" })).length > 0;
+}
+
+const OBJECT_LEAD =
+  /\b(?:toward|towards|to|at|on|onto|over|round|around|against|with|beside|behind|for|from|into|under|near|past|of|by)\s+$/i;
+
+/** Where the sentence names this person as someone acting, or -1 if only as an object. */
+export function subjectMention(sentence: string, name: string): number {
+  for (const match of sentence.matchAll(new RegExp(`\\b${escaped(name)}\\b`, "gi"))) {
+    const before = sentence.slice(Math.max(0, match.index - 14), match.index);
+    const relative = /^\s*,?\s*who\b/i.test(sentence.slice(match.index + match[0].length));
+    if (relative || !OBJECT_LEAD.test(before)) return match.index;
+  }
+  return -1;
+}
+
+/** The sentence that only counts the people: "Exactly two people are in frame: Ana and Ben." */
+export const HEADCOUNT_SENTENCE = /\bExactly [^.]*\bin frame\b|\bNo (?:people|one) (?:is|are) in frame\b/i;
+
+const PROPER = "\\p{Lu}[\\p{L}\\p{N}'\u2019-]*(?:\\s+\\p{Lu}[\\p{L}\\p{N}'\u2019-]*)*";
+/** "Ana and " before a name: the name shares whatever stands in front of Ana. */
+const LISTED_BEFORE = new RegExp(`(?:${PROPER},\\s+)*${PROPER},?\\s+(?:and|&)\\s+$`, "u");
+/** " and Ben" after a name: what is said of the pair comes after Ben. */
+const LISTED_AFTER = new RegExp(`^(?:,\\s+${PROPER})*,?\\s+(?:and|&)\\s+${PROPER}`, "u");
+
+const PART_OF_BODY =
+  "(?:hands?|fists?|fingers?|thumbs?|knuckles|palms?|wrists?|grip|forearms?|elbows?|arms?|shoulders?|chest|back|spine|ribs?|ribcage|torso|waist|hips?|lap|groin|crotch|thighs?|legs?|knees?|shins?|calves|ankles?|feet|foot|heels|toes|head|face|forehead|brows?|eyes?|gaze|expression|nose|ears?|mouth|lips|tongue|teeth|jaw|chin|beard|cheeks?|temples?|neck|throat|hair|skin|body|frame|figure|silhouette|weight|posture|belly|stomach|breasts?|nipples?|buttocks|butt(?:cheeks)?|ass|genitals?|cock|penis|shaft|testicles|pussy|vagina|vulva|clit(?:oris)?)";
+const OWN_BODY = new RegExp(`^['\u2019]s?\\s+(?:[\\p{L}-]+\\s+){0,4}?${PART_OF_BODY}\\b`, "iu");
+const OPENS_CLAUSE = /(?:^|[,;:.\u2014\u2013]|\b(?:and|while|as|with|where|so|but))\s*(?:the\s+)?$/i;
+
+/** Said of the person just named: "Ana, a tall woman", "Ana seated", "Ana in a red coat". */
+const SAID_OF = new RegExp(
+  "^\\s*(?:\\([^)]*\\)\\s*)?(?:" +
+    ",?\\s*(?:who|whose)\\b" +
+    "|,\\s+(?:his|her|their|now|still|one|in|wearing|dressed|\\d|(?!during\\b)[\\p{L}-]{3,}ing\\b|bent\\b|bound\\b)" +
+    `|,\\s+(?:a|an|the)\\s+(?:[\\p{L}\\d'\u2019-]+,?\\s+){0,8}?(?:${PERSON_NOUN}|[\\p{L}\\d-]*year-old|guard|worker|dancer|assistant|soldier|officer|nurse|doctor)\\b` +
+    "|in\\s+(?:a|an|his|her|their)\\b" +
+    "|(?:is|are|sits?|stands?|kneels?|lies|leans?|seated|bent|bound|held|(?!during\\b)[\\p{L}]{3,}(?:ing|ed))\\b" +
+    ")",
+  "iu",
+);
+/** Nothing said of the person after the name, only the end of the clause or more camera. */
+const NOTHING_SAID =
+  /^\s*(?:$|[.;:!?)]|(?:,|and\b|&|or\b)\s*(?:$|(?:the\s+)?(?:eye[-\s]level|(?:low|high)[-\s]angle|\d{2,3}\s?mm|three-quarter|profile|front|rear|static|handheld|locked|shallow|camera)\b))/i;
+
+/** The forms of a name a prompt uses for it: "Elena Marquez" is often only "Elena". */
+function namesOf(sentence: string, name: string): RegExp[] {
+  const full = name.split(" (")[0]!.trim();
+  const whole = new RegExp(`\\b${escaped(full)}\\b`, "gi");
+  if (whole.test(sentence)) return [new RegExp(whole.source, "gi")];
+  const parts = full.split(/\s+/);
+  if (parts.length < 2 || !parts.every((part) => /^\p{Lu}/u.test(part))) return [];
+  return parts.filter((part) => part.length > 3).map((part) => new RegExp(`\\b${escaped(part)}\\b`, "g"));
+}
+
+/**
+ * Whether a sentence says something of this person: how they look, where they
+ * are or what they are doing.
+ *
+ * Naming them is not enough. "Three-quarter front from Nadia's left" places the
+ * camera and "Omar reaches toward Nadia" is about Omar, and a trim that kept
+ * one of those for Nadia cut the only sentence saying she was handcuffed. A part
+ * of her body opening a clause does count ("Nadia's wrists are locked to the
+ * ring"): close shots describe people that way.
+ *
+ * `index` is the sentence's place in the prompt. The first one is the camera
+ * line, where a bare name says only who the shot is of.
+ */
+export function describesPerson(sentence: string, name: string, index: number): boolean {
+  const count = HEADCOUNT_SENTENCE.exec(sentence);
+  if (count) {
+    // A count lists people without describing them, unless it goes on to: "in
+    // frame: Ana kneeling by the door". One appended to a sentence that had no
+    // full stop leaves what came before it standing.
+    const listed = sentence.slice(count.index + count[0].length);
+    return describesPerson(sentence.slice(0, count.index), name, index) ||
+      namesOf(listed, name).some((pattern) => [...listed.matchAll(pattern)].some((match) =>
+        SAID_OF.test(listed.slice(match.index + match[0].length).replace(LISTED_AFTER, ""))));
+  }
+  const patterns = namesOf(sentence, name);
+  // A label the prompt words its own way ("the two men" as "two older men").
+  if (!patterns.length) return name.trim().includes(" ") && mentionsParticipant(sentence, name);
+  return patterns.some((pattern) => [...sentence.matchAll(pattern)].some((match) => {
+    const before = sentence.slice(0, match.index);
+    let after = sentence.slice(match.index + match[0].length);
+    if (/^['\u2019]/.test(after)) return OWN_BODY.test(after) && OPENS_CLAUSE.test(before);
+    // "a grey-haired man in a canvas jacket (Omar)"
+    if (/\w\s+\($/.test(before) && after.startsWith(")")) return true;
+    const lead = before.replace(LISTED_BEFORE, "");
+    after = after.replace(LISTED_AFTER, "");
+    // "Behind Nadia, a row of shelves" opens on the preposition, so what follows is not her.
+    if (OBJECT_LEAD.test(lead)) return /\S\s+\S+\s+$/.test(lead) && SAID_OF.test(after);
+    return index > 0 || !NOTHING_SAID.test(after);
+  }));
+}
+
+/**
+ * The sentences that describe one person, empty when none does.
+ *
+ * Usually one. Where the name comes first and a pronoun carries the
+ * description ("Close on Nadia. Her wrists are locked above her head."), both.
+ */
+export function describingSentences(
+  sentences: readonly string[],
+  name: string,
+  people: readonly string[] = [],
+): string[] {
+  const own = sentences.find((sentence, i) => describesPerson(sentence, name, i));
+  if (own !== undefined) return [own];
+  const spoken = sentences.filter((sentence) => !HEADCOUNT_SENTENCE.test(sentence));
+  for (const [i, sentence] of spoken.entries()) {
+    const next = spoken[i + 1];
+    const at = Math.max(-1, ...namesOf(sentence, name).flatMap((pattern) =>
+      [...sentence.matchAll(pattern)].map((match) => match.index)));
+    if (at < 0 || !next || !/^(?:she|he|they|her|his|their)\b/i.test(next)) continue;
+    const rest = sentence.slice(at + 1);
+    if (!people.some((other) => other !== name && mentionsParticipant(rest, other))) return [sentence, next];
+  }
+  return [];
+}
+
+/** The people a frame prompt shows without saying anything of them. */
+export function undescribedPeople(body: string, names: readonly string[]): string[] {
+  const sentences = splitSentences(body);
+  return names.filter((name) => name.trim() &&
+    !describingSentences(sentences, name, names).length &&
+    // A label spread over two sentences is a wording difference, not a missing person.
+    !(name.trim().includes(" ") && !sentences.some((s) => namesOf(s, name).length) && mentionsParticipant(body, name)));
 }
 
 type Group = {

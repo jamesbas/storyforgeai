@@ -2,6 +2,7 @@ import { executeArtifact, providerCall, type ExecutionCollector } from "@/lib/ag
 import type { PlanningProvider } from "@/lib/agents/llm/provider";
 import { neighboursOf, peopleInScene, type NeighbourScene, type ReviewPerson } from "@/lib/agents/review-context";
 import { storedPromptWarnings, storedSceneImageContext } from "@/lib/agents/prompt-validation";
+import { seamBreak } from "@/lib/media/seam";
 import { logEvent } from "@/lib/telemetry";
 import { DEFAULT_SCENE_CONTINUITY, generationStages } from "@/lib/types";
 import type { CinematographyPlan, DirectorialPlan } from "@/lib/schemas/canvas";
@@ -66,8 +67,14 @@ export type SceneCheckInput = {
   wardrobe: { start: Record<string, string>; end: Record<string, string> };
   generation: {
     rendersVideo: boolean;
-    /** The start frame is the previous scene's end frame, already rendered. */
+    /** The start frame is the previous scene's end frame, rendered or about to be. */
     opensOnPreviousFrame: boolean;
+    /**
+     * The prompt that frame is drawn from, where this scene's own opening prompt
+     * says something else. Absent otherwise, and from a keyframe check, which
+     * never judges a carried-in start frame.
+     */
+    carriedStartPrompt?: string;
   };
   /** Deep only. */
   story?: { beat?: string; intent?: string; shotPlan?: string; continuesPreviousBeat?: boolean };
@@ -180,6 +187,26 @@ export function startCarriedIn(record: Pick<ProjectRecord, "attempts" | "preview
   return Boolean(chosen?.startImageInherited);
 }
 
+/**
+ * Whether a scene opens on the previous scene's closing image.
+ *
+ * What was rendered decides it. Judged from the two prompts being the same text,
+ * a carried opening whose prompt was written separately — every one of them
+ * where end frames are drawn from text alone — was reported to the reviewer as a
+ * fresh image, and the difference between the prompts as a jump. Before anything
+ * is rendered the seam decides, as it will at render time.
+ */
+function opensOnPrevious(sources: SceneCheckSources): boolean {
+  if (sources.startInherited) return true;
+  const { project, scenes, scene } = sources;
+  if ((project.sceneContinuity ?? DEFAULT_SCENE_CONTINUITY) !== "reuse_end_frame") return false;
+  const previous = scenes[scenes.findIndex((candidate) => candidate.id === scene.id) - 1];
+  if (!previous) return false;
+  if (previous.prompts.endFramePrompt.trim() === scene.prompts.startFramePrompt.trim()) return true;
+  return !sources.frames?.start &&
+    !seamBreak(previous, scene, { clipCarriesArrivals: generationStages(project.generationMode).video });
+}
+
 /** What a keyframe check's result is tied to: this scene's own renders. */
 function keyframeIdentity(sources: SceneCheckSources): { start?: string; end?: string } {
   const { start, end } = sources.renderedFrames ?? sources.frames ?? {};
@@ -193,10 +220,11 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
   const stages = generationStages(project.generationMode);
   const rendersVideo = stages.video && scene.prompts.videoPromptFamily !== "deferred";
   const { previous, next } = neighboursOf(scenes, scene.id);
-  const opensOnPreviousFrame =
-    (project.sceneContinuity ?? DEFAULT_SCENE_CONTINUITY) === "reuse_end_frame" &&
-    previous !== undefined &&
-    previous.touchingFramePrompt.trim() === scene.prompts.startFramePrompt.trim();
+  const opensOnPreviousFrame = opensOnPrevious(sources);
+  const carriedStartPrompt = opensOnPreviousFrame && depth !== "keyframes" && previous &&
+    previous.touchingFramePrompt.trim() !== scene.prompts.startFramePrompt.trim()
+    ? previous.touchingFramePrompt
+    : undefined;
   const key = String(scene.sceneNumber);
   const requirements = sceneRequirements(sources.contract, sources.contract?.binding, scene)
     .map((r) => ({ id: r.id, statement: r.statement, strength: r.strength }));
@@ -229,7 +257,7 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
       start: { ...(context.wardrobeByPerson?.start ?? {}) },
       end: { ...(context.wardrobeByPerson?.end ?? {}) },
     },
-    generation: { rendersVideo, opensOnPreviousFrame },
+    generation: { rendersVideo, opensOnPreviousFrame, ...(carriedStartPrompt ? { carriedStartPrompt } : {}) },
     ...(depth === "deep"
       ? {
           story: {
@@ -285,6 +313,7 @@ function canonical(value: unknown): string {
 
 const RULE_SEVERITY: Record<string, SceneFinding["severity"]> = {
   identity_missing: "error",
+  person_undescribed: "error",
   over_budget: "info",
   headcount_missing: "info",
   prompt_long_with_references: "info",
@@ -303,6 +332,7 @@ const RULE_CATEGORY: Record<string, SceneFinding["category"]> = {
   wardrobe_contradicts_act: "continuity",
   headcount_mismatch: "staging",
   headcount_missing: "staging",
+  person_undescribed: "staging",
   pose_conflict: "staging",
   limb_conflict: "staging",
   requirement_dropped: "concept",
@@ -316,6 +346,8 @@ const RULE_EXPLANATION: Record<string, string> = {
     "This frame names someone whose description states a skin tone or ethnicity, and the prompt does not say it. An image model fills an unstated skin tone with its own default.",
   action_dropped: "The card's physical action is not described in this prompt.",
   participant_missing: "Someone the card puts in this frame is not named in the prompt.",
+  person_undescribed:
+    "Someone this frame shows is named or counted, but nothing in the prompt says who they are, where they stand or what they are doing. The image model invents them, so a pose or a restraint the card gives them can disappear. Add a sentence about them.",
   participant_unexpected: "The prompt puts someone in this frame whom the card leaves out of it.",
   wardrobe_state_conflict: "The prompt's clothing contradicts this frame's wardrobe.",
   pose_conflict: "The prompt gives one person two incompatible body positions in the same instant.",
@@ -336,7 +368,12 @@ const RULE_EXPLANATION: Record<string, string> = {
 /** The stored-prompt warnings, as findings. */
 export function ruleFindings(sources: SceneCheckSources): SceneFinding[] {
   const { project, scenes, scene, cast, visualBible, contract } = sources;
-  const context = storedSceneImageContext(project, scene, cast, visualBible, scenes, contract);
+  // A carried opening is drawn from the previous scene's prompt and answered for
+  // there, so an error in this scene's own would hold it over text nothing renders.
+  const context = {
+    ...storedSceneImageContext(project, scene, cast, visualBible, scenes, contract),
+    inheritsOpening: opensOnPrevious(sources),
+  };
   const statements = new Map((contract?.requirements ?? []).map((r) => [r.id, r.statement]));
   return storedPromptWarnings(scene, context).flatMap((warning): SceneFinding[] => {
     const parsed = parseWarning(warning);
@@ -439,8 +476,19 @@ export const CONCEPT_VISION_DIRECTIVE =
   "an event that is not shown — with category 'concept', quoting the requirement with source " +
   "'requirement:<id>'. A frame that simply does not show the place or the vehicle is not a fault.";
 
+/** Said only where it applies, so every other scene is reviewed by the instructions it always was. */
+export const CARRIED_OPENING_DIRECTIVE =
+  "\n\nThe start frame of this scene is an image already made for the previous one, and " +
+  "`generation.carriedStartPrompt` is the prompt it is drawn from. `prompts.startFramePrompt` is " +
+  "not what that image shows. Judge how the scene opens, and what the clip has to connect, from " +
+  "carriedStartPrompt, and quote it with source 'carriedStartPrompt'. A difference between the " +
+  "two prompts is not itself a problem.";
+
 const withConcept = (system: string, input: SceneCheckInput, directive = CONCEPT_REVIEW_DIRECTIVE) =>
   input.requirements?.length ? system + directive : system;
+
+const withOpening = (system: string, input: SceneCheckInput) =>
+  input.generation.carriedStartPrompt ? system + CARRIED_OPENING_DIRECTIVE : system;
 
 /** Every text a finding may quote, by the source name the model is told to use. */
 export function quotableSources(input: SceneCheckInput): Record<string, string> {
@@ -452,6 +500,7 @@ export function quotableSources(input: SceneCheckInput): Record<string, string> 
     ...Object.fromEntries(Object.entries(input.prompts).filter(([, text]) => text) as [string, string][]),
     ...Object.fromEntries(input.people.map((person) => [`people:${person.name}`, person.description])),
   };
+  if (input.generation.carriedStartPrompt) sources.carriedStartPrompt = input.generation.carriedStartPrompt;
   if (input.story?.beat) sources.storyBeat = input.story.beat;
   if (input.story?.intent) sources.sceneIntent = input.story.intent;
   if (input.story?.shotPlan) sources.shotPlan = input.story.shotPlan;
@@ -537,7 +586,7 @@ export async function runQuickCheck(args: {
 }): Promise<SceneCheck> {
   const started = Date.now();
   const inputHash = sceneCheckInputHash(args.input);
-  const text = await reviewText(args, withConcept(QUICK_SYSTEM, args.input), "quick");
+  const text = await reviewText(args, withConcept(withOpening(QUICK_SYSTEM, args.input), args.input), "quick");
   const findings = carryAcceptances(dedupe([...args.rules, ...text.findings]), args.previous, inputHash);
   return {
     depth: "quick",
@@ -643,7 +692,7 @@ export async function runDeepCheck(args: {
 }): Promise<SceneCheck> {
   const started = Date.now();
   const inputHash = sceneCheckInputHash(args.input);
-  const text = await reviewText(args, withConcept(DEEP_SYSTEM, args.input), "deep");
+  const text = await reviewText(args, withConcept(withOpening(DEEP_SYSTEM, args.input), args.input), "deep");
 
   const wantsVision = args.visionConfigured && args.images.length > 0;
   let vision: { ok: boolean; findings: SceneFinding[]; model?: string } = { ok: false, findings: [] };
@@ -660,7 +709,8 @@ export async function runDeepCheck(args: {
         wardrobe: args.input.wardrobe,
         frameVisibility: args.input.scene.frameVisibility,
         actionDescription: args.input.scene.actionDescription,
-        startFramePrompt: args.input.prompts.startFramePrompt,
+        // The prompt the attached start image was really drawn from.
+        startFramePrompt: args.input.generation.carriedStartPrompt ?? args.input.prompts.startFramePrompt,
         endFramePrompt: args.input.prompts.endFramePrompt,
         ...(args.input.requirements?.length ? { requirements: args.input.requirements } : {}),
       }), modelCheckSchema, { images: args.images }),

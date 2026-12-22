@@ -9,6 +9,7 @@ import {
   type LintFinding,
   type MediaPromptSpec,
 } from "@/lib/agents/media-prompt-spec";
+import { cameraIsOverhead } from "@/lib/agents/camera-height";
 import { framingOpening } from "@/lib/agents/media-prompt-renderers";
 import { SHOT_LABELS, stripFraming } from "@/lib/agents/media-prompt-builder";
 
@@ -29,14 +30,18 @@ import { SHOT_LABELS, stripFraming } from "@/lib/agents/media-prompt-builder";
 // much as "low angle" is. Missing them flagged correctly framed prompts with
 // "does not open with shot size and camera height".
 const HEIGHT_PATTERN =
-  /\b(eye[-\s]level|(?:low|high)(?:[-\s]camera)?[-\s]angle|(?:low|high)[-\s]camera|dutch|canted|overhead|top[-\s]down|bird'?s[-\s]eye|worm'?s[-\s]eye|from (?:above|below)|(?:shoulder|chest|waist|hip|knee|ground|floor|head)[-\s](?:level|height)|over[-\s]the[-\s]shoulder)\b/i;
+  /\b(eye[-\s]level|(?:low|high)(?:[-\s]camera)?[-\s]angle|(?:low|high)[-\s]camera|dutch|canted|top[-\s]down|bird'?s[-\s]eye|worm'?s[-\s]eye|from (?:above|below)|(?:shoulder|chest|waist|hip|knee|ground|floor|head)[-\s](?:level|height)|over[-\s]the[-\s]shoulder)\b/i;
+
+/** The height a prompt states. "Overhead" counts only for the camera: arms are overhead too. */
+const statedHeight = (text: string): string | undefined =>
+  text.match(HEIGHT_PATTERN)?.[0] ?? (cameraIsOverhead(text) ? "overhead" : undefined);
 
 /** How much of the opening counts as "opens with". */
 const LEAD_CHARS = 120;
 
 export function opensWithFraming(text: string): boolean {
   const lead = text.slice(0, LEAD_CHARS);
-  return Boolean(shotSizeOf(lead)) && HEIGHT_PATTERN.test(lead);
+  return Boolean(shotSizeOf(lead)) && statedHeight(lead) !== undefined;
 }
 
 export type NormalisedPrompt = {
@@ -60,7 +65,7 @@ export function withFramingFirst(
   if (!text.trim() || opensWithFraming(text)) return { text, repaired: false };
   const [first = "", ...rest] = splitSentences(text);
   const shot = shotSizeOf(first);
-  const height = first.match(HEIGHT_PATTERN)?.[0];
+  const height = statedHeight(first);
   const opening = framingOpening({
     framing: {
       ...framing,

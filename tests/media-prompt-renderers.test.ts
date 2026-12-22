@@ -16,6 +16,7 @@ import {
 import {
   buildMediaPromptSpec,
   deriveCameraMotion,
+  deriveEndFraming,
   deriveFraming,
   splitMotion,
 } from "@/lib/agents/media-prompt-builder";
@@ -321,6 +322,40 @@ describe("deriving a spec from a scene card", () => {
   it("falls back to a medium at eye level when nothing states framing", () => {
     const framing = deriveFraming(scene({ visualDescription: "The bench", cameraMovement: "" }), undefined);
     expect(framing).toEqual({ shotSize: "Medium shot", cameraHeight: "eye level" });
+  });
+
+  it.each([
+    ["raised arms", "Medium shot. She stands against a post, both arms stretched overhead.", "eye level"],
+    ["a lamp", "Medium shot. She stands under a hard overhead bulb.", "eye level"],
+    ["light from above", "Medium shot. Pale light from above catches her hair.", "eye level"],
+    ["a camera that is overhead", "Wide shot, overhead, 35mm. She lies on the mat.", "high angle"],
+    ["an overhead crane shot", "Crane shot from overhead. She lies on the mat.", "high angle"],
+  ])("reads the camera's height, not that of %s", (_what, visualDescription, height) => {
+    expect(deriveFraming(scene({ visualDescription, cameraMovement: "" }), undefined).cameraHeight).toBe(height);
+  });
+
+  it.each([
+    ["MS, high overhead looking down, 35mm", "high angle"],
+    ["MS, 35mm, her arms stay stretched overhead", "eye level"],
+    ["MS, 35mm, no zoom, arc, or Dutch tilt", "eye level"],
+    ["MS, held at 0.60 m, 35mm", "low angle"],
+    ["MS, 35mm, the camera stays 0.60 m from her", "eye level"],
+  ])("reads the plan %s as %s", (plan, height) => {
+    expect(deriveFraming(scene({ visualDescription: "A mat.", cameraMovement: "" }), plan).cameraHeight).toBe(height);
+  });
+
+  it("takes the height from the plan before the description", () => {
+    const card = scene({ visualDescription: "Low angle on the bench." });
+    expect(deriveFraming(card, "MS, eye level, 40mm").cameraHeight).toBe("eye level");
+    expect(deriveFraming(card, "MS, 40mm").cameraHeight).toBe("low angle");
+  });
+
+  it("changes the closing height only where the plan moves the camera there", () => {
+    const closing = (plan: string) => deriveEndFraming(deriveFraming(scene(), plan), plan).cameraHeight;
+    expect(closing("STARTS MS low angle \u2192 ENDS MS eye level, 40mm")).toBe("eye level");
+    expect(closing("MS, travels from 0.60 m up to 1.60 m, 40mm")).toBe("eye level");
+    // Two heights and no move is a plan contradicting itself, not a crane.
+    expect(closing("MS, low angle, 40mm, eye level, static")).toBe("low angle");
   });
 
   it("turns a static camera note into an explicit fixed frame", () => {

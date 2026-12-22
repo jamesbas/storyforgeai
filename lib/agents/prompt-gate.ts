@@ -18,7 +18,13 @@ import {
 import { focalSide, sideVisibleIn } from "@/lib/media/viewpoint";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
 import type { PromptTokenizerId } from "@/lib/wangp/image-capabilities";
-import { mentionsParticipant, physicalContradictions, type FrameParticipantPair } from "@/lib/agents/frame-contract";
+import {
+  mentionsParticipant,
+  physicalContradictions,
+  subjectMention,
+  undescribedPeople,
+  type FrameParticipantPair,
+} from "@/lib/agents/frame-contract";
 import type { IdentityAnchor } from "@/lib/agents/identity";
 import {
   requirementDrops,
@@ -53,6 +59,8 @@ export const PROMPT_GATE_CODES = [
   "action_dropped",
   /** A character the scene puts in this shot is not named in the prompt. */
   "participant_missing",
+  /** Someone in this frame is named, or listed, and nothing is said of them. */
+  "person_undescribed",
   "participant_unexpected",
   "wardrobe_state_conflict",
   /** The act was replaced by a phrase that names an idea rather than a thing. */
@@ -157,7 +165,32 @@ export type ImageGateContext = {
    * frame it edits already holds the place, the car and who sits where.
    */
   requirements?: readonly RequirementCheck[];
+  /**
+   * People are described somewhere other than this prompt's sentences: an edit
+   * keeps the picture it is given, and a structured prompt has fields for them.
+   */
+  peopleElsewhere?: boolean;
 };
+
+/** The same context for an edit prompt, which keeps the people and places of the frame it edits. */
+export function editGateContext(ctx: ImageGateContext): ImageGateContext {
+  return { ...ctx, requirements: undefined, peopleElsewhere: true };
+}
+
+/** What the prompt writer wrote, without the continuity blocks appended after it. */
+const proseOf = (text: string): string => text.split(/ (?:Character|Wardrobe) continuity [—-]/)[0] ?? text;
+
+/**
+ * The people this frame shows and its own prose says nothing of.
+ *
+ * An opening carried in from the previous scene was written there.
+ */
+export function undescribedInFrame(prompt: string, frame: "start" | "end", ctx: ImageGateContext): string[] {
+  const text = prompt.trim();
+  if (!ctx.frameParticipants || ctx.peopleElsewhere || text.startsWith("{")) return [];
+  if (frame === "start" && ctx.inheritsOpening) return [];
+  return undescribedPeople(proseOf(text), ctx.frameParticipants[frame].names);
+}
 
 /**
  * Phrases that name an idea instead of a thing.
@@ -665,20 +698,6 @@ function describesSubject(clause: string, pattern: RegExp): boolean {
   return false;
 }
 
-/** Where the sentence names this person as someone acting, or -1 if only as an object. */
-function subjectMention(sentence: string, name: string): number {
-  const pattern = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
-  for (const match of sentence.matchAll(pattern)) {
-    const before = sentence.slice(Math.max(0, match.index - 14), match.index);
-    const relative = /^\s*,?\s*who\b/i.test(sentence.slice(match.index + match[0].length));
-    if (relative || !OBJECT_LEAD.test(before)) return match.index;
-  }
-  return -1;
-}
-
-const OBJECT_LEAD =
-  /\b(?:toward|towards|to|at|on|onto|over|round|around|against|with|beside|behind|for|from|into|under|near|past|of|by)\s+$/i;
-
 /** Only explicit clothing claims bound to a named person are compared. */
 export function wardrobeConflicts(
   text: string,
@@ -802,7 +821,7 @@ export function gateImagePrompt(
   // after it describe the people already listed, and a description may name
   // someone else in passing — live, "a jogger … behind Lee" flagged Lee in a
   // frame he was not in and the prompt never put him in.
-  const prose = text.split(/ (?:Character|Wardrobe) continuity [—-]/)[0] ?? text;
+  const prose = proseOf(text);
   if (expected && ctx.knownParticipants?.some((name) =>
     !participants.some((person) => person.toLowerCase() === name.toLowerCase()) &&
     mentionsParticipant(prose, name))) codes.push("participant_unexpected");
@@ -812,6 +831,7 @@ export function gateImagePrompt(
   if (participants.some((name) => name.trim() && !mentionsParticipant(text, name))) {
     codes.push("participant_missing");
   }
+  if (undescribedInFrame(text, frame, ctx).length) codes.push("person_undescribed");
   const headcount = statedHeadcount(text);
   if (expected && expected.people > 1 && headcount === null) codes.push("headcount_missing");
   if (expected && expected.people > 0 && headcount !== null && headcount !== expected.people) {
@@ -895,6 +915,7 @@ export function gateRepairDirective(
   codes: readonly PromptGateCode[],
   ctx: ImageGateContext,
   dropped: readonly RequirementDrop[] = [],
+  undescribed: readonly string[] = [],
 ): string {
   const reasons: string[] = [];
   if (codes.includes("requirement_dropped") && dropped.length) {
@@ -945,6 +966,14 @@ export function gateRepairDirective(
           ? [...ctx.frameParticipants.start.names, ...ctx.frameParticipants.end.names]
           : ctx.participants)].join(", ")
       }; use the supplied frameParticipants roster for each endpoint`,
+    );
+  }
+  if (codes.includes("person_undescribed")) {
+    const who = undescribed.length ? undescribed.join(", ") : "someone in the frame";
+    reasons.push(
+      `the prompt names or counts ${who} without saying anything of them; give each a clause of ` +
+        "their own with who they are, where they stand and what holds or touches them. A name used " +
+        "only to place the camera, or in the headcount, does not describe anyone",
     );
   }
   if (codes.includes("euphemism")) {

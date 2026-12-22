@@ -1657,6 +1657,12 @@ builder:
   the name, or, where every mention is possessive, as a one-line sheet entry. A
   trimmed library sheet keeps the complexion even when the trim would cut it.
 - Body-part colour counts as stating it ("Leroy's espresso-brown hands").
+- **Over the word limit, repeated clothing goes first** (`composeFrameCastWithin`).
+  The compact form leaves out a non-library outfit the person's own sentence
+  already states: every garment and colour in it, no other garment, and most of its
+  words. Nothing about it is stored. The rebuild treats a prompt equal to its own
+  compact form as current, and the strict test is what keeps a later costume change
+  visible as stale.
 
 `identity_missing` is reported in stored-prompt warnings only — never by the gate
 that drives the writer's retry, since the composer fixes it without a model call.
@@ -1678,6 +1684,11 @@ story slice or rendered frames — change. Status is computed server-side
   frames; a separate vision call (`VISION_SYSTEM`) looks at the scene's frames —
   a keyframe preview where one exists, otherwise the chosen attempt. Coverage is
   `partial` when one half fails.
+- `generation.opensOnPreviousFrame` follows the render (`startImageInherited`), then
+  identical prompt text, then, before anything is rendered, `seamBreak`. Where the
+  two prompts differ, `carriedStartPrompt` holds the one the image is drawn from, and
+  `CARRIED_OPENING_DIRECTIVE` and the vision call use it. Both are absent otherwise,
+  so no other check's hash moves; a keyframe check never carries it.
 - `verifiedFindings` drops any finding whose quoted evidence is not in the input,
   relabels a quotation found under a different source, and caps `underspecified`
   at `info`.
@@ -1801,6 +1812,7 @@ model can draw was described.
 | `prompt_blank` | Schema-valid but empty or too short to render | Opening from `visualDescription` |
 | `action_dropped` | The scene's physical action is not in the prompt that renders it | No — a third of the card's content words cannot tell a paraphrase from a drop |
 | `participant_missing` | Somebody the scene puts in the shot is unnamed, so their cast sheet is never appended | Yes |
+| `person_undescribed` | Somebody in `frameParticipants` is only named, counted or used to place the camera: no sentence of the written prose says anything of them (`undescribedInFrame`). Not asked of a carried opening, an edit or a structured prompt | No — the retry is told who |
 | `euphemism` | The act replaced by a phrase naming an idea rather than a thing | Restated from the card — this frame's instant only |
 | `anatomy_unnamed` | Nothing for the model to draw | Restated from the card — this frame's instant only |
 | `contact_unstated` | Nothing says what is inside, against or around what | No — a template cannot choose |
@@ -1810,6 +1822,13 @@ model can draw was described.
 | `framing_too_tight` | A shot size too tight to hold the people named in it | Yes — `withFramingFloor` widens the shot phrase before the gate (and the framing the agent is told to open with), recorded as `repaired=framing_too_tight` |
 | `focal_point_hidden` | The camera is on the wrong side of the body part the frame is about | Yes, three-quarter rear |
 | `headcount_mismatch` | The closing frame adds somebody the opening frame has not got | No — pair-level |
+
+**Camera height is read from words about the camera** (`camera-height.ts`): the shot
+plan, then the camera note, then the description, stopping at the first that states
+one. "Overhead" beside an arm or a lamp, light "from above" and a move the text rules
+out do not count; a figure in metres does, in a plan. `deriveEndFraming` takes the
+height the plan moves the camera to. Two heights with no move between them is a plan
+contradicting itself, so the opening height stands.
 
 **What a restatement may carry.** The card's `actionDescription` is written for the
 clip and the edit, so pasting it whole into a keyframe put camera travel, a second
@@ -1822,8 +1841,12 @@ after every structural sentence, and adds nothing to a frame with nobody in it.
 `imageBudget.fit` gives that restatement up first when a frame is over its ceiling,
 and if the protected trim still cannot reach the ceiling — every sentence about a
 body reads as a constraint, so in a frame of people nearly all are — it trims again
-keeping only the opening, each person's first mention, the headcount and the
-approved requirements. A stored keyframe still longer than its model's encoder
+keeping only the opening, what describes each person (`describingSentences`), the
+headcount and the approved requirements, and records `over_budget` if those alone
+do not fit. It used to keep each person's first *mention*, which was often the
+camera line ("from Ana's left"), and cut the sentence saying she was held. Of the
+rest, light goes before the set and the set before anything about a body
+(`trimRank`). A stored keyframe still longer than its model's encoder
 reads (`imageEncoderWords`: about 370 words for Krea) raises `prompt_too_long`.
 
 Four properties worth stating:

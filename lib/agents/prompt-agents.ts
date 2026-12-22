@@ -35,7 +35,7 @@ import {
   withCastNamed,
   type StoryCharacter,
 } from "@/lib/agents/cast";
-import { composeFrameCast } from "@/lib/agents/cast-sheet";
+import { composeFrameCastWithin } from "@/lib/agents/cast-sheet";
 import { identityAnchors } from "@/lib/agents/identity";
 import { editsEndFrame, referencesCarriedFrame, seamDirective } from "@/lib/agents/continuity";
 import { revealUnstated, VISIBLE_RESULT_DIRECTIVE } from "@/lib/agents/clothing-wording";
@@ -67,6 +67,7 @@ import {
 import { frameCast, framePromptBody, charactersInScene } from "@/lib/agents/scene-cast";
 import { isExplicitProject, isExplicitScene } from "@/lib/agents/explicitness";
 import {
+  editGateContext,
   gateFramePair,
   gateImagePrompt,
   gateRepairDirective,
@@ -74,6 +75,7 @@ import {
   inventedGarments,
   statedClothing,
   repairImagePrompt,
+  undescribedInFrame,
   withFramingFloor,
   withoutActGuard,
   type ImageGateContext,
@@ -95,7 +97,12 @@ import type { PlanningProvider, ProviderResult } from "@/lib/agents/llm/provider
 import type { PromptBudgetSettings } from "@/lib/schemas/prompt-budget-settings";
 import { resolvePromptBudgetSettings } from "@/lib/services/prompt-budget-settings-service";
 import { statedHeadcount } from "@/lib/media/seam";
-import { sceneFrameParticipants, visibilityFromPrompts } from "@/lib/agents/frame-contract";
+import {
+  describingSentences,
+  HEADCOUNT_SENTENCE,
+  sceneFrameParticipants,
+  visibilityFromPrompts,
+} from "@/lib/agents/frame-contract";
 import { encoderTokenFields, imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import {
   gateVideoPrompt, essentialVideoSentences, isAdvisoryVideoWarning, nameUnattributedSpeakers, videoGateRetryDirective, type VideoGateContext,
@@ -841,6 +848,7 @@ export async function attachScenePrompts(
         const enforced = withCastEnforced(
           normaliseImageResult(part, project, draft, plans, wardrobe, imageFamily),
           sceneCast, plans, project, wardrobe, draft, imageFamily, sceneSetting, story,
+          (text) => imageWordLimit(imageFamily, imageBudgetContext, text),
         );
         const final = enforced.endFrameEditPrompt
           ? { ...enforced, endFrameEditPrompt: withCastNamed(enforced.endFrameEditPrompt, endCastNames) }
@@ -1116,9 +1124,9 @@ function gateFindings(
   editing = false,
   inheritedStartFramePrompt?: string,
 ): PromptGateCode[] {
-  // The edit keeps the frame it is given, which already holds the place, the
-  // car and the seating; asking its few words to restate them would rewrite it.
-  const editGate = { ...gate, requirements: undefined };
+  // The edit keeps the frame it is given, which already holds the people, the
+  // place and the seating; asking its few words to restate them would rewrite it.
+  const editGate = editGateContext(gate);
   return [
     ...new Set([
       ...(inheritedStartFramePrompt === undefined
@@ -1161,6 +1169,14 @@ function requirementFindings(
     }
   }
   return [...found.values()];
+}
+
+/** Everyone either frame of the pair shows without describing. */
+function undescribedInPart(part: ImagePart, gate: ImageGateContext, inheritedStartFramePrompt?: string): string[] {
+  return [...new Set([
+    ...(inheritedStartFramePrompt === undefined ? undescribedInFrame(part.startFramePrompt, "start", gate) : []),
+    ...undescribedInFrame(part.endFramePrompt, "end", gate),
+  ])];
 }
 
 const hardCount = (drops: readonly RequirementDrop[]) => drops.filter((d) => d.strength === "hard").length;
@@ -1208,7 +1224,7 @@ function repairPart(
     startFramePrompt,
     endFramePrompt,
     ...(editing ? {
-      endFrameEditPrompt: gateImagePrompt(part.endFrameEditPrompt ?? "", "end", { ...gate, requirements: undefined }).length ||
+      endFrameEditPrompt: gateImagePrompt(part.endFrameEditPrompt ?? "", "end", editGateContext(gate)).length ||
         !/^Edit the supplied reference frame\b/i.test(part.endFrameEditPrompt ?? "")
         ? buildCarriedFrameEditPrompt(endFramePrompt, gate.wardrobeChange)
         : part.endFrameEditPrompt,
@@ -1265,7 +1281,27 @@ const MIN_FRAME_WORDS = 45;
 
 /** The gate repair's restatement of the card, the first thing a trim gives up. */
 const RESTATEMENT = /^Shown at the (?:first|last) instant of this action:/;
-const HEADCOUNT = /\bExactly [^.]*\bin frame\b|\bNo (?:people|one) (?:is|are) in frame\b/i;
+/** Light and look: the least a frame loses by, after the clothing it repeats. */
+const LIGHT_AND_LOOK =
+  /\b(?:light(?:s|ing)?|lit|glow(?:s|ing)?|shadows?|highlights?|colou?r temperature|palette|contrast|grain|bokeh|depth of field|mood|style)\b/i;
+
+/**
+ * What a trim keeps when every sentence cannot stay: bodies and contact, then
+ * the set, then light. A sentence about someone in the light is about them.
+ */
+const trimRank = (sentence: string): number =>
+  LIGHT_AND_LOOK.test(sentence) && !/\b(?:he|she|they|his|her|their|hands?|wrists?|arms?)\b/i.test(sentence)
+    ? 2
+    : imageConstraintSentences(sentence).length ? 0 : 1;
+
+/** The most words one finished frame prompt may run to. */
+function imageWordLimit(family: ModelFamily, budget: BudgetContext, text: string): number {
+  return wordBudget(family, "image", 0, {
+    ...budget,
+    // Only an unknown card count may be supplied by the answer itself.
+    people: budget.people ? budget.people : (statedHeadcount(text) ?? 0),
+  });
+}
 
 /**
  * The image word ceiling, applied to what the model can actually control.
@@ -1288,12 +1324,7 @@ function imageBudget(
 ): ImageBudget {
   const frames = (["startFramePrompt", "endFramePrompt", "endFrameEditPrompt"] as const)
     .filter((frame) => !immutableStart || frame !== "startFramePrompt");
-  // Only an unknown card count may be supplied by the answer itself.
-  const ceilingFor = (text: string) =>
-    wordBudget(family, "image", 0, {
-      ...budget,
-      people: budget.people ? budget.people : (statedHeadcount(text) ?? 0),
-    });
+  const ceilingFor = (text: string) => imageWordLimit(family, budget, text);
   const room = (part: ImagePart, frame: (typeof frames)[number]) => {
     const final = finalise(part)[frame] ?? "";
     const appended = countWords(final) - countWords(part[frame] ?? "");
@@ -1312,39 +1343,47 @@ function imageBudget(
         const limit = room(part, frame);
         const text = part[frame];
         if (!text || countWords(text) <= limit) continue;
-        // The first sentence naming each person stays, or the cast sheet that
-        // is appended for people the prompt names would go with it.
+        // What describes each person stays, whatever it costs: a prompt over its
+        // limit loses its end, and one without the sentence saying she is
+        // handcuffed renders her free. Failing that, the first sentence naming
+        // them, or the cast sheet appended for people the prompt names goes too.
         const sentences = splitSentences(text);
-        const named = participants
-          .map((name) => sentences.find((s) => s.toLowerCase().includes(name.trim().toLowerCase())))
-          .filter((s): s is string => Boolean(s));
+        const written = sentences.filter((sentence) => !RESTATEMENT.test(sentence));
+        const named = participants.flatMap((name) => {
+          const describing = [written, sentences]
+            .map((from) => describingSentences(from, name, participants))
+            .find((found) => found.length);
+          return describing ?? sentences.find((s) =>
+            s.toLowerCase().includes(name.trim().toLowerCase())) ?? [];
+        });
         const edit = frame === "endFrameEditPrompt" ? sentences.filter((sentence) =>
           /\b(?:preserve|keep|unchanged|identity references)\b/i.test(sentence),
         ) : [];
         // The repair's restatement of the card goes first: it is the last resort,
-        // and the frame already says what it shows.
-        const source = sentences.some((sentence) => RESTATEMENT.test(sentence))
-          ? sentences.filter((sentence) => !RESTATEMENT.test(sentence)).join(" ")
+        // and the frame already says what it shows — unless it is all there is
+        // on someone.
+        const source = written.length < sentences.length
+          ? sentences.filter((sentence) => !RESTATEMENT.test(sentence) || named.includes(sentence)).join(" ")
           : text;
         let next = trimToBudget(source, limit, 1, [
           ...named,
           ...imageConstraintSentences(source),
           ...protect(source),
           ...edit,
-        ]);
+        ], trimRank);
         // Every sentence about a body, a hand or a side is a constraint, so in a
         // frame of people nearly all of them are, and the trim above can remove
         // nothing: live prompts shipped at 488 and 523 words, recorded as
         // trimmed and still over, and Krea dropped their last hundred. What
-        // must survive is the framing, each person's first mention, the
+        // must survive is the framing, what describes each person, the
         // headcount and the approved requirements.
         if (countWords(next) > limit) {
           next = trimToBudget(source, limit, 1, [
             ...named,
-            ...sentences.filter((sentence) => HEADCOUNT.test(sentence)),
+            ...sentences.filter((sentence) => HEADCOUNT_SENTENCE.test(sentence)),
             ...protect(source),
             ...edit,
-          ]);
+          ], trimRank);
         }
         fitted[frame] = next;
       }
@@ -1442,7 +1481,10 @@ function gatedImageCall(
     const retried = await providerCall(
       provider,
       system +
-        (codes.length ? gateRepairDirective(codes, gate, firstDropped) : "") +
+        (codes.length
+          ? gateRepairDirective(codes, gate, firstDropped,
+              undescribedInPart(budget.prepare(first.value), gate, inheritedStartFramePrompt))
+          : "") +
         (budget.exceeds(first.value) ? SHORTEN_PROMPT_DIRECTIVE : "") +
         bodyDirective(first.value),
       `${user}\nPrevious answer to rewrite:\n${JSON.stringify(first.value)}`,
@@ -1775,6 +1817,8 @@ function withCastEnforced(
   family: ModelFamily,
   setting?: string,
   story: readonly StoryCharacter[] = [],
+  /** Over this many words, clothing the prompt already states is not appended again. */
+  limit: (text: string) => number = () => Infinity,
 ): ImagePart {
   const negative = castNegativeSuffix(cast, part.imageNegativePrompt);
   // Each frame is read for its own shot size: a scene can push from a medium
@@ -1797,7 +1841,7 @@ function withCastEnforced(
       family,
     );
     const worn = frame === "start" ? wardrobe?.start : wardrobe?.end;
-    return composeFrameCast({
+    return composeFrameCastWithin({
       body: located,
       cast: selected(frame, prompt),
       wardrobeAt: worn,
@@ -1805,7 +1849,7 @@ function withCastEnforced(
       story,
       visible: draft.frameVisibility?.[frame],
       others: otherOutfits(frame, prompt),
-    });
+    }, limit);
   };
   return {
     ...part,

@@ -104,6 +104,44 @@ describe("cast sheet staleness", () => {
     );
   });
 
+  /**
+   * A prompt over its word limit is stored without clothing its prose already
+   * gives. That is not a missing line, and a costume change made afterwards
+   * still has to be noticed: the prose is now what says the old outfit.
+   */
+  describe("a prompt stored without the clothing its prose repeats", () => {
+    const outfit = "a navy canvas jacket with brass buttons, tan trousers and black boots";
+    const bible = { characters: [{ name: "Omar", description: `Stocky man in his fifties, short grey hair. He wears ${outfit}.` }] };
+    const body =
+      "Medium shot, eye level. Omar, a stocky man in his fifties with short grey hair, stands at the door in a " +
+      "navy canvas jacket, tan trousers and black boots. Exactly one person is in frame.";
+    const s = {
+      ...scene("s1", 1, ""), charactersPresent: [], frameVisibility: { start: ["Omar"], end: ["Omar"] },
+      prompts: { startFramePrompt: body, endFramePrompt: body, videoPromptSegment: "He waits." },
+    } as unknown as Scene;
+    const wearing = (wardrobe?: string) => wardrobeTimeline(
+      project(wardrobe ? { s1: [{ subject: "Omar", wardrobe, mode: "between" }] } : undefined), [s], [], bible,
+    ).get("s1");
+
+    it("is current, and so is the same prompt stored in full", () => {
+      expect(sheetIsStale(s, [], wearing(), bible)).toBe(false);
+      const full = `${body} Wardrobe continuity — Omar is dressed in ${outfit}.`;
+      expect(sheetIsStale({ ...s, prompts: { ...s.prompts, startFramePrompt: full, endFramePrompt: full } }, [], wearing(), bible))
+        .toBe(false);
+    });
+
+    it.each([
+      ["recoloured", "a red canvas jacket with brass buttons, tan trousers and black boots"],
+      ["taken off", "tan trousers with a worn hem and black boots"],
+      ["added to", "a navy canvas jacket, tan trousers, black boots and a white apron"],
+      ["opened", "an unbuttoned navy canvas jacket, tan trousers and black boots"],
+      ["swapped between garments", "a tan canvas jacket, navy trousers and black boots"],
+    ])("goes stale when the outfit is %s", (_how, wardrobe) => {
+      expect(sheetIsStale(s, [], wearing(wardrobe), bible)).toBe(true);
+      expect(rebuiltPrompts(s, [], wearing(wardrobe), bible).endFramePrompt).toContain(`Omar is dressed in ${wardrobe}`);
+    });
+  });
+
   it("still drops a character the scene does not name", () => {
     const s = scene("s1", 1, SHEET);
     const absent = { ...s, charactersPresent: [], frameVisibility: { start: [], end: [] } } as Scene;

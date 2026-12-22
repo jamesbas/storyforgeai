@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { sceneFrameParticipants, physicalContradictions } from "@/lib/agents/frame-contract";
+import {
+  describesPerson,
+  physicalContradictions,
+  sceneFrameParticipants,
+  undescribedPeople,
+} from "@/lib/agents/frame-contract";
 import { gateImagePrompt, gateFramePair, repairImagePrompt } from "@/lib/agents/prompt-gate";
 import { imageConstraintSentences } from "@/lib/agents/prompt-concision";
+import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import { trimToBudget } from "@/lib/agents/media-prompt-renderers";
 import { sceneDraftSchema } from "@/lib/schemas/storyboard";
 import { statedHeadcount } from "@/lib/media/seam";
@@ -226,5 +232,63 @@ describe("a name inside an appended continuity description", () => {
   it("still flags someone the prose itself puts there", () => {
     const prompt = "Medium shot, eye level. Ana stands at the table while Ben watches.";
     expect(gateImagePrompt(prompt, "end", context)).toContain("participant_unexpected");
+  });
+});
+
+describe("whether a sentence describes someone or only uses their name", () => {
+  it.each([
+    ["a side of them", "Medium shot, eye level, three-quarter front from the side that is Ana's left and Ben's right.", 0],
+    ["a camera placed behind them", "Medium shot, eye level, from behind Ana's left shoulder.", 0],
+    ["what the shot is of", "Medium two-shot of Ben and Ana, eye level, 40mm.", 0],
+    ["the headcount", "Exactly two people are in frame: Ben and Ana.", 1],
+    ["the object of someone else's action", "Ben holds both hands out toward Ana.", 2],
+    ["a hand laid on them", "Ben's right hand rests on Ana's shoulder.", 2],
+    ["what stands behind them", "Behind Ana, a row of shelves fades into the dark.", 3],
+  ])("does not count %s", (_what, sentence, index) => {
+    expect(describesPerson(sentence, "Ana", index)).toBe(false);
+  });
+
+  it.each([
+    ["a camera line that also places them", "Medium shot, eye level, Ana sits at a table.", 0],
+    ["a phrase set beside the name", "Ben reaches toward Ana, a tall woman in a grey coat, and stops.", 2],
+    ["the state they are held in", "Wide shot, high angle, on Ana seated against the wall.", 0],
+    ["a part of their body, as close shots do", "Ana's wrists are locked to the iron ring.", 1],
+    ["a headcount that goes on to describe", "Exactly one person is in frame: Ana kneeling by the door.", 1],
+    ["a sentence the headcount was joined to", "Ana leans on the rail Exactly one person is in frame.", 1],
+    ["a name in brackets after its description", "A tall woman in a grey coat (Ana) waits.", 1],
+  ])("counts %s", (_what, sentence, index) => {
+    expect(describesPerson(sentence, "Ana", index)).toBe(true);
+  });
+
+  it("follows a pronoun to the person just named, unless someone else was named after them", () => {
+    expect(undescribedPeople("Close-up, eye level, on Ana. Her wrists are locked above her head.", ["Ana"])).toEqual([]);
+    expect(undescribedPeople("Medium shot of Ana beside Ben. He holds a rope.", ["Ana", "Ben"])).toEqual(["Ana"]);
+  });
+
+  it("knows a person by part of their name, and a group by its own wording", () => {
+    expect(undescribedPeople("Medium shot. Elena waits. Two older men sit at the bar.", ["Elena Marquez", "the two men"]))
+      .toEqual([]);
+  });
+});
+
+describe("person_undescribed", () => {
+  const context = {
+    scene: scene("Ana is tied to a chair while Ben unties her."), participants: [], explicit: false,
+    frameParticipants: { start: { names: ["Ana", "Ben"], people: 2 }, end: { names: ["Ana", "Ben"], people: 2 } },
+  };
+  const camera = "Medium shot, eye level, from Ana's left. Ben kneels and unties the rope. Exactly two people are in frame.";
+
+  it("reports someone the prose only names, though a sheet appended after it describes them", () => {
+    const text = `${camera} Character continuity — Ana: A woman with short curly hair.`;
+    expect(gateImagePrompt(text, "end", context)).toContain("person_undescribed");
+    expect(gateImagePrompt(camera.replace("Exactly", "Ana sits tied to the chair. Exactly"), "end", context))
+      .not.toContain("person_undescribed");
+  });
+
+  it("is not asked of an opening carried in, or of a prompt that describes people elsewhere", () => {
+    expect(gateImagePrompt(camera, "start", { ...context, inheritsOpening: true })).not.toContain("person_undescribed");
+    expect(imagePromptWarnings(camera, "end", context, "edit").join()).not.toContain("person_undescribed");
+    const structured = JSON.stringify({ short_description: camera });
+    expect(imagePromptWarnings(structured, "end", context).join()).not.toContain("person_undescribed");
   });
 });

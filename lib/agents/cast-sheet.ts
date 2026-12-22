@@ -15,8 +15,17 @@ import {
   sentencesNamingPerson,
   withComplexionBesideName,
 } from "@/lib/agents/identity";
+import { describingSentences } from "@/lib/agents/frame-contract";
+import { countWords, splitSentences } from "@/lib/agents/media-prompt-spec";
 import { frameCast, charactersInScene } from "@/lib/agents/scene-cast";
-import { othersInFrame, othersWardrobeSuffix, wardrobeChangeClause } from "@/lib/agents/wardrobe";
+import {
+  isNudeState,
+  othersInFrame,
+  othersWardrobeSuffix,
+  renderedOutfit,
+  wardrobeChangeClause,
+  wordsCovered,
+} from "@/lib/agents/wardrobe";
 import { isTightShot } from "@/lib/media/seam";
 import type { Character } from "@/lib/schemas/character";
 import type { Scene } from "@/lib/schemas/storyboard";
@@ -56,6 +65,60 @@ function withMirrorReflection(body: string, owner: string | undefined): string {
   return `${body.slice(0, at)}${clause}${body.slice(at)}`;
 }
 
+/** What makes an outfit. A belt or a button is detail a sentence may leave out. */
+const GARMENT =
+  /\b(?:bras?|bikinis?|swimsuits?|lingerie|corsets?|bodysuits?|camisoles?|tops?(?!\s+of)|tanks?|tees?|t-?shirts?|shirts?|blouses?|polos?|henleys?|dress(?:es)?|gowns?|robes?|jackets?|coats?|blazers?|suits?|sweaters?|jumpers?|hoodies?|cardigans?|vests?|waistcoats?|aprons?|uniforms?|overalls|jumpsuits?|trousers|pants|jeans|slacks|chinos|leggings|shorts|skirts?|briefs|boxers|panties|thongs?|underwear|shoes|sneakers|trainers|boots|sandals|heels|loafers|slippers|socks|stockings|hats?|caps?|gloves?|scar(?:f|ves)|ties?|masks?|hoods?)\b/gi;
+const COLOUR =
+  /\b(?:black|white|gr[ae]y|red|crimson|blue|navy|green|yellow|purple|pink|orange|brown|tan|cream|beige|khaki|olive|charcoal|maroon|burgundy|gold(?:en)?|silver|teal|ivory|turquoise)\b/gi;
+/** The state a garment is in, which a scene changes as readily as the garment. */
+const STATE =
+  /\b(?:open|unbuttoned|undone|lowered|loosened|unzipped|unfastened|torn|ripped|wet|soaked|stained|muddy|bloody|off|down|aside|bare|exposed)\b/gi;
+
+const wordsMatching = (text: string, pattern: RegExp): string[] =>
+  [...text.matchAll(pattern)].map((match) => match[0].toLocaleLowerCase());
+
+/** Each garment with the colours written in front of it, so "a Black man in white trousers" is not black trousers. */
+function garmentsIn(text: string): { name: string; colours: string[] }[] {
+  return [...text.matchAll(GARMENT)].map((match) => ({
+    name: match[0].toLocaleLowerCase().replace(/s$/, ""),
+    colours: wordsMatching(text.slice(0, match.index).split(/[,;.()]|\band\b/i).at(-1)!.split(/\s+/).slice(-6).join(" "), COLOUR),
+  }));
+}
+
+/** Whether what is said of someone already gives this outfit, and nothing that is not in it. */
+function statesOutfit(said: string, outfit: string): boolean {
+  const wanted = garmentsIn(outfit);
+  const worn = garmentsIn(said);
+  const includesAll = (from: readonly string[], all: readonly string[]) => all.every((word) => from.includes(word));
+  return wanted.length > 0 && wordsCovered(said, outfit) >= 0.6 &&
+    wanted.every(({ name, colours }) => worn.some((garment) =>
+      garment.name === name && includesAll(garment.colours, colours))) &&
+    worn.every(({ name }) => wanted.some((garment) => garment.name === name)) &&
+    includesAll(wordsMatching(said, COLOUR), wordsMatching(outfit, COLOUR)) &&
+    includesAll(wordsMatching(said, STATE), wordsMatching(outfit, STATE));
+}
+
+/**
+ * The outfits the prompt's own sentence about the person does not already state.
+ *
+ * Appended clothing was a third to a half of some prompts and mostly repeated
+ * the prose, so on a prompt over its limit it is the first thing to go. "Already
+ * states" is strict on what a costume change would alter: every garment and
+ * colour has to be in the sentence and no other garment may be, or a change made
+ * later would leave the old outfit in the prose with nothing to correct it.
+ */
+function unrepeatedOutfits(
+  body: string,
+  others: Readonly<Record<string, string>>,
+  people: readonly string[],
+): Record<string, string> {
+  const sentences = splitSentences(body);
+  return Object.fromEntries(Object.entries(others).filter(([subject, outfit]) => {
+    if (!outfit.trim() || isNudeState(outfit)) return true;
+    return !statesOutfit(describingSentences(sentences, subject, people).join(" "), renderedOutfit(outfit));
+  }));
+}
+
 /**
  * Everything appended to one keyframe prompt for the people in it.
  *
@@ -76,6 +139,8 @@ export function composeFrameCast(args: {
   visible?: readonly string[];
   /** Outfits of non-library people in this frame, already narrowed to it. */
   others: Record<string, string>;
+  /** Leave out clothing the body already states, for a prompt over its word limit. */
+  compact?: boolean;
 }): string {
   const { cast, story, visible } = args;
   // A structured (Fibo JSON) prompt is composed exactly as it always was:
@@ -125,8 +190,13 @@ export function composeFrameCast(args: {
     }
   }
 
+  // Read from the finished body: recomposing a stored prompt starts from it.
+  const others = args.compact
+    ? unrepeatedOutfits(body, args.others,
+        [...new Set([...cast.map((c) => c.name), ...story.map((p) => p.name), ...Object.keys(args.others)])])
+    : args.others;
   const library = castPromptSuffix(cast, args.wardrobeAt, args.options, body);
-  const outfitOf = (name: string) => Object.entries(args.others)
+  const outfitOf = (name: string) => Object.entries(others)
     .find(([subject]) => subject.toLocaleLowerCase() === name.toLocaleLowerCase())?.[1];
   const undescribed = storyHere.filter((person) =>
     !describesAppearance(body, person.name, person.identity, castSize, { complexionSuffices: true }));
@@ -135,10 +205,22 @@ export function composeFrameCast(args: {
     ...complexionNotes,
   ].join(" ");
   const covered = new Set(undescribed.map((person) => person.name.toLocaleLowerCase()));
-  const remaining = Object.fromEntries(Object.entries(args.others)
+  const remaining = Object.fromEntries(Object.entries(others)
     .filter(([subject]) => !covered.has(subject.toLocaleLowerCase())));
 
   return `${body}${mergeCharacterSheets(library, storySheet)}${othersWardrobeSuffix(remaining, body)}`;
+}
+
+/**
+ * The same text within a word limit: in full where it fits, otherwise without
+ * the clothing the prompt already states.
+ */
+export function composeFrameCastWithin(
+  args: Omit<Parameters<typeof composeFrameCast>[0], "compact">,
+  limit: (text: string) => number,
+): string {
+  const full = composeFrameCast(args);
+  return countWords(full) <= limit(full) ? full : composeFrameCast({ ...args, compact: true });
 }
 
 /** One "Character continuity" block, however many kinds of people are in it. */
@@ -239,9 +321,11 @@ function withCastSheet(
   const visible = scene.frameVisibility?.[frame];
   const outfits = visible === undefined ? othersInFrame(body, others ?? {}) :
     Object.fromEntries(Object.entries(others ?? {}).filter(([name]) => visible.includes(name)));
-  return composeFrameCast({
-    body, cast: selected, wardrobeAt, options, story, visible, others: outfits,
-  });
+  const args = { body, cast: selected, wardrobeAt, options, story, visible, others: outfits };
+  // A prompt written over its limit was stored without the clothing its prose
+  // already states. That is current, not stale: nothing it left out is missing.
+  if (composeFrameCast({ ...args, compact: true }) === prompt) return prompt;
+  return composeFrameCastWithin(args, () => scene.prompts.imagePromptCeiling ?? Infinity);
 }
 
 function stripOthers(prompt: string): string {

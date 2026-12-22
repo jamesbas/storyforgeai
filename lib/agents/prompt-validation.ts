@@ -1,4 +1,4 @@
-import { gateImagePrompt, wardrobeConflicts, type ImageGateContext } from "@/lib/agents/prompt-gate";
+import { editGateContext, gateImagePrompt, wardrobeConflicts, type ImageGateContext } from "@/lib/agents/prompt-gate";
 import { framePromptBody } from "@/lib/agents/scene-cast";
 import { sceneFrameParticipants } from "@/lib/agents/frame-contract";
 import { fiboPromptText } from "@/lib/agents/fibo-prompt";
@@ -47,8 +47,9 @@ export function imagePromptWarnings(
   // A structured prompt has nowhere the composer can state a skin tone, so
   // flagging it would ask for a fix nothing can apply.
   const structured = text.trimStart().startsWith("{");
-  // An edit keeps the picture it edits, place and seating included.
-  const gate = kind === "edit" ? { ...context, requirements: undefined } : context;
+  // An edit keeps the picture it edits, people, place and seating included; a
+  // structured prompt describes people in fields rather than sentences.
+  const gate = kind === "edit" ? editGateContext(context) : structured ? { ...context, peopleElsewhere: true } : context;
   const dropped = gate.requirements?.length ? requirementDrops(prose, gate.requirements) : [];
   return [
     ...gateImagePrompt(prose, frame, gate).map((code) =>

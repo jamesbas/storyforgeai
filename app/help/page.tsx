@@ -2510,6 +2510,13 @@ export default function HelpPage() {
             new warning is not offered.
           </p>
           <p className={p}>
+            <strong>person_undescribed</strong> is an error: the frame shows someone its prompt only
+            names, counts or uses to place the camera, so the image model invents what they look like
+            and what they are doing. Add a sentence saying who they are, where they stand and what
+            holds or touches them. A long prompt is shortened without losing that sentence: clothing
+            it already states goes first, then lighting.
+          </p>
+          <p className={p}>
             To fix several findings, tick them and press <strong>Fix selected</strong>. Each is
             previewed in turn, against the text the fix before it left, and you{" "}
             <strong>Apply</strong>, <strong>Skip</strong> or <strong>Stop</strong> as you go. Applying
