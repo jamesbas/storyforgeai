@@ -102,6 +102,8 @@ export const createProjectSchema = z.object({
   climax: climaxField.optional(),
   /** Closing scenes after the climax. Absent means the automatic budget. */
   aftermathScenes: aftermathField.optional(),
+  /** Record and check where bodies and objects are. See projectSchema.physicalChecks. */
+  physicalChecks: z.enum(["on", "off"]).default("on"),
 });
 
 /**
@@ -193,6 +195,8 @@ export const updateProjectModelsSchema = z.object({
   checkFirst: z.enum(["off", "quick", "deep"]).optional(),
   /** Whether a batch checks each scene's keyframes as they render. */
   keyframeCheck: z.enum(KEYFRAME_CHECK_MODES).optional(),
+  /** Whether physical state is recorded and checked, from the next prompts written. */
+  physicalChecks: z.enum(["on", "off"]).optional(),
   /**
    * Continuity affects only scenes generated from here on, so like the model
    * pins it stays editable for the life of the project.

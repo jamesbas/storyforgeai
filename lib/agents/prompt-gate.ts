@@ -26,6 +26,7 @@ import {
   type FrameParticipantPair,
 } from "@/lib/agents/frame-contract";
 import type { IdentityAnchor } from "@/lib/agents/identity";
+import { missingFacts, withoutStateFacts, type StateFact } from "@/lib/agents/scene-state";
 import {
   requirementDrops,
   seatNamedBySide,
@@ -89,6 +90,8 @@ export const PROMPT_GATE_CODES = [
   "requirement_dropped",
   /** A seat named by its side, which an image model reads as the side of the picture. */
   "seat_named_by_side",
+  /** The scene's recorded state holds someone, or gives them an object, and the prompt does not say so. */
+  "state_missing_in_prompt",
 ] as const;
 export type PromptGateCode = (typeof PROMPT_GATE_CODES)[number];
 
@@ -170,6 +173,8 @@ export type ImageGateContext = {
    * keeps the picture it is given, and a structured prompt has fields for them.
    */
   peopleElsewhere?: boolean;
+  /** What each frame must say of who is held and who has what. Absent without a recorded physical state. */
+  stateFacts?: { start: readonly StateFact[]; end: readonly StateFact[] };
 };
 
 /** The same context for an edit prompt, which keeps the people and places of the frame it edits. */
@@ -189,7 +194,15 @@ export function undescribedInFrame(prompt: string, frame: "start" | "end", ctx: 
   const text = prompt.trim();
   if (!ctx.frameParticipants || ctx.peopleElsewhere || text.startsWith("{")) return [];
   if (frame === "start" && ctx.inheritsOpening) return [];
-  return undescribedPeople(proseOf(text), ctx.frameParticipants[frame].names);
+  // The state line gives a place and what holds someone, not who they are.
+  const written = withoutStateFacts(proseOf(text), ctx.stateFacts?.[frame] ?? []);
+  return undescribedPeople(written, ctx.frameParticipants[frame].names);
+}
+
+/** What this frame's recorded state requires and its prompt leaves out. Nothing for a carried opening or an edit. */
+export function missingStateFacts(prompt: string, frame: "start" | "end", ctx: ImageGateContext): StateFact[] {
+  if (!ctx.stateFacts || ctx.peopleElsewhere || (frame === "start" && ctx.inheritsOpening)) return [];
+  return missingFacts(prompt, ctx.stateFacts[frame], ctx.frameParticipants?.[frame].names ?? ctx.participants);
 }
 
 /**
@@ -832,6 +845,7 @@ export function gateImagePrompt(
     codes.push("participant_missing");
   }
   if (undescribedInFrame(text, frame, ctx).length) codes.push("person_undescribed");
+  if (missingStateFacts(text, frame, ctx).length) codes.push("state_missing_in_prompt");
   const headcount = statedHeadcount(text);
   if (expected && expected.people > 1 && headcount === null) codes.push("headcount_missing");
   if (expected && expected.people > 0 && headcount !== null && headcount !== expected.people) {

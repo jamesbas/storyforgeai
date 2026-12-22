@@ -108,6 +108,11 @@ import {
   gateVideoPrompt, essentialVideoSentences, isAdvisoryVideoWarning, nameUnattributedSpeakers, videoGateRetryDirective, type VideoGateContext,
 } from "@/lib/agents/video-prompt-gate";
 import type { ConceptContract, RequirementBinding } from "@/lib/schemas/concept-contract";
+import type { SceneStates } from "@/lib/schemas/scene-state";
+import {
+  missingFacts, sceneStatePayload, sceneStateTimeline, sentencesCarrying, stateFacts, withStateFacts,
+} from "@/lib/agents/scene-state";
+import { poseContradictions } from "@/lib/agents/state-gate";
 import { sceneRequirementsDirective, sceneRequirementsPayload } from "@/lib/agents/requirement-binding";
 import {
   requirementDrops,
@@ -164,6 +169,8 @@ export type ScenePromptContext = {
    */
   contract?: ConceptContract;
   binding?: RequirementBinding;
+  /** The physical state read from the cards. Used only where the project tracks it. */
+  states?: SceneStates;
   /**
    * The model the keyframes will render on (`resolveImageRenderTarget`), which
    * sizes every image prompt and, for a pinned project, picks the family it is
@@ -462,6 +469,8 @@ export async function attachScenePrompts(
   const imageCeiling = wordCeilingFor(imageTarget.textEncoder, budgets);
   const videoFamily = videoFamilyFor(project);
   const timeline = wardrobeTimeline(project, drafts, cast, context.visualBible);
+  // Empty without recorded states, which leaves every request and prompt as it was.
+  const physical = sceneStateTimeline(project, drafts, context.states);
   // People the visual bible introduced, who have no library entry to append.
   const story = storyCharacters(context.visualBible, cast);
   const identities = identityAnchors([
@@ -626,6 +635,22 @@ export async function attachScenePrompts(
         Object.keys(wardrobe?.othersStart ?? {}), previousEndFramePrompt,
       ).start;
     }
+    const physicalState = physical.get(draft.id);
+    const heldFacts = physicalState && {
+      start: stateFacts(physicalState, "start", frameParticipants.start.names),
+      end: stateFacts(physicalState, "end", frameParticipants.end.names),
+    };
+    // An opening taken over verbatim says what the scene before it said.
+    const withState = (part: ImagePart): ImagePart => heldFacts
+      ? {
+          ...part,
+          startFramePrompt: inheritedStartFramePrompt === undefined
+            ? withStateFacts(part.startFramePrompt, heldFacts.start, frameParticipants.start.names)
+            : part.startFramePrompt,
+          endFramePrompt: withStateFacts(part.endFramePrompt, heldFacts.end, frameParticipants.end.names),
+        }
+      : part;
+    if (!skipImage) imagePart = withState(imagePart);
     // Every scene's closing frame is an edit of something: the frame carried
     // in from the previous scene, or, where nothing is carried — scene 1, or
     // the scene after a real cut — this scene's own opening, which is often a
@@ -804,6 +829,13 @@ export async function attachScenePrompts(
         // Last, and only what this scene must keep. Absent without an approved
         // contract, so such a project sends exactly the bytes it always did.
         requirements: sceneRequirementsPayload(context.contract, context.binding, draft),
+        // What a pose cannot do is said here, up front: found afterwards it would
+        // spend the one retry on something the card itself asks for.
+        sceneState: physicalState && sceneStatePayload(
+          physicalState,
+          { start: frameParticipants.start.names, end: frameParticipants.end.names },
+          poseContradictions(physicalState),
+        ),
       };
       const user = JSON.stringify(userContext);
       const cardClothing = statedClothing(draft);
@@ -832,6 +864,7 @@ export async function attachScenePrompts(
         inheritsOpening,
         clipCarriesArrivals: generationStages(project.generationMode).video,
         ...(requirementChecks.length ? { requirements: requirementChecks } : {}),
+        ...(heldFacts ? { stateFacts: heldFacts } : {}),
       };
       const gated: {
         codes: PromptGateCode[];
@@ -846,7 +879,7 @@ export async function attachScenePrompts(
       const gatedVideo: ClipSalvage = { initial: [], salvaged: [], unresolved: [] };
       const finaliseImagePart = (part: ImagePart): ImagePart => {
         const enforced = withCastEnforced(
-          normaliseImageResult(part, project, draft, plans, wardrobe, imageFamily),
+          withState(normaliseImageResult(part, project, draft, plans, wardrobe, imageFamily)),
           sceneCast, plans, project, wardrobe, draft, imageFamily, sceneSetting, story,
           (text) => imageWordLimit(imageFamily, imageBudgetContext, text),
         );
@@ -863,7 +896,14 @@ export async function attachScenePrompts(
         finaliseImagePart,
         imageBudgetContext,
         inheritedStartFramePrompt !== undefined,
-        (text) => requirementSentences(text, requirementChecks),
+        (text, frame) => [
+          ...requirementSentences(text, requirementChecks),
+          ...(heldFacts && frame !== "endFrameEditPrompt"
+            ? frame === "startFramePrompt"
+              ? sentencesCarrying(text, heldFacts.start, frameParticipants.start.names)
+              : sentencesCarrying(text, heldFacts.end, frameParticipants.end.names)
+            : []),
+        ],
       );
       const imageResult = skipImage
         ? null
@@ -902,9 +942,14 @@ export async function attachScenePrompts(
             // A prompt the model wrote and the gate had to patch is neither its
             // work nor the builder's, and a run that needed patching is a run
             // whose model is not doing the job.
-            outcome: () => {
+            outcome: (written) => {
+              const unstated = heldFacts !== undefined && (
+                missingFacts(written.endFramePrompt, heldFacts.end, frameParticipants.end.names).length > 0 ||
+                (inheritedStartFramePrompt === undefined &&
+                  missingFacts(written.startFramePrompt, heldFacts.start, frameParticipants.start.names).length > 0));
+              const repaired = [...gated.repaired, ...(unstated ? ["state_missing_in_prompt"] : [])];
               const parts = [
-                ...(gated.repaired.length ? [`repaired=${gated.repaired.join(",")}`] : []),
+                ...(repaired.length ? [`repaired=${repaired.join(",")}`] : []),
                 ...(gated.unresolved.length ? [`unresolved=${gated.unresolved.join(",")}`] : []),
                 ...(gated.requirements.length ? [`requirements=${gated.requirements.join(",")}`] : []),
                 ...(gated.trimmed ? ["trimmed=over_budget"] : []),
@@ -1064,6 +1109,7 @@ export async function attachScenePrompts(
       scene: draft, participants: sceneCast.map((person) => person.name),
       frameParticipants, knownParticipants: knownNames, wardrobeByPerson: currentWardrobe,
       explicit: false, inheritsOpening, identities,
+      ...(heldFacts ? { stateFacts: heldFacts } : {}),
       ...(requirementChecks.length ? { requirements: requirementChecks } : {}),
       ...(imageCeiling.warnWords
         ? { encoderWords: imageCeiling.warnWords, ...encoderTokenFields(imageTarget.textEncoder) }
@@ -1319,8 +1365,8 @@ function imageBudget(
   finalise: (part: ImagePart) => ImagePart,
   budget: BudgetContext,
   immutableStart = false,
-  /** Sentences carrying an approved requirement, which a trim keeps. */
-  protect: (text: string) => string[] = () => [],
+  /** Sentences carrying an approved requirement or the physical state, which a trim keeps. */
+  protect: (text: string, frame: "startFramePrompt" | "endFramePrompt" | "endFrameEditPrompt") => string[] = () => [],
 ): ImageBudget {
   const frames = (["startFramePrompt", "endFramePrompt", "endFrameEditPrompt"] as const)
     .filter((frame) => !immutableStart || frame !== "startFramePrompt");
@@ -1368,7 +1414,7 @@ function imageBudget(
         let next = trimToBudget(source, limit, 1, [
           ...named,
           ...imageConstraintSentences(source),
-          ...protect(source),
+          ...protect(source, frame),
           ...edit,
         ], trimRank);
         // Every sentence about a body, a hand or a side is a constraint, so in a
@@ -1381,7 +1427,7 @@ function imageBudget(
           next = trimToBudget(source, limit, 1, [
             ...named,
             ...sentences.filter((sentence) => HEADCOUNT_SENTENCE.test(sentence)),
-            ...protect(source),
+            ...protect(source, frame),
             ...edit,
           ], trimRank);
         }

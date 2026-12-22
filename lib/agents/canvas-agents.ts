@@ -260,7 +260,11 @@ export async function variantExplorerAgent(
   ctx: CanvasContext = {},
 ): Promise<CreativeVariant[]> {
   const conceptVisuals = conceptVisualsPayload(ctx.conceptVisuals);
-  const user = JSON.stringify({ project, ...(conceptVisuals ? { conceptVisuals } : {}) });
+  const user = JSON.stringify({
+    // A check on the finished cards is nothing a direction can use.
+    project: { ...project, physicalChecks: undefined },
+    ...(conceptVisuals ? { conceptVisuals } : {}),
+  });
   let repair: VariantSetRepair | undefined;
 
   const { value } = await executeArtifact<CreativeVariant[]>({

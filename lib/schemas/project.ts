@@ -201,6 +201,13 @@ export const projectSchema = z.object({
    */
   keyframeCheck: z.enum(KEYFRAME_CHECK_MODES).optional(),
   /**
+   * Whether each scene's physical state is recorded and checked: who is held and
+   * by what, who has each object, where the hands are. Costs about one short
+   * planning call per six scenes. Absent means off, so an older project's
+   * requests and stored checks do not change; a new project starts with it on.
+   */
+  physicalChecks: z.enum(["on", "off"]).optional(),
+  /**
    * Opt-in to the global character library. When true, `characterIds` names the
    * cast whose locked descriptions are threaded through planning and into every
    * image and video prompt.

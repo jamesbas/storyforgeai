@@ -1846,6 +1846,7 @@ export default function HelpPage() {
             <li className={li}><strong>Art Director</strong> — production design, wardrobe, props, set dressing, typography and product-placement rules.</li>
             <li className={li}><strong>Visual Bible</strong> — the continuity guide that binds it together: characters, locations, props, colour palette, lighting, camera style and negative rules. Seeded from the character library when a project pins a cast.</li>
             <li className={li}><strong>Storyboard Artist</strong> — one scene card per segment: objective, story beat, visual description, action, camera movement, transitions and continuity notes.</li>
+            <li className={li}><strong>Scene State Reader</strong> — with <em>Physical checks</em> on, reads the finished scene cards once, six at a time, for where each person and object is when a scene opens and ends. The prompts and the Scene Check use it, and you can correct it on the scene card.</li>
             <li className={li}><strong>Image &amp; Video Prompt Engineers</strong> — turn each scene card into start/end frame prompts and the motion prompt actually sent to the model, plus negative prompts.</li>
             <li className={li}><strong>Audio Director</strong> — the project audio plan: music and SFX beds anchored to a scene with an offset, duration and prompt. Dialogue and narration are performed by the video model from the scene prompt, not synthesised separately.</li>
             <li className={li}><strong>WanGP Producer</strong> — selects models and builds valid generation settings.</li>
@@ -2515,6 +2516,38 @@ export default function HelpPage() {
             and what they are doing. Add a sentence saying who they are, where they stand and what
             holds or touches them. A long prompt is shortened without losing that sentence: clothing
             it already states goes first, then lighting.
+          </p>
+          <p className={p}>
+            <strong>Physical checks</strong> (project settings, under Scene check) keeps track of who
+            is held and by what, who has each object and where the hands are. It is on for new
+            projects and off for existing ones. Each card is read once, when prompts are written, and
+            again only if it changes. A scene that carries on from the last one opens where that one
+            ended; a real cut starts bodies afresh and keeps who has what.
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li className={li}>
+              A keyframe prompt that leaves out what holds someone, or who has an object they carry,
+              has it added as a short sentence. A close-up is left alone, because it cannot show it.
+            </li>
+            <li className={li}>
+              Scene check then warns about <strong>restraint_lost</strong> and{" "}
+              <strong>object_moved</strong> (something changes and the card gives no reason),{" "}
+              <strong>hand_conflict</strong> (a tied hand holds something, or one hand holds two
+              things), <strong>reach_mismatch</strong> (raised hands reach something at chest height
+              or below), <strong>state_seam_conflict</strong> (a continuing scene opens differently
+              from how the last one ended) and <strong>state_missing_in_prompt</strong>. They are
+              advice: none is an error, so none holds a render.
+            </li>
+            <li className={li}>
+              Open <strong>Physical state</strong> on a scene card to see and correct what was read.
+              Leave anything the card does not say as <em>unstated</em>; it is never checked. Your
+              correction is never read over. If the card changes it is marked and no longer used
+              until you save it again or press <strong>Read the card again</strong>.
+            </li>
+          </ul>
+          <p className={p}>
+            Animated, illustrated, fantasy and surreal styles are not tracked, because their bodies
+            and objects need not follow everyday physics.
           </p>
           <p className={p}>
             To fix several findings, tick them and press <strong>Fix selected</strong>. Each is

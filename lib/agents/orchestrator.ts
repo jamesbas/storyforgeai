@@ -11,6 +11,7 @@ import { hasCreativePlans } from "@/lib/agents/creative-context";
 import { applyVariantToBrief } from "@/lib/agents/variant-set";
 import { foldWardrobeChanges, inferUndressChanges } from "@/lib/agents/wardrobe";
 import { ensureRequirementBinding } from "@/lib/agents/requirement-binding";
+import { ensureSceneStates } from "@/lib/agents/scene-state-agent";
 import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 import type { AgentContext, OrchestratorDeps } from "@/lib/agents/types";
 import { logEvent } from "@/lib/telemetry";
@@ -89,12 +90,20 @@ export async function runStoryboardOrchestrator(
     correlationId: ctx.correlationId,
   });
   if (bound?.fresh) deps.onRequirementBinding?.(bound.binding);
+  // Every card is new, so nothing recorded for the last storyboard applies.
+  const physical = await ensureSceneStates(project, ctx.sceneDrafts, undefined, provider, {
+    onExecution: ctx.onExecution,
+    correlationId: ctx.correlationId,
+    onProgress: deps.onProgress,
+  });
+  if (physical?.fresh) deps.onSceneStates?.(physical.states);
   const scenes = await attachScenePrompts(withWardrobe, ctx.sceneDrafts, provider, {
     cast: ctx.cast,
     visualBible: ctx.visualBible,
     plans: ctx.plans,
     contract: deps.contract,
     binding: bound?.binding,
+    states: physical?.states,
     onExecution: ctx.onExecution,
     onProgress: deps.onProgress,
     correlationId: ctx.correlationId,

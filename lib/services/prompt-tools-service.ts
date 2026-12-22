@@ -65,6 +65,7 @@ async function savePrompts(
       ...scene.prompts,
       promptWarnings: storedPromptWarnings(scene, storedSceneImageContext(
         record.project, scene, cast, record.storyboard!.visualBible, record.storyboard!.scenes, record.conceptContract,
+        undefined, record.sceneStates,
       )),
     },
   });
@@ -148,7 +149,8 @@ export async function previewSimplifiedPrompts(projectId: string, raw: unknown):
         };
         try {
           results.push({ ...base, status: "ready", after: await simplifyPrompt(scene, field, provider,
-            storedSceneImageContext(record.project, scene, cast, record.storyboard?.visualBible, record.storyboard?.scenes, record.conceptContract),
+            storedSceneImageContext(record.project, scene, cast, record.storyboard?.visualBible, record.storyboard?.scenes, record.conceptContract,
+              undefined, record.sceneStates),
           ) });
         } catch (error) {
           const message = error instanceof Error ? error.message : "Prompt simplification failed.";

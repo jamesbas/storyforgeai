@@ -286,6 +286,7 @@ export type AgentLabel =
   | "concept_contract"
   | "concept_options"
   | "requirement_binding"
+  | "scene_state"
   | "other";
 
 const AGENT_PREFIXES: readonly (readonly [string, AgentLabel])[] = [
@@ -304,6 +305,7 @@ const AGENT_PREFIXES: readonly (readonly [string, AgentLabel])[] = [
   ["You are the Concept Requirements reader", "concept_contract"],
   ["You are the Concept Options writer", "concept_options"],
   ["You are the Requirement Binder", "requirement_binding"],
+  ["You are the Scene State Reader", "scene_state"],
 ];
 
 export type RecordedCall = {

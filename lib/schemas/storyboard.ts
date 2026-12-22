@@ -8,6 +8,7 @@ import { sceneAttemptSchema, scenePreviewSchema } from "@/lib/schemas/generation
 import { assemblySchema } from "@/lib/schemas/assembly";
 import { artifactExecutionSchema } from "@/lib/schemas/provenance";
 import { sceneChecksSchema } from "@/lib/schemas/scene-check";
+import { sceneStatesSchema } from "@/lib/schemas/scene-state";
 import { conceptContractSchema, conceptOriginSchema } from "@/lib/schemas/concept-contract";
 import {
   artDirectionPlanSchema,
@@ -389,6 +390,12 @@ export const projectRecordSchema = z.object({
   executions: z.array(artifactExecutionSchema).optional(),
   /** On-demand scene checks, keyed by scene id. Never run automatically. */
   sceneChecks: sceneChecksSchema.optional(),
+  /**
+   * Where each person and object is at both ends of each scene, keyed by scene
+   * id. On the record rather than the project so it never rides along to a
+   * planning agent.
+   */
+  sceneStates: sceneStatesSchema.optional(),
   history: z.array(historyEntrySchema).optional(),
 });
 export type ProjectRecord = z.infer<typeof projectRecordSchema>;

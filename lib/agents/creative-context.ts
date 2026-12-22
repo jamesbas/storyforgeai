@@ -36,7 +36,7 @@ export type CreativePlans = {
  */
 const RENDER_ONLY_PROJECT_FIELDS = [
   "resolutionPreset", "videoResolutionPreset", "modelStrategy", "imageModel", "videoModel",
-  "videoTier", "imageSteps", "imageStepsByModel", "imageGuidanceByModel", "imageAcceleratorProfiles", "videoSteps", "videoAcceleratorProfile", "referenceCompression", "qcEnabled", "sceneCheckDepth", "checkFirst", "keyframeCheck", "characterIds",
+  "videoTier", "imageSteps", "imageStepsByModel", "imageGuidanceByModel", "imageAcceleratorProfiles", "videoSteps", "videoAcceleratorProfile", "referenceCompression", "qcEnabled", "sceneCheckDepth", "checkFirst", "keyframeCheck", "physicalChecks", "characterIds",
   "useCharacterReferenceImages", "videoCharacterReferences", "videoReferencesPerCharacter",
   "endFrameReferences", "conceptImages", "wardrobeChanges", "loras", "sceneLoras",
   "sceneSeeds", "sceneEndFrameRefs", "openingFrame", "clipTrim", "sceneTrims", "loudnessNormalize",

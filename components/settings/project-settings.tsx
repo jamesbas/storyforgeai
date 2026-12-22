@@ -16,6 +16,7 @@ import type { Character } from "@/lib/schemas/character";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { DialogueDepth, KeyframeCheckMode, KeyframeResolutionPreset, ResolutionPreset } from "@/lib/types";
 import { keyframeCheckMode } from "@/lib/schemas/scene-check";
+import { isRealisticStyle } from "@/lib/agents/physical-wording";
 import { KEYFRAME_RESOLUTION_PRESETS, MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS, RESOLUTION_PRESETS } from "@/lib/types";
 import { RESOLUTION_DOCS } from "@/lib/presets";
 import { clampPreset, resolveResolution, videoResolutionCeiling } from "@/lib/wangp/resolution";
@@ -191,6 +192,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       sceneCheckDepth?: "quick" | "deep";
       checkFirst?: "off" | "quick" | "deep";
       keyframeCheck?: KeyframeCheckMode;
+      physicalChecks?: "on" | "off";
       characterWardrobe?: Record<string, string>;
       useCharacterReferenceImages?: boolean;
       videoCharacterReferences?: boolean;
@@ -1087,6 +1089,30 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             flags only. It is on by default for a project with approved concept requirements. Run it by
             hand any time with <strong>Check keyframes</strong>; a finding about a rendered frame offers
             <strong> Re-render on a new seed</strong>.
+          </p>
+          <label className="block text-xs text-slate-400">
+            Physical checks
+            <select
+              value={project.physicalChecks ?? "off"}
+              disabled={busy}
+              data-testid="physical-checks"
+              onChange={(e) => void save({ physicalChecks: e.target.value as "on" | "off" })}
+              className="mt-1 block rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm text-slate-200"
+            >
+              <option value="off">Off</option>
+              <option value="on">On — record and check bodies and objects</option>
+            </select>
+          </label>
+          <p className="text-xs text-slate-500">
+            Reads each scene card once for who is held and by what, who has each object and where the
+            hands are, then keeps it from scene to scene. The keyframe prompts state it, the clip prompt
+            is told what changes, and the Scene Check warns where something changes with no reason or an
+            arm cannot reach. These are advice: they never hold a render. It costs about one short
+            planning call for every six scenes, the next time prompts are written, and one when a card is
+            edited. Correct a reading on the scene&apos;s <strong>Physical state</strong> row.
+            {isRealisticStyle(project.style) ? "" : (
+              <strong> This project&apos;s style does not follow everyday physics, so it is not used here.</strong>
+            )}
           </p>
         </div>
 

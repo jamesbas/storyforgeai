@@ -81,6 +81,7 @@ export function withCardEdits(record: ProjectRecord, cast: readonly Character[],
               ...scene.prompts,
               promptWarnings: storedPromptWarnings(scene, storedSceneImageContext(
                 project, scene, cast, storyboard.visualBible, scenes, record.conceptContract,
+                undefined, record.sceneStates,
               )),
             },
           }

@@ -18,7 +18,7 @@ export async function audioDirectorAgent(
   provider: PlanningProvider | null,
   options: { onExecution?: ExecutionCollector; correlationId?: string } = {},
 ): Promise<AudioPlan> {
-  const user = JSON.stringify({ project, scenes });
+  const user = JSON.stringify({ project: { ...project, physicalChecks: undefined }, scenes });
 
   const { value, execution } = await executeArtifact<AudioPlan>({
     artifact: "audio_plan",

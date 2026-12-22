@@ -12,6 +12,9 @@ import type { Project } from "@/lib/schemas/project";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { sceneRequirements } from "@/lib/agents/requirement-binding";
+import { sceneStateTimeline, stateWords, type ResolvedState, type StateWords } from "@/lib/agents/scene-state";
+import { stateIssues, type StateGateCode } from "@/lib/agents/state-gate";
+import type { SceneStates } from "@/lib/schemas/scene-state";
 import {
   modelCheckSchema,
   type FindingField,
@@ -92,6 +95,12 @@ export type SceneCheckInput = {
    * and every check already stored against it — is unchanged.
    */
   requirements?: { id: string; statement: string; strength: "hard" | "soft" }[];
+  /**
+   * Where bodies and objects are at each end, as recorded from the cards.
+   * Absent unless the project tracks it, so every other project's hash is
+   * unchanged; and from a keyframe check, which is not dated by an edit to it.
+   */
+  state?: StateWords;
 };
 
 export type SceneCheckSources = {
@@ -115,6 +124,8 @@ export type SceneCheckSources = {
   startInherited?: boolean;
   /** The project's contract; its binding scopes the requirements to this scene. */
   contract?: ConceptContract;
+  /** The recorded physical states. Read only where the project tracks them. */
+  states?: SceneStates;
 };
 
 /**
@@ -176,7 +187,13 @@ export function sceneCheckSources(
     renderedFrames: sceneRenderedFrames(record, sceneId),
     startInherited: startCarriedIn(record, sceneId),
     contract: record.conceptContract,
+    states: record.sceneStates,
   };
+}
+
+/** This scene's physical state with what the scenes before it settle filled in. */
+function physicalStateOf({ project, scenes, scene, states }: SceneCheckSources): ResolvedState | undefined {
+  return sceneStateTimeline(project, scenes, states).get(scene.id);
 }
 
 /** Whether the start frame standing for a scene was carried in rather than rendered for it. */
@@ -228,6 +245,7 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
   const key = String(scene.sceneNumber);
   const requirements = sceneRequirements(sources.contract, sources.contract?.binding, scene)
     .map((r) => ({ id: r.id, statement: r.statement, strength: r.strength }));
+  const physical = depth === "keyframes" ? undefined : physicalStateOf(sources);
 
   return {
     version: SCENE_CHECK_VERSION,
@@ -274,6 +292,7 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
     // of date — but not a carried-in start frame, which it never judges.
     ...(depth === "keyframes" ? { frames: keyframeIdentity(sources) } : {}),
     ...(requirements.length ? { requirements } : {}),
+    ...(physical ? { state: stateWords(physical, scene.frameVisibility) } : {}),
   };
 }
 
@@ -337,6 +356,7 @@ const RULE_CATEGORY: Record<string, SceneFinding["category"]> = {
   limb_conflict: "staging",
   requirement_dropped: "concept",
   seat_named_by_side: "concept",
+  state_missing_in_prompt: "continuity",
   prompt_too_long: "model_contract",
   prompt_long_with_references: "model_contract",
 };
@@ -361,27 +381,59 @@ const RULE_EXPLANATION: Record<string, string> = {
     "This prompt is longer than the image model reads. Krea 2, FLUX.2, FLUX.1, Z-Image and Ming read about 370 words, Qwen-Image about 740, and drop the rest without a warning, and the end is where the headcount and the appended cast and wardrobe lines sit. Shorten the written part.",
   prompt_long_with_references:
     "This prompt is longer than Krea 2 reads on its own, about 370 words. With reference photographs attached Krea reads past that point, but follows the extra text only weakly, and the end is where the headcount and the appended cast and wardrobe lines sit. Shorten the written part to have all of it followed.",
+  state_missing_in_prompt:
+    "The cards hold someone in place, or give them an object, at this moment, and the prompt does not say so, so the image model decides for itself. If the cards were read wrongly, correct the scene's Physical state.",
   seat_named_by_side:
     "A seat is named by its side, such as 'the right-hand seat'. An image model reads that as the side of the picture, which turns with the camera; name it by role.",
 };
 
-/** The stored-prompt warnings, as findings. */
+const STATE_CATEGORY: Record<StateGateCode, SceneFinding["category"]> = {
+  restraint_lost: "continuity",
+  object_moved: "continuity",
+  state_seam_conflict: "continuity",
+  hand_conflict: "staging",
+  reach_mismatch: "staging",
+};
+
+/**
+ * What the cards themselves get wrong about bodies and objects. Always a
+ * warning: an error would hold a render, and the reading these rest on has not
+ * yet earned that (see `state-gate.ts`).
+ */
+function stateFindings(sources: SceneCheckSources): SceneFinding[] {
+  const physical = physicalStateOf(sources);
+  if (!physical) return [];
+  return stateIssues(physical).map((issue) => ({
+    id: `rule:card:${issue.code}:${issue.subject}`.slice(0, 120),
+    code: issue.code,
+    category: STATE_CATEGORY[issue.code],
+    severity: "warning",
+    certainty: "likely",
+    origin: "rule",
+    field: "card",
+    evidence: issue.evidence.slice(0, 4).map((excerpt) => ({ source: "state", excerpt: excerpt.slice(0, 400) })),
+    explanation: issue.explanation.slice(0, 1200),
+    suggestedFix: `${issue.suggestedFix} If the card was read wrongly, correct the scene's Physical state.`,
+  }));
+}
+
+/** The stored-prompt warnings, as findings, with what the recorded state shows wrong in the card. */
 export function ruleFindings(sources: SceneCheckSources): SceneFinding[] {
   const { project, scenes, scene, cast, visualBible, contract } = sources;
   // A carried opening is drawn from the previous scene's prompt and answered for
   // there, so an error in this scene's own would hold it over text nothing renders.
   const context = {
-    ...storedSceneImageContext(project, scene, cast, visualBible, scenes, contract),
+    ...storedSceneImageContext(project, scene, cast, visualBible, scenes, contract, undefined, sources.states),
     inheritsOpening: opensOnPrevious(sources),
   };
   const statements = new Map((contract?.requirements ?? []).map((r) => [r.id, r.statement]));
-  return storedPromptWarnings(scene, context).flatMap((warning): SceneFinding[] => {
+  const prompts = storedPromptWarnings(scene, context).flatMap((warning): SceneFinding[] => {
     const parsed = parseWarning(warning);
     if (!parsed) return [];
     const { field, code, rest } = parsed;
     const named = code === "requirement_dropped"
       ? (rest.match(/R\d+/g) ?? []).flatMap((id) => statements.has(id) ? [`${id}: ${statements.get(id)}`] : [])
-      : [];
+      : code === "state_missing_in_prompt" ? [`Missing: ${rest.replace(/^\(|\)$/g, "")}`] : [];
     return [{
       id: `rule:${field}:${code}:${rest}`.slice(0, 120),
       code,
@@ -394,6 +446,7 @@ export function ruleFindings(sources: SceneCheckSources): SceneFinding[] {
       explanation: [RULE_EXPLANATION[code] ?? warning, ...named].join(" ").slice(0, 1200),
     }];
   });
+  return [...prompts, ...stateFindings(sources)];
 }
 
 function parseWarning(warning: string): { field: FindingField; code: string; rest: string } | undefined {
@@ -484,6 +537,19 @@ export const CARRIED_OPENING_DIRECTIVE =
   "carriedStartPrompt, and quote it with source 'carriedStartPrompt'. A difference between the " +
   "two prompts is not itself a problem.";
 
+/** Said only when the scene has a recorded physical state. */
+export const STATE_REVIEW_DIRECTIVE =
+  "\n\n`state` records where each person and object is at the first instant (start) and the last " +
+  "(end) of this scene, read from the cards, and what changes between them. Report a prompt that " +
+  "contradicts it: someone free who is held, an object with the wrong person or in the wrong place, " +
+  "a pose the body could not be in. Quote it with source 'state' alongside the text that " +
+  "contradicts it, and give such a finding severity 'warning' at most. Leaving something out because " +
+  "the shot is too tight to show it is not a fault. `state` is only a reading of the card: where the " +
+  "card itself says otherwise, the card is right.";
+
+const withState = (system: string, input: SceneCheckInput) =>
+  input.state ? system + STATE_REVIEW_DIRECTIVE : system;
+
 const withConcept = (system: string, input: SceneCheckInput, directive = CONCEPT_REVIEW_DIRECTIVE) =>
   input.requirements?.length ? system + directive : system;
 
@@ -507,6 +573,7 @@ export function quotableSources(input: SceneCheckInput): Record<string, string> 
   if (input.neighbours?.previous) sources.previousScene = JSON.stringify(input.neighbours.previous);
   if (input.neighbours?.next) sources.nextScene = JSON.stringify(input.neighbours.next);
   for (const requirement of input.requirements ?? []) sources[`requirement:${requirement.id}`] = requirement.statement;
+  if (input.state) sources.state = [...input.state.start, ...input.state.end, ...input.state.changes].join("\n");
   return sources;
 }
 
@@ -548,7 +615,10 @@ export function verifiedFindings(
     // A vision finding is about what the picture shows; it has no text to
     // quote for the defect itself, only for what was expected.
     if (!evidence.length && origin !== "vision") { dropped++; continue; }
-    const severity = finding.certainty === "underspecified" ? "info" : finding.severity;
+    // A finding that rests on the recorded state is advice, like the rules on it.
+    const severity = finding.certainty === "underspecified" ? "info"
+      : finding.severity === "error" && evidence.some((item) => item.source === "state") ? "warning"
+        : finding.severity;
     kept.push({
       id: findingId(origin, finding.field, finding.code, evidence[0]?.excerpt ?? finding.explanation),
       code: finding.code.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").slice(0, 60) || "issue",
@@ -586,7 +656,7 @@ export async function runQuickCheck(args: {
 }): Promise<SceneCheck> {
   const started = Date.now();
   const inputHash = sceneCheckInputHash(args.input);
-  const text = await reviewText(args, withConcept(withOpening(QUICK_SYSTEM, args.input), args.input), "quick");
+  const text = await reviewText(args, withState(withConcept(withOpening(QUICK_SYSTEM, args.input), args.input), args.input), "quick");
   const findings = carryAcceptances(dedupe([...args.rules, ...text.findings]), args.previous, inputHash);
   return {
     depth: "quick",
@@ -692,7 +762,7 @@ export async function runDeepCheck(args: {
 }): Promise<SceneCheck> {
   const started = Date.now();
   const inputHash = sceneCheckInputHash(args.input);
-  const text = await reviewText(args, withConcept(withOpening(DEEP_SYSTEM, args.input), args.input), "deep");
+  const text = await reviewText(args, withState(withConcept(withOpening(DEEP_SYSTEM, args.input), args.input), args.input), "deep");
 
   const wantsVision = args.visionConfigured && args.images.length > 0;
   let vision: { ok: boolean; findings: SceneFinding[]; model?: string } = { ok: false, findings: [] };

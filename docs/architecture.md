@@ -193,6 +193,7 @@ subject of §3.2.
 | 8 | **Visual Bible** | `visual-bible-agent.ts` | `Project` + brief (+ reference look) | Continuity guide | `visualBibleSchema` | Orchestrator, step 3 |
 | 9 | **Storyboard Artist** | `storyboard-agent.ts` | `Project` + brief + story plan + visual bible (+ explicitness directive) | Scene drafts, incl. `charactersPresent`, `wardrobeChanges`, `dialogueMode`, `dialogueIntent` and a dialogue draft | `sceneDraftSchema[]` | Orchestrator, step 4 |
 | 9a | **Dialogue Writer** | `dialogue-agent.ts` | One scene card + mode targets (after voice-over) + allowed speakers + previous scene's finished lines + next scene's beat (+ Director's scene intent, creator's note) | That scene's `dialogueMode` and `dialogue` | `dialogueAnswerSchema` | Orchestrator, step 4a, when `dialogueRequired` (with a project `dialogueDepth` of `full`/`brief`, that mode is locked on every scene with someone in it, and `full` also rewrites in-range drafts); `POST /dialogue/rewrite` |
+| 9b | **Scene State Reader** | `scene-state-agent.ts` | Up to six finished cards (title, beat, action, visibility, transition) + the state the scene before them ended in | Per scene: people, hands, restraints and objects at both ends, and quoted changes, on `ProjectRecord.sceneStates` | `sceneStateAnswerSchema` | `ensureSceneStates` before every prompt pass, only where `physicalChecksOn(project)` and only for cards whose fingerprint moved; `POST /scenes/{id}/state` for one card |
 | 10 | **Image Prompt Engineer** | `prompt-agents.ts` | `Project` + scene draft + **previous end-frame prompt** + visual bible + **this scene's cast** + plan slices + wardrobe state | Start/end frame prompts + negative | subset of `scenePromptsSchema` | Orchestrator, step 5 |
 | 11 | **Video Prompt Engineer** | `prompt-agents.ts` | as above, but the cast arrives as **names only** — the start frame already carries the likeness | Motion prompt + negative + checklist | subset of `scenePromptsSchema` | Orchestrator, step 5 |
 | 12 | **Audio Director** | `audio-agents.ts` | `Project` + scene refs | Audio plan, music/SFX cues | `audioPlanSchema` | `POST /generate-audio-plan` |
@@ -1692,6 +1693,15 @@ story slice or rendered frames — change. Status is computed server-side
 - `verifiedFindings` drops any finding whose quoted evidence is not in the input,
   relabels a quotation found under a different source, and caps `underspecified`
   at `info`.
+- **Physical state** (`project.physicalChecks`, realistic styles only). `scene-state.ts`
+  carries `sceneStates` forward (`sceneStateTimeline`): a continuing scene opens on the
+  last ending, `unstated` never overwrites a known value, a cut keeps only object holders,
+  and an unread or edited card breaks the chain. `state-gate.ts` turns the result into card
+  findings, and `stateFacts` / `withStateFacts` compose the state line the image pass
+  inserts in the body, ahead of the appended cast and wardrobe blocks, and protects from the
+  trim. `input.state` and `STATE_REVIEW_DIRECTIVE` exist only where there is a state, so no
+  other project's hash moves, and never on a keyframe check. Every finding that rests on a
+  state is a `warning`, the model's included: `resolveFollowUp` holds on errors only.
 - **Fixes** (`scene-check-fix.ts`) rewrite one field: the model edits the written
   body only and the appended sheets go back unchanged; `readsAsRewrite` rejects a
   rewrite; a rule `identity_missing` is fixed by `rebuiltPrompts` without a model.
@@ -1812,6 +1822,7 @@ model can draw was described.
 | `prompt_blank` | Schema-valid but empty or too short to render | Opening from `visualDescription` |
 | `action_dropped` | The scene's physical action is not in the prompt that renders it | No — a third of the card's content words cannot tell a paraphrase from a drop |
 | `participant_missing` | Somebody the scene puts in the shot is unnamed, so their cast sheet is never appended | Yes |
+| `state_missing_in_prompt` | The recorded physical state holds someone, or gives them an object, and the written prose does not say so. Never raised on an edit, a structured prompt, a carried opening or a close-up. The image pass adds the sentence itself, so it does not spend the retry; stored prompts report it (`missingStateFacts`) |
 | `person_undescribed` | Somebody in `frameParticipants` is only named, counted or used to place the camera: no sentence of the written prose says anything of them (`undescribedInFrame`). Not asked of a carried opening, an edit or a structured prompt | No — the retry is told who |
 | `euphemism` | The act replaced by a phrase naming an idea rather than a thing | Restated from the card — this frame's instant only |
 | `anatomy_unnamed` | Nothing for the model to draw | Restated from the card — this frame's instant only |

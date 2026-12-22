@@ -49,7 +49,7 @@ const LISTED_BEFORE = new RegExp(`(?:${PROPER},\\s+)*${PROPER},?\\s+(?:and|&)\\s
 /** " and Ben" after a name: what is said of the pair comes after Ben. */
 const LISTED_AFTER = new RegExp(`^(?:,\\s+${PROPER})*,?\\s+(?:and|&)\\s+${PROPER}`, "u");
 
-const PART_OF_BODY =
+export const PART_OF_BODY =
   "(?:hands?|fists?|fingers?|thumbs?|knuckles|palms?|wrists?|grip|forearms?|elbows?|arms?|shoulders?|chest|back|spine|ribs?|ribcage|torso|waist|hips?|lap|groin|crotch|thighs?|legs?|knees?|shins?|calves|ankles?|feet|foot|heels|toes|head|face|forehead|brows?|eyes?|gaze|expression|nose|ears?|mouth|lips|tongue|teeth|jaw|chin|beard|cheeks?|temples?|neck|throat|hair|skin|body|frame|figure|silhouette|weight|posture|belly|stomach|breasts?|nipples?|buttocks|butt(?:cheeks)?|ass|genitals?|cock|penis|shaft|testicles|pussy|vagina|vulva|clit(?:oris)?)";
 const OWN_BODY = new RegExp(`^['\u2019]s?\\s+(?:[\\p{L}-]+\\s+){0,4}?${PART_OF_BODY}\\b`, "iu");
 const OPENS_CLAUSE = /(?:^|[,;:.\u2014\u2013]|\b(?:and|while|as|with|where|so|but))\s*(?:the\s+)?$/i;
@@ -70,7 +70,7 @@ const NOTHING_SAID =
   /^\s*(?:$|[.;:!?)]|(?:,|and\b|&|or\b)\s*(?:$|(?:the\s+)?(?:eye[-\s]level|(?:low|high)[-\s]angle|\d{2,3}\s?mm|three-quarter|profile|front|rear|static|handheld|locked|shallow|camera)\b))/i;
 
 /** The forms of a name a prompt uses for it: "Elena Marquez" is often only "Elena". */
-function namesOf(sentence: string, name: string): RegExp[] {
+export function namesOf(sentence: string, name: string): RegExp[] {
   const full = name.split(" (")[0]!.trim();
   const whole = new RegExp(`\\b${escaped(full)}\\b`, "gi");
   if (whole.test(sentence)) return [new RegExp(whole.source, "gi")];

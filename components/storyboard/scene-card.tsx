@@ -6,9 +6,11 @@ import { SceneFeedbackPanel } from "@/components/storyboard/scene-feedback-panel
 import { SceneOrderControls } from "@/components/storyboard/scene-order-controls";
 import { SceneCardEditor } from "@/components/storyboard/scene-card-editor";
 import { SceneWardrobePanel } from "@/components/storyboard/scene-wardrobe-panel";
+import { SceneStatePanel } from "@/components/storyboard/scene-state-panel";
 import type { LoraSelectionSet, SceneLoraOverride } from "@/lib/schemas/lora";
 import type { Character } from "@/lib/schemas/character";
 import type { WardrobeChange } from "@/lib/schemas/wardrobe";
+import type { SceneState } from "@/lib/schemas/scene-state";
 import type { Scene } from "@/lib/schemas/storyboard";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { ArtifactExecution } from "@/lib/schemas/provenance";
@@ -102,6 +104,9 @@ type SceneCardProps = {
   cast?: readonly Character[];
   /** Costume changes already set at this scene. */
   wardrobeChanges?: readonly WardrobeChange[];
+  /** Show the physical state row. Off for a project that does not track it. */
+  tracksState?: boolean;
+  physicalState?: SceneState;
   continuousTake?: boolean;
   /** Render a single keyframe without the other frame or the clip. */
   onGenerateKeyframe?: (purpose: "start_frame" | "end_frame") => void;
@@ -207,6 +212,8 @@ export function SceneCard({
   supersededBy,
   cast = [],
   wardrobeChanges = [],
+  tracksState = false,
+  physicalState,
   continuousTake = false,
   onGenerateKeyframe,
   onAdoptPreview,
@@ -416,6 +423,15 @@ export function SceneCard({
           changes={wardrobeChanges}
           continuousTake={continuousTake}
           busy={busy}
+          onSaved={onPromptsSaved}
+        />
+      ) : null}
+      {projectId && tracksState ? (
+        <SceneStatePanel
+          scene={scene}
+          projectId={projectId}
+          state={physicalState}
+          busy={busy || queueActive}
           onSaved={onPromptsSaved}
         />
       ) : null}

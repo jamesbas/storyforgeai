@@ -654,7 +654,9 @@ export async function previewSceneCheckFix(
     throw new ValidationError(proposal.error, proposal.reason ? { reason: proposal.reason } : undefined);
   }
 
-  const context = storedSceneImageContext(project, scene, cast, visualBible, scenes, sources.contract);
+  const context = storedSceneImageContext(
+    project, scene, cast, visualBible, scenes, sources.contract, undefined, sources.states,
+  );
   const before = new Set(storedPromptWarnings(scene, context));
   const candidate: Scene = proposal.kind === "prompt"
     ? { ...scene, prompts: { ...scene.prompts, [proposal.field]: proposal.after } }

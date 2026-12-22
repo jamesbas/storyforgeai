@@ -11,6 +11,7 @@ import type { PlanningProvider } from "@/lib/agents/llm/provider";
 import { executeArtifact, providerCall, type ExecutionCollector } from "@/lib/agents/provenance";
 import { BUILDER_VERSION, PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
 import { SOFT_REQUIREMENTS } from "@/lib/agents/concept-requirements";
+import { cardFingerprint } from "@/lib/storyboard/card-fingerprint";
 
 /**
  * Which approved requirements each scene's image and video prompts must keep
@@ -44,14 +45,6 @@ export function standingRequirement(requirement: Requirement): boolean {
   return requirement.kind === "relationship" &&
     requirement.relation !== undefined &&
     STANDING_PREDICATES.has(requirement.relation.predicate);
-}
-
-/** A short fingerprint of what a card says, so a card edited since is bound again. */
-export function cardFingerprint(scene: BindableScene): string {
-  const text = [scene.title, scene.storyBeat, scene.actionDescription, scene.visualDescription].join("\n");
-  let hash = 5381;
-  for (let i = 0; i < text.length; i += 1) hash = (Math.imul(hash, 33) ^ text.charCodeAt(i)) >>> 0;
-  return `${text.length.toString(36)}-${hash.toString(36)}`;
 }
 
 /** Whether a stored binding was made for this revision and exactly these cards. */

@@ -125,6 +125,8 @@ export const PROMPT_VERSIONS = {
   // v1: which requirements hold throughout and which belong to the scenes that
   // show them.
   requirementBinding: "requirement-binding-v1",
+  // v1: where each body and object is at both ends of a scene, and what changes.
+  sceneState: "scene-state-v1",
 } as const;
 
 /**

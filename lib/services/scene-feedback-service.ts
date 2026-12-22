@@ -120,8 +120,12 @@ function preparedFeedback(
   }
   for (const after of carriedScenes.filter((s) => s.id === sceneId || carried.includes(s.id))) {
     const before = scenes.find((s) => s.id === after.id)!;
-    const context = storedSceneImageContext(project, after, cast, visualBible, carriedScenes, record.conceptContract);
-    const existing = new Set(storedPromptWarnings(before, storedSceneImageContext(project, before, cast, visualBible, scenes, record.conceptContract)));
+    const context = storedSceneImageContext(
+    project, after, cast, visualBible, carriedScenes, record.conceptContract, undefined, record.sceneStates,
+  );
+    const existing = new Set(storedPromptWarnings(before, storedSceneImageContext(
+    project, before, cast, visualBible, scenes, record.conceptContract, undefined, record.sceneStates,
+  )));
     warnings.push(...storedPromptWarnings(after, context).filter((warning) => !existing.has(warning))
       .map((warning) => `Scene ${after.sceneNumber}: ${warning}`));
   }

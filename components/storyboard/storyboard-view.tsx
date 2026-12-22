@@ -15,6 +15,7 @@ import {
 } from "@/components/storyboard/scene-check-tools";
 import { SceneCheckFixAll } from "@/components/storyboard/scene-check-fix-all";
 import { keyframeCheckMode } from "@/lib/schemas/scene-check";
+import { physicalChecksOn } from "@/lib/agents/scene-state";
 import { useSceneChecks } from "@/components/storyboard/use-scene-checks";
 import { BulkPromptTools } from "@/components/storyboard/bulk-prompt-tools";
 import { SelectedScenePromptTools } from "@/components/storyboard/selected-scene-prompt-tools";
@@ -2298,6 +2299,8 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                   builderWritten={builderSceneIds.has(scene.id)}
                   cast={cast}
                   wardrobeChanges={record.project.wardrobeChanges?.[scene.id]}
+                  tracksState={physicalChecksOn(record.project)}
+                  physicalState={record.sceneStates?.[scene.id]}
                   continuousTake={continuity !== "cut"}
                   onGenerateKeyframe={
                     stages.keyframes

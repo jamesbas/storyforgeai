@@ -125,6 +125,7 @@ export async function rewriteDialogue(projectId: string, raw: unknown): Promise<
             ...scene.prompts,
             promptWarnings: storedPromptWarnings(scene, storedSceneImageContext(
               record.project, scene, cast, record.storyboard!.visualBible, merged, record.conceptContract,
+              undefined, record.sceneStates,
             )),
           },
         }

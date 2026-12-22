@@ -8,6 +8,7 @@ import { resolveProjectCast } from "@/lib/services/character-service";
 import { getQueue } from "@/lib/services/scene-queue";
 import { attachScenePrompts } from "@/lib/agents/prompt-agents";
 import { contractWithBinding, ensureRequirementBinding } from "@/lib/agents/requirement-binding";
+import { ensureSceneStates } from "@/lib/agents/scene-state-agent";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
 import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 import { mintSceneId, newSceneDraft } from "@/lib/storyboard/insert-scene";
@@ -293,6 +294,7 @@ export async function insertScene(
   const provider = input.writePrompts ? getPlanningProvider() : null;
   // The new card changes the board, so the requirements are bound to it again.
   const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider);
+  const physical = await ensureSceneStates(record.project, drafts, record.sceneStates, provider);
   const scenes: Scene[] = await attachScenePrompts(
     record.project,
     drafts,
@@ -308,6 +310,7 @@ export async function insertScene(
       },
       contract: record.conceptContract,
       binding: bound?.binding,
+      states: physical?.states,
       only,
       existing: Object.fromEntries(storyboard.scenes.map((s) => [s.id, s.prompts] as const)),
       imageTarget: await resolveImageRenderTarget(record),
@@ -326,6 +329,7 @@ export async function insertScene(
   const updated: ProjectRecord = {
     ...normalised,
     conceptContract: contractWithBinding(normalised.conceptContract, bound),
+    ...(physical?.fresh ? { sceneStates: physical.states } : {}),
     project: {
       ...normalised.project,
       segmentCount: normalised.project.segmentCount + 1,
@@ -442,6 +446,7 @@ export async function deleteScene(
     ...normalised,
     attempts: withoutScene(normalised.attempts, sceneId),
     previews: withoutScene(normalised.previews, sceneId),
+    ...(normalised.sceneStates ? { sceneStates: withoutScene(normalised.sceneStates, sceneId) } : {}),
     // Provenance is a log of what was produced, and the artifact keys carry the
     // scene id, so entries for a departed scene are dropped with it.
     ...(normalised.executions

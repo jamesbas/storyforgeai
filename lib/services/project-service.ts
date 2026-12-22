@@ -80,7 +80,9 @@ import { conceptOriginFor } from "@/lib/services/concept-origin";
 import { arcEditedByHand, arcInputChanges } from "@/lib/agents/arc-inputs";
 import { attachScenePrompts, type PromptPass } from "@/lib/agents/prompt-agents";
 import { contractWithBinding, ensureRequirementBinding } from "@/lib/agents/requirement-binding";
+import { ensureSceneStates } from "@/lib/agents/scene-state-agent";
 import type { RequirementBinding } from "@/lib/schemas/concept-contract";
+import type { SceneStates } from "@/lib/schemas/scene-state";
 import { resolveProjectCast } from "@/lib/services/character-service";
 import { trackAgentRun } from "@/lib/services/agent-runs";
 import { schedulerSuppressesAutoStart } from "@/lib/services/scheduler-state";
@@ -203,6 +205,7 @@ export async function createProject(raw: unknown): Promise<Project> {
     endFrameReferences: input.endFrameReferences,
     ...(input.climax ? { climax: input.climax } : {}),
     ...(input.aftermathScenes !== undefined ? { aftermathScenes: input.aftermathScenes } : {}),
+    physicalChecks: input.physicalChecks,
     status: "draft",
     createdAt: now,
     updatedAt: now,
@@ -430,6 +433,7 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       sceneCheckDepth: patch.sceneCheckDepth ?? record.project.sceneCheckDepth,
       checkFirst: patch.checkFirst ?? record.project.checkFirst,
       keyframeCheck: patch.keyframeCheck ?? record.project.keyframeCheck,
+      physicalChecks: patch.physicalChecks ?? record.project.physicalChecks,
       resolutionPreset: patch.resolutionPreset ?? record.project.resolutionPreset,
       videoResolutionPreset: videoPresetAfter(record.project, patch),
       videoTier: patch.videoTier ?? record.project.videoTier,
@@ -562,6 +566,8 @@ export async function duplicateProject(id: string): Promise<Project> {
           })),
         }
       : undefined,
+    // The copy has the same cards, hand corrections included.
+    sceneStates: remap(source.sceneStates),
     history: [{ at: now, action: "project.copied", detail: source.project.title }],
   };
 
@@ -689,6 +695,7 @@ export async function importProject(raw: unknown): Promise<ImportOutcome> {
     project,
     attempts,
     previews: undefined,
+    sceneStates: remap(source.sceneStates),
     // The report names frames by label, and no frame travelled with the export.
     // Carrying it over would attribute findings to renders that are not here.
     conceptFidelity: undefined,
@@ -834,6 +841,7 @@ export async function generateStoryboard(
     let freshStoryPlan: StoryPlan | undefined;
     let freshWardrobe: Record<string, WardrobeChange[]> | undefined;
     let freshBinding: RequirementBinding | undefined;
+    let freshStates: SceneStates | undefined;
     const executions: ArtifactExecution[] = [];
     const correlationId = randomUUID();
     const snapshot = await runStoryboardOrchestrator(record.project, {
@@ -859,6 +867,9 @@ export async function generateStoryboard(
       onRequirementBinding: (binding) => {
         freshBinding = binding;
       },
+      onSceneStates: (states) => {
+        freshStates = states;
+      },
     });
     const updated: ProjectRecord = {
       ...record,
@@ -873,6 +884,8 @@ export async function generateStoryboard(
       ...(freshBinding && record.conceptContract
         ? { conceptContract: { ...record.conceptContract, binding: freshBinding } }
         : {}),
+      // Replaced whole, corrections and all: the cards they described are gone.
+      sceneStates: freshStates,
       // Same write as the artifact: the repository renames a whole record into
       // place, so provenance cannot be committed without what it describes.
       executions: withExecutions(record.executions, executions),
@@ -1034,6 +1047,7 @@ export async function updateScenePrompts(
       ...s.prompts,
       promptWarnings: storedPromptWarnings(s, storedSceneImageContext(
         record.project, s, cast, record.storyboard!.visualBible, record.storyboard!.scenes, record.conceptContract,
+        undefined, record.sceneStates,
       )),
     },
   });
@@ -1200,6 +1214,7 @@ export async function updateSceneCard(
     ...edited.prompts,
     promptWarnings: storedPromptWarnings(edited, storedSceneImageContext(
       record.project, edited, cast, record.storyboard.visualBible, record.storyboard.scenes, record.conceptContract,
+      undefined, record.sceneStates,
     )),
   };
 
@@ -1381,6 +1396,7 @@ export async function regenerateScenesPrompts(
     const run = executionRun();
     const provider = getPlanningProvider();
     const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider, run);
+    const physical = await ensureSceneStates(record.project, drafts, record.sceneStates, provider, run);
     const imageTarget = await resolveImageRenderTarget(record);
 
     const rebuilt = await attachScenePrompts(record.project, drafts, provider, {
@@ -1394,6 +1410,7 @@ export async function regenerateScenesPrompts(
       },
       contract: record.conceptContract,
       binding: bound?.binding,
+      states: physical?.states,
       only: new Set(sceneIds),
       existing,
       passes: options.passes,
@@ -1431,7 +1448,7 @@ export async function regenerateScenesPrompts(
             ...s.prompts,
             promptWarnings: storedPromptWarnings(s, storedSceneImageContext(
               record.project, s, cast, record.storyboard!.visualBible, narrowed, record.conceptContract,
-              imageTarget,
+              imageTarget, physical?.states,
             )),
           },
         }
@@ -1447,7 +1464,7 @@ export async function regenerateScenesPrompts(
             ...s.prompts,
             promptWarnings: storedPromptWarnings(s, storedSceneImageContext(
               record.project, s, cast, record.storyboard!.visualBible, carriedForward.scenes, record.conceptContract,
-              imageTarget,
+              imageTarget, physical?.states,
             )),
           },
         }
@@ -1460,6 +1477,7 @@ export async function regenerateScenesPrompts(
       ...record,
       storyboard: { ...record.storyboard, scenes },
       conceptContract: contractWithBinding(record.conceptContract, bound),
+      ...(physical?.fresh ? { sceneStates: physical.states } : {}),
       executions: withExecutions(record.executions, run.executions),
       project: { ...record.project, updatedAt: new Date().toISOString() },
       history: appendHistory(record, "scene.prompts_rewritten", detail),
@@ -1510,6 +1528,7 @@ export async function regenerateAllScenePrompts(
     const run = executionRun();
     const provider = getPlanningProvider();
     const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider, run);
+    const physical = await ensureSceneStates(record.project, drafts, record.sceneStates, provider, run);
 
     const rebuilt = await attachScenePrompts(record.project, drafts, provider, {
       cast,
@@ -1522,6 +1541,7 @@ export async function regenerateAllScenePrompts(
       },
       contract: record.conceptContract,
       binding: bound?.binding,
+      states: physical?.states,
       existing,
       passes: options.passes,
       onExecution: run.onExecution,
@@ -1533,6 +1553,7 @@ export async function regenerateAllScenePrompts(
       ...record,
       storyboard: { ...record.storyboard, scenes: rebuilt },
       conceptContract: contractWithBinding(record.conceptContract, bound),
+      ...(physical?.fresh ? { sceneStates: physical.states } : {}),
       executions: withExecutions(record.executions, run.executions),
       project: { ...record.project, updatedAt: new Date().toISOString() },
       history: appendHistory(

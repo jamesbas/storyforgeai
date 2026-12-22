@@ -1,4 +1,4 @@
-import { editGateContext, gateImagePrompt, wardrobeConflicts, type ImageGateContext } from "@/lib/agents/prompt-gate";
+import { editGateContext, gateImagePrompt, missingStateFacts, wardrobeConflicts, type ImageGateContext } from "@/lib/agents/prompt-gate";
 import { framePromptBody } from "@/lib/agents/scene-cast";
 import { sceneFrameParticipants } from "@/lib/agents/frame-contract";
 import { fiboPromptText } from "@/lib/agents/fibo-prompt";
@@ -14,6 +14,8 @@ import { storyCharacters } from "@/lib/agents/cast";
 import { identityAnchors, missingComplexion } from "@/lib/agents/identity";
 import { requirementDrops, sceneRequirementChecks } from "@/lib/agents/requirement-gate";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
+import { sceneStateTimeline, stateFacts } from "@/lib/agents/scene-state";
+import type { SceneStates } from "@/lib/schemas/scene-state";
 import { countWords, imageEncoderWords } from "@/lib/agents/media-prompt-spec";
 import { textEncoderFor, type ImageRenderTarget, type ImageTextEncoder } from "@/lib/wangp/image-capabilities";
 import { promptTokens } from "@/lib/wangp/prompt-tokens";
@@ -55,7 +57,9 @@ export function imagePromptWarnings(
     ...gateImagePrompt(prose, frame, gate).map((code) =>
       code === "requirement_dropped" && dropped.length
         ? `${frame}: ${code} (${dropped.map((d) => d.id).join(", ")})`
-        : `${frame}: ${code}`),
+        : code === "state_missing_in_prompt"
+          ? `${frame}: ${code} (${missingStateFacts(prose, frame, gate).map((fact) => fact.sentence).join(" ")})`
+          : `${frame}: ${code}`),
     ...wardrobeConflicts(prose, context.wardrobeByPerson?.[frame] ?? {}, context.knownParticipants)
       .map((message) => `${frame}: ${message}`),
     ...(kind === "frame" && !structured ? identityWarnings(prose, frame, context) : []),
@@ -122,6 +126,8 @@ export function storedSceneImageContext(
    * the render checks again against the model that actually runs.
    */
   target?: Pick<ImageRenderTarget, "warnWords" | "textEncoder">,
+  /** The recorded physical states. Used only where the project tracks them. */
+  states?: SceneStates,
 ): ImageGateContext {
   const wardrobe = wardrobeTimeline(project, scenes, cast, bible).get(scene.id);
   const known = [...new Set([
@@ -137,11 +143,17 @@ export function storedSceneImageContext(
   const pin = project.imageModel || config.wangp.imageModel;
   const encoder = target ? target.textEncoder : pin ? textEncoderFor(pin) : undefined;
   const encoderWords = target ? target.warnWords : encoder ? imageEncoderWords(encoder) : undefined;
+  const basic = basicImageContext(current, known, {
+    start: frameWardrobeByName(wardrobe, "start", cast, current.frameVisibility?.start),
+    end: frameWardrobeByName(wardrobe, "end", cast, current.frameVisibility?.end),
+  });
+  // The scene being judged may be an edit not yet in the list.
+  const physical = sceneStateTimeline(project, scenes.map((s) => (s.id === scene.id ? scene : s)), states).get(scene.id);
+  const facts = (frame: "start" | "end") =>
+    stateFacts(physical!, frame, basic.frameParticipants?.[frame].names ?? []);
   return {
-    ...basicImageContext(current, known, {
-      start: frameWardrobeByName(wardrobe, "start", cast, current.frameVisibility?.start),
-      end: frameWardrobeByName(wardrobe, "end", cast, current.frameVisibility?.end),
-    }),
+    ...basic,
+    ...(physical ? { stateFacts: { start: facts("start"), end: facts("end") } } : {}),
     identities: identityAnchors([
       ...cast,
       ...story.map((person) => ({ name: person.name, description: person.identity })),

@@ -52,13 +52,17 @@ Project
        └─ Story Architect    → StoryPlan (logline, emotional progression, per-segment beats)
             └─ Visual Bible  → VisualBible (characters, locations, palette, negative rules)
                  └─ Storyboard Agent → SceneDraft[]  (one card per segment)
+                      └─ Scene State Reader  → sceneStates (who is held, who has what; physical checks only)
                       └─ Image Prompt Agent  → startFramePrompt, endFramePrompt, imageNegative
                       └─ Video Prompt Agent  → videoPromptSegment, videoNegative, checklist
                            └─ StoryboardSnapshot (persisted)
 ```
 
 The last two run **per scene**, so a 15-scene storyboard is 4 + 30 LLM calls, serialized by
-`enqueuePlanning`.
+`enqueuePlanning`. With **Physical checks** on, the Scene State Reader adds one call per six cards
+(three for 15 scenes). It records what the finished cards say and changes none of them; the prompt
+agents are given the state at both ends of their scene, and a restraint or an object's owner that a
+keyframe prompt leaves out is put back in code.
 
 Everything downstream of this reads the *stored prompts*. No agent runs during image or video
 generation.
