@@ -39,6 +39,10 @@ export type TelemetryEvent =
   /** A model-authored prompt the acceptance gate had to patch, as codes. */
   | "prompt.gate"
   | "prompt.validation"
+  /** The exact prompt-token counter loaded, once per process (SPEC-017). */
+  | "prompt.tokenizer.loaded"
+  /** No token counter: `PROMPT_TOKENIZER_PATH` unset or unreadable, so lengths stay estimated in words. */
+  | "prompt.tokenizer.unavailable"
   /** Explicit work that fell back to the template, which cannot write one. */
   | "prompt.explicit_fallback"
   /** Saved prompt length limits could not be read, so the built-in ones were used. */

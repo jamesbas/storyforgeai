@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { imagePromptDirective } from "@/lib/agents/model-directives";
 import { lookPromptSuffix, placeLook } from "@/lib/agents/look";
 import { positiveConstraintClause, unfoldableTerms, withNegatedTraits } from "@/lib/agents/negative-prompt";
-import { KREA_ENCODER_WORDS } from "@/lib/agents/media-prompt-spec";
-import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
+import { KREA_ENCODER_WORDS, countWords } from "@/lib/agents/media-prompt-spec";
+import { imagePromptWarnings, storedPromptWarnings, storedSceneImageContext } from "@/lib/agents/prompt-validation";
+import { registerPromptTokenizer, resetPromptTokenizers } from "@/lib/wangp/prompt-tokens";
+import { bmwProject, driftedScene } from "@/tests/fixtures/concept-drift-bmw";
 import { SIMPLIFY_PROMPT_SYSTEM } from "@/lib/agents/prompt-simplifier";
 import { PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
 import { STORYBOARD_SYSTEM, storyboardSystem } from "@/lib/agents/storyboard-agent";
@@ -334,6 +336,83 @@ describe("keyframe length at render, against the model that renders it", () => {
     expect(found).toContain("start: prompt_too_long");
     // On the pin itself the same prompt is fine.
     expect(await warnings(["qwen_image_21_7B"], "qwen_image_21_7B", words(416))).not.toContain("start: prompt_too_long");
+  });
+});
+
+/**
+ * SPEC-017: with the server's tokenizer registered, a 512-token Qwen encoder's
+ * window is checked in exact tokens; everything else still counts words.
+ */
+describe("keyframe length counted in tokens", () => {
+  let tokensPerWord = 1;
+  beforeEach(() => {
+    registerPromptTokenizer("qwen", (text) => Math.round(countWords(text) * tokensPerWord));
+  });
+  afterEach(() => {
+    resetPromptTokenizers();
+    setWangpClient(undefined);
+    vi.restoreAllMocks();
+  });
+
+  const words = (count: number) =>
+    `Medium shot, eye level. A white duck ${Array.from({ length: count - 10 }, (_, i) => `ripple${i}`).join(" ")} on still water.`;
+  const render = async (models: FixtureModelType[], modelType: string, prompt: string, context = {}, extra = {}) => {
+    setWangpClient(new FixtureWangpClient(models));
+    const validation = {
+      frame: "start" as const,
+      context: { scene: {} as never, participants: [], explicit: false, ...context },
+    };
+    const manifest = await buildImageManifest({
+      sceneId: "s1", purpose: "start_frame", modelStrategy: "auto", modelType, prompt, validation, ...extra,
+    });
+    return manifest.promptWarnings ?? [];
+  };
+
+  it("flags a dense 360-word prompt and passes a plain 380-word one on Krea 2", async () => {
+    tokensPerWord = 520 / 360;
+    expect(await render(["krea2_turbo_edit"], "krea2_turbo_edit", words(360))).toContain("start: prompt_too_long");
+    tokensPerWord = 490 / 380;
+    expect(await render(["krea2_turbo_edit"], "krea2_turbo_edit", words(380))).not.toContain("start: prompt_too_long");
+  });
+
+  it("logs that it counted tokens", async () => {
+    tokensPerWord = 2;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await render(["z_image"], "z_image", words(300));
+    const line = log.mock.calls.map(([entry]) => String(entry)).find((entry) => entry.includes('"prompt.validation"'));
+    expect(line).toContain('"counted":"tokens"');
+  });
+
+  it("keeps Krea 2 with references advisory", async () => {
+    tokensPerWord = 2;
+    const found = await render(["krea2_turbo_edit"], "krea2_turbo_edit", words(300), {}, { imageRefs: ["C:/refs/duck.png"] });
+    expect(found).toContain("start: prompt_long_with_references");
+    expect(found).not.toContain("start: prompt_too_long");
+  });
+
+  it("counts words on FLUX.1, whose T5 encoder it cannot count", async () => {
+    tokensPerWord = 2;
+    expect(await render(["flux_krea"], "flux_krea", words(300))).not.toContain("start: prompt_too_long");
+    expect(await render(["flux_krea"], "flux_krea", words(371))).toContain("start: prompt_too_long");
+  });
+
+  it("drops the pin's token window when another model renders", async () => {
+    tokensPerWord = 2;
+    // A stored context for a Krea pin carries Krea's window; FLUX 3 reads 4,096 tokens.
+    const pinned = { encoderWords: 370, encoderTokens: 507, tokenizer: "qwen" as const };
+    expect(await render(["flux3_klein_nvfp4"], "flux3_klein_nvfp4", words(300), pinned)).not.toContain("start: prompt_too_long");
+  });
+
+  it("checks stored scenes against the pin's window in tokens, and in words without a tokenizer", () => {
+    const project = bmwProject({ imageModel: "krea2_turbo_edit" });
+    const scene = driftedScene(project);
+    tokensPerWord = 600;
+    expect(storedPromptWarnings(scene, storedSceneImageContext(project, scene, []))).toContain("start: prompt_too_long");
+    resetPromptTokenizers();
+    expect(storedPromptWarnings(scene, storedSceneImageContext(project, scene, []))).not.toContain("start: prompt_too_long");
+    registerPromptTokenizer("qwen", () => 10_000);
+    const flux1 = bmwProject({ imageModel: "flux_krea" });
+    expect(storedPromptWarnings(scene, storedSceneImageContext(flux1, scene, []))).not.toContain("start: prompt_too_long");
   });
 });
 

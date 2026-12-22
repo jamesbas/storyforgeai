@@ -28,6 +28,7 @@ export const AB_TEST_NAMES = [
   "reference",
   "handoff",
   "profiles",
+  "token-boundary",
 ] as const;
 export type AbTestName = (typeof AB_TEST_NAMES)[number];
 
@@ -38,6 +39,13 @@ export type AbPrompts = {
   longDuckLast: string;
   /** The same 551 words with the duck sentence right after the framing. */
   longDuckFirst: string;
+  /**
+   * 578 Qwen tokens (441 words) of the same sentences, the duck sentence ending
+   * at token 484. Its twin moves only the duck sentence, to start at token 530.
+   * Pinned by tests/prompt-tokens.test.ts with the real tokenizer (SPEC-017).
+   */
+  duckEnds495: string;
+  duckStarts515: string;
 };
 
 /** Files the `reference` and `handoff` tests edit from, supplied on the command line. */
@@ -286,6 +294,22 @@ function longPromptArms(prompts: AbPrompts): Arm[] {
   ];
 }
 
+/**
+ * Where the 512-token encoders stop reading, by exact Qwen token position
+ * (SPEC-017 §15.2): the duck sentence ends before the window in one prompt and
+ * starts after it in the other, so it should be drawn in the first and not the
+ * second. Krea 2 keeps 507 prompt tokens, FLUX.2 Klein and Z-Image 509.
+ */
+function tokenBoundaryArms(prompts: AbPrompts): Arm[] {
+  const models: AbModel[] = ["krea2_turbo_edit", "flux2_klein_9b", "z_image"];
+  return models.flatMap((model): Arm[] => [
+    { model, arm: "duck-ends-495", variable: "578 tokens, duck sentence ends at token 484 (inside the window)",
+      settings: (seed) => settingsFor(model, { prompt: prompts.duckEnds495, seed, resolution: HD }) },
+    { model, arm: "duck-starts-515", variable: "578 tokens, duck sentence starts at token 530 (past the window)",
+      settings: (seed) => settingsFor(model, { prompt: prompts.duckStarts515, seed, resolution: HD }) },
+  ]);
+}
+
 function bakeoffArms(prompts: AbPrompts): Arm[] {
   return BAKEOFF_MODELS.map((model): Arm => ({
     model, arm: "recipe", variable: "model, at its recipe",
@@ -473,6 +497,11 @@ export const AB_TESTS: Record<AbTestName, TestDefinition> = {
     description: "Appendix A: each WanGP accelerator profile against its model's recipe at 1280x720 and Native (Qwen 2.1, Qwen 2.1 Turbo, H3 Image, FLUX 3 Klein Base), plus a negative sent at a profile's CFG 1.",
     seeds: [777, 2024],
     arms: (prompts) => profileArms(prompts),
+  },
+  "token-boundary": {
+    description: "578-token prompt with the duck sentence ending at token 484 vs starting at 530: Krea 2, FLUX.2 Klein, Z-Image. Is the exact cut where StoryForge counts it?",
+    seeds: [777, 2024],
+    arms: (prompts) => tokenBoundaryArms(prompts),
   },
 };
 

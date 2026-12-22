@@ -17,6 +17,7 @@ import {
 } from "@/lib/media/seam";
 import { focalSide, sideVisibleIn } from "@/lib/media/viewpoint";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
+import type { PromptTokenizerId } from "@/lib/wangp/image-capabilities";
 import { mentionsParticipant, physicalContradictions, type FrameParticipantPair } from "@/lib/agents/frame-contract";
 import type { IdentityAnchor } from "@/lib/agents/identity";
 import {
@@ -137,6 +138,13 @@ export type ImageGateContext = {
    * without its end, and nothing else says so.
    */
   encoderWords?: number;
+  /**
+   * The tokens the encoder keeps of a prompt (`usableTokens`), checked instead
+   * of `encoderWords` when the prompt can be counted exactly: `tokenizer` is
+   * set and the server has registered that tokenizer (SPEC-017).
+   */
+  encoderTokens?: number;
+  tokenizer?: PromptTokenizerId;
   /**
    * Set when reference images go with the prompt to an encoder that then reads
    * past `encoderWords` (Krea 2): the text beyond it is read but followed

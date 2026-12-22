@@ -244,6 +244,21 @@ describe("imagePromptFamilyOf and textEncoderFor", () => {
     expect(textEncoderFor("my_finetune")).toEqual({ truncatesWithImages: false, tokensPerWord: 1.35 });
   });
 
+  /** SPEC-017: only encoders verified to use the Qwen BPE are counted exactly. */
+  it("names the Qwen tokenizer for Krea 2, FLUX.2 Klein and Z-Image only", () => {
+    expect(textEncoderFor("krea2_turbo_edit")).toMatchObject({ usableTokens: 507, tokenizer: "qwen" });
+    expect(textEncoderFor("flux2_klein_9b")).toMatchObject({ usableTokens: 509, tokenizer: "qwen" });
+    expect(textEncoderFor("my_finetune", "flux2_klein_base_9b")).toMatchObject({ usableTokens: 509, tokenizer: "qwen" });
+    expect(textEncoderFor("z_image_twinflow_turbo")).toMatchObject({ usableTokens: 509, tokenizer: "qwen" });
+    // FLUX.2 Dev's Mistral encoder still matches the general FLUX.2 row, after the Klein one.
+    expect(textEncoderFor("flux2_dev")).toEqual({
+      maxTokens: 512, usableTokens: 507, truncatesWithImages: true, tokensPerWord: 1.35,
+    });
+    for (const model of ["flux_krea", "ming_image_0_2_design", "qwen_image_edit_plus_20B", "flux3_klein_nvfp4"]) {
+      expect(textEncoderFor(model).tokenizer).toBeUndefined();
+    }
+  });
+
   it("leaves ModelFamily as it was", () => {
     expect(familyOf("minimax_h3_image")).toBe("minimax");
   });

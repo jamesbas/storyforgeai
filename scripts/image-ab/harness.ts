@@ -34,6 +34,8 @@ export function loadPrompts(dir = FIXTURES): AbPrompts {
     appendixA: read("appendix-a.txt"),
     longDuckLast: read("long-duck.txt"),
     longDuckFirst: read("long-duck-first.txt"),
+    duckEnds495: read("duck-ends-495.txt"),
+    duckStarts515: read("duck-starts-515.txt"),
   };
 }
 

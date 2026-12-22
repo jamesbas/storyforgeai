@@ -25,6 +25,20 @@ export async function register() {
     }),
   );
 
+  // SPEC-017: the exact token counter for 512-token image encoders, loaded
+  // before the first request. Without it, prompt lengths are estimated in words.
+  try {
+    const { registerFromConfig } = await import("@/lib/server/prompt-tokenizer");
+    await registerFromConfig();
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: "prompt.tokenizer.unavailable",
+        reason: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
+
   // SPEC-008 FR-3: anything left mid-flight by the previous process is
   // reconciled before a drainer can touch it, so a restart cannot resubmit.
   if (config.flags.durableTasks) {

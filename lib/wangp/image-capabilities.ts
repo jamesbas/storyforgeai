@@ -36,6 +36,13 @@ export type ImagePromptFamily =
 
 export type NativeAspect = "16:9" | "9:16" | "1:1";
 
+/**
+ * A tokenizer StoryForge can count a prompt with exactly (SPEC-017). `qwen` is
+ * the Qwen BPE that Krea 2's Qwen3-VL and FLUX.2 Klein's and Z-Image's Qwen3
+ * share: same vocabulary, merges and normalizer, verified identical ids.
+ */
+export type PromptTokenizerId = "qwen";
+
 export type ImageTextEncoder = {
   maxTokens?: number;
   /** What a prompt can use once the encoder's template is accounted for. */
@@ -43,6 +50,8 @@ export type ImageTextEncoder = {
   /** Whether reference images share, and so shorten, the text window. */
   truncatesWithImages: boolean;
   tokensPerWord: number;
+  /** Set where exact counting is verified; elsewhere words are estimated. */
+  tokenizer?: PromptTokenizerId;
 };
 
 export type ImageModelProfile = {
@@ -101,6 +110,7 @@ type EncoderRow = {
   maxTokens?: number;
   usableTokens?: number;
   truncatesWithImages: boolean;
+  tokenizer?: PromptTokenizerId;
 };
 
 /**
@@ -109,14 +119,22 @@ type EncoderRow = {
  *
  * Order matters, first match wins: `krea2` before `flux`, so FLUX.1 Krea
  * (`flux_krea`) stays a FLUX.1 model; `flux3` and `flux2` before `flux`;
- * `qwen_image_21` before `qwen_image`.
+ * `flux2_klein` before `flux2`; `qwen_image_21` before `qwen_image`.
+ *
+ * `usableTokens` is what the prompt itself keeps. Krea 2 encodes its 34-token
+ * system prefix with a 541-token limit and its suffix separately, so exactly
+ * 507. FLUX.2 Klein and Z-Image wrap the prompt in a chat template (3 tokens
+ * before it) and cut the whole at 512 from the right, so the prompt keeps 509
+ * and only the template's tail goes first.
  */
 const ENCODERS: readonly EncoderRow[] = [
-  // krea2_main.py:97; ~507 usable confirmed by test.
-  { tokens: ["krea2"], maxTokens: 512, usableTokens: 507, truncatesWithImages: false },
+  // krea2_main.py:97–120; ~507 usable confirmed by test.
+  { tokens: ["krea2"], maxTokens: 512, usableTokens: 507, truncatesWithImages: false, tokenizer: "qwen" },
   // flux3/text_encoder.py:81
   { tokens: ["flux3"], maxTokens: 4096, truncatesWithImages: true },
-  // flux/modules/text_encoder_qwen3.py:17, including the chat template.
+  // flux/modules/text_encoder_qwen3.py:17, 93–104 (Qwen3; template 3 + 9 tokens).
+  { tokens: ["flux2_klein"], maxTokens: 512, usableTokens: 509, truncatesWithImages: true, tokenizer: "qwen" },
+  // FLUX.2 Dev and pi-FLUX.2: Mistral Small 3 (flux_handler.py:24–25), not counted.
   { tokens: ["flux2"], maxTokens: 512, usableTokens: 507, truncatesWithImages: true },
   // flux/flux_main.py:135 (T5)
   { tokens: ["flux"], maxTokens: 512, usableTokens: 507, truncatesWithImages: true },
@@ -126,8 +144,8 @@ const ENCODERS: readonly EncoderRow[] = [
   { tokens: ["qwen_image"], maxTokens: 1024, usableTokens: 1019, truncatesWithImages: true },
   // fibo2/pipeline.py:89
   { tokens: ["fibo2"], maxTokens: 4096, truncatesWithImages: true },
-  // z_image/pipeline_z_image.py:243
-  { tokens: ["z_image"], maxTokens: 512, usableTokens: 507, truncatesWithImages: true },
+  // z_image/pipeline_z_image.py:243, 284–302 (Qwen3; template 3 + 5 tokens).
+  { tokens: ["z_image"], maxTokens: 512, usableTokens: 509, truncatesWithImages: true, tokenizer: "qwen" },
   // ideogram4/ideogram4_main.py:190
   { tokens: ["ideogram4"], maxTokens: 2048, truncatesWithImages: true },
   // No limit found; a 706-token prompt was followed to its last sentence.
@@ -225,6 +243,7 @@ export function textEncoderFor(
     ...(row?.usableTokens === undefined ? {} : { usableTokens: row.usableTokens }),
     truncatesWithImages: row?.truncatesWithImages ?? false,
     tokensPerWord: TOKENS_PER_WORD,
+    ...(row?.tokenizer ? { tokenizer: row.tokenizer } : {}),
   };
 }
 

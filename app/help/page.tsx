@@ -2370,7 +2370,10 @@ export default function HelpPage() {
             Image read long prompts. At render the prompt is checked against the model that actually
             runs, and one too long is flagged <strong>prompt_too_long</strong> on its scene; with
             reference photos Krea 2 reads past its window but follows the rest weakly, so there it is
-            the advisory <strong>prompt_long_with_references</strong>. Each scene records what its
+            the advisory <strong>prompt_long_with_references</strong>. With{" "}
+            <code>PROMPT_TOKENIZER_PATH</code> set to the tokenizer Krea 2, FLUX.2 Klein and Z-Image
+            share, that check counts the prompt&apos;s tokens exactly on those three models instead of
+            estimating from words; budgets and Prompt length limits stay in words. Each scene records what its
             keyframe prompts were written for, and when the project now renders on a model that reads
             less than some of them hold, the Storyboard names how many with a{" "}
             <strong>Rewrite keyframe prompts</strong> button that rewrites only those scenes&apos;

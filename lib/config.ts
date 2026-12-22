@@ -329,6 +329,14 @@ export const config = {
     imageReferenceLegendStyles: (process.env.IMAGE_REFERENCE_LEGEND_STYLES ?? "")
       .split(",").map((style) => style.trim()).filter(Boolean),
     /**
+     * The Qwen `tokenizer.json` that Krea 2, FLUX.2 Klein and Z-Image share,
+     * e.g. `D:\ckpts\Qwen3-VL-4B-Instruct\tokenizer.json`, with its
+     * `tokenizer_config.json` beside it. Set, the server's "prompt too long"
+     * check on those models counts tokens exactly; empty, it estimates from
+     * words. Prompt budgets stay in words either way (SPEC-017).
+     */
+    promptTokenizerPath: str(process.env.PROMPT_TOKENIZER_PATH, ""),
+    /**
      * Upscaler written onto a clip whose resolution was held down by a model
      * ceiling.
      *

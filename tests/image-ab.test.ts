@@ -51,6 +51,7 @@ describe("the test registry", () => {
     const counts = Object.fromEntries(AB_TEST_NAMES.map((test) => [test, expandTest(test, prompts).length]));
     expect(counts).toEqual({
       "negative-pairs": 11, steps: 9, "long-prompt": 10, bakeoff: 18, native: 4, reference: 5, handoff: 10, profiles: 52,
+      "token-boundary": 12,
     });
   });
 

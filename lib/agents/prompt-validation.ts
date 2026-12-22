@@ -15,7 +15,8 @@ import { identityAnchors, missingComplexion } from "@/lib/agents/identity";
 import { requirementDrops, sceneRequirementChecks } from "@/lib/agents/requirement-gate";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { countWords, imageEncoderWords } from "@/lib/agents/media-prompt-spec";
-import { textEncoderFor, type ImageRenderTarget } from "@/lib/wangp/image-capabilities";
+import { textEncoderFor, type ImageRenderTarget, type ImageTextEncoder } from "@/lib/wangp/image-capabilities";
+import { promptTokens } from "@/lib/wangp/prompt-tokens";
 import { config } from "@/lib/config";
 
 /**
@@ -59,10 +60,38 @@ export function imagePromptWarnings(
     ...(kind === "frame" && !structured ? identityWarnings(prose, frame, context) : []),
     // No count in the text: a fix is refused for any warning it adds, and a
     // prompt one word longer would otherwise read as a new problem.
-    ...(context.encoderWords && countWords(prose) > context.encoderWords
+    ...(isTooLong(proseLength(prose, context))
       ? [`${frame}: ${context.encoderReadsPastWithReferences ? "prompt_long_with_references" : "prompt_too_long"}`]
       : []),
   ];
+}
+
+type PromptLength = { counted: "tokens" | "words"; length: number; limit: number };
+
+const isTooLong = (measured: PromptLength | undefined) => measured !== undefined && measured.length > measured.limit;
+
+function proseLength(
+  prose: string,
+  context: Pick<ImageGateContext, "encoderWords" | "encoderTokens" | "tokenizer">,
+): PromptLength | undefined {
+  if (context.encoderTokens !== undefined) {
+    const tokens = promptTokens(prose, context);
+    if (tokens !== undefined) return { counted: "tokens", length: tokens, limit: context.encoderTokens };
+  }
+  return context.encoderWords ? { counted: "words", length: countWords(prose), limit: context.encoderWords } : undefined;
+}
+
+/**
+ * How an image prompt's length is checked against what the model's text
+ * encoder reads: in exact tokens where the server has registered the
+ * encoder's tokenizer (SPEC-017), otherwise in words against the estimate.
+ * Undefined for an encoder with no limit.
+ */
+export function imagePromptLength(
+  text: string,
+  context: Pick<ImageGateContext, "encoderWords" | "encoderTokens" | "tokenizer">,
+): PromptLength | undefined {
+  return proseLength(fiboPromptText(text), context);
 }
 
 export function basicImageContext(
@@ -91,7 +120,7 @@ export function storedSceneImageContext(
    * the pin's encoder is read from its name, so no caller has to ask WanGP;
    * the render checks again against the model that actually runs.
    */
-  target?: Pick<ImageRenderTarget, "warnWords">,
+  target?: Pick<ImageRenderTarget, "warnWords" | "textEncoder">,
 ): ImageGateContext {
   const wardrobe = wardrobeTimeline(project, scenes, cast, bible).get(scene.id);
   const known = [...new Set([
@@ -105,9 +134,8 @@ export function storedSceneImageContext(
   const story = storyCharacters(bible, cast);
   const requirements = sceneRequirementChecks(contract, contract?.binding, scene);
   const pin = project.imageModel || config.wangp.imageModel;
-  const encoderWords = target
-    ? target.warnWords
-    : pin ? imageEncoderWords(textEncoderFor(pin)) : undefined;
+  const encoder = target ? target.textEncoder : pin ? textEncoderFor(pin) : undefined;
+  const encoderWords = target ? target.warnWords : encoder ? imageEncoderWords(encoder) : undefined;
   return {
     ...basicImageContext(current, known, {
       start: frameWardrobeByName(wardrobe, "start", cast, current.frameVisibility?.start),
@@ -118,8 +146,21 @@ export function storedSceneImageContext(
       ...story.map((person) => ({ name: person.name, description: person.identity })),
     ]),
     ...(requirements.length ? { requirements } : {}),
-    ...(encoderWords ? { encoderWords } : {}),
+    ...(encoderWords ? { encoderWords, ...encoderTokenFields(encoder) } : {}),
   };
+}
+
+/**
+ * The exact-count fields for an encoder with a verified tokenizer (SPEC-017).
+ * Read only where the server has registered that tokenizer; elsewhere the
+ * check stays in words.
+ */
+export function encoderTokenFields(
+  encoder: Pick<ImageTextEncoder, "usableTokens" | "tokenizer"> | undefined,
+): Pick<ImageGateContext, "encoderTokens" | "tokenizer"> {
+  return encoder?.tokenizer && encoder.usableTokens !== undefined
+    ? { encoderTokens: encoder.usableTokens, tokenizer: encoder.tokenizer }
+    : {};
 }
 
 export function videoContextFromImage(scene: SceneDraft, context: ImageGateContext): VideoGateContext {

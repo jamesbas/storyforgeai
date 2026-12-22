@@ -96,7 +96,7 @@ import type { PromptBudgetSettings } from "@/lib/schemas/prompt-budget-settings"
 import { resolvePromptBudgetSettings } from "@/lib/services/prompt-budget-settings-service";
 import { statedHeadcount } from "@/lib/media/seam";
 import { sceneFrameParticipants, visibilityFromPrompts } from "@/lib/agents/frame-contract";
-import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
+import { encoderTokenFields, imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import {
   gateVideoPrompt, essentialVideoSentences, isAdvisoryVideoWarning, nameUnattributedSpeakers, videoGateRetryDirective, type VideoGateContext,
 } from "@/lib/agents/video-prompt-gate";
@@ -1057,7 +1057,9 @@ export async function attachScenePrompts(
       frameParticipants, knownParticipants: knownNames, wardrobeByPerson: currentWardrobe,
       explicit: false, inheritsOpening, identities,
       ...(requirementChecks.length ? { requirements: requirementChecks } : {}),
-      ...(imageCeiling.warnWords ? { encoderWords: imageCeiling.warnWords } : {}),
+      ...(imageCeiling.warnWords
+        ? { encoderWords: imageCeiling.warnWords, ...encoderTokenFields(imageTarget.textEncoder) }
+        : {}),
     };
     const warnings = skipImage ? [] : [
       ...imagePromptWarnings(imagePart.startFramePrompt, "start", validation),

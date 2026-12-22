@@ -86,7 +86,7 @@ import { logEvent } from "@/lib/telemetry";
 import { APP_VERSION } from "@/lib/version";
 import { unloadPlanningModelForGeneration } from "@/lib/services/llm-runtime-service";
 import { isStandardQwen21Model, QWEN21_STANDARD_GUIDANCE, qwen21ImageOverrides } from "@/lib/wangp/qwen21";
-import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
+import { encoderTokenFields, imagePromptLength, imagePromptWarnings } from "@/lib/agents/prompt-validation";
 import { countWords } from "@/lib/agents/media-prompt-spec";
 import {
   legendAllowed,
@@ -1889,17 +1889,23 @@ export async function buildImageManifest(args: {
     // window when references go with the prompt, so there it is advice.
     const { warnWords } = wordCeilingFor(profile.textEncoder);
     const readsPast = warnWords !== undefined && selected.length > 0 && !profile.textEncoder.truncatesWithImages;
+    const lengthContext = {
+      ...args.validation.context,
+      // The pin's window, carried in from the stored context, gives way to the rendering model's.
+      encoderWords: warnWords,
+      encoderTokens: undefined,
+      tokenizer: undefined,
+      ...(warnWords !== undefined ? encoderTokenFields(profile.textEncoder) : {}),
+      ...(readsPast ? { encoderReadsPastWithReferences: true } : {}),
+    };
     manifest.promptWarnings = imagePromptWarnings(
       prompt, args.validation.frame,
-      {
-        ...args.validation.context,
-        encoderWords: warnWords,
-        ...(readsPast ? { encoderReadsPastWithReferences: true } : {}),
-      },
+      lengthContext,
       /^Edit the supplied reference frame\b/i.test(prompt.trim()) ? "edit" : "frame",
     );
     if (manifest.promptWarnings.length) logEvent("prompt.validation", {
       sceneId: args.sceneId, kind: "image", warningCount: manifest.promptWarnings.length,
+      ...(warnWords !== undefined ? { counted: imagePromptLength(prompt, lengthContext)?.counted ?? "words" } : {}),
     });
   }
   return manifest;

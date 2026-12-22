@@ -31,6 +31,7 @@
     "prompts:check": "tsx --env-file-if-exists=.env.local scripts/prompt-check.ts",
     "storyboard:health": "tsx --env-file-if-exists=.env.local scripts/storyboard-health.ts",
     "prompts:preview": "tsx --env-file-if-exists=.env.local scripts/prompt-preview.ts",
+    "prompts:token-audit": "tsx --env-file-if-exists=.env.local scripts/prompt-token-audit.ts",
     "h3:ab": "tsx --env-file-if-exists=.env.local scripts/h3-format-ab.ts",
     "image:ab": "tsx --env-file-if-exists=.env.local scripts/image-ab.ts",
     "docs:screenshots": "tsx scripts/screenshots.ts",
@@ -42,6 +43,7 @@
     "prisma:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "clsx": "2.1.1",
     "next": "^16.2.12",
