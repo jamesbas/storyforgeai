@@ -199,8 +199,9 @@ function applyLoras(
     "loras_multipliers" in schema.defaultSettings
   ) {
     // A plain number per project LoRA. WanGP also accepts phase (`;`) and step
-    // (`|`) syntax, which the UI does not model — see docs/LORA Use.md section
-    // 4.6 — but a profile's own tokens are passed through exactly as written.
+    // (`|`) syntax, which the UI does not model — see
+    // docs/enhancement-assessment/LORA Use.md section 4.6 — but a profile's own
+    // tokens are passed through exactly as written.
     settings.loras_multipliers = [
       ...profileLoras.map((lora) => lora.multiplier),
       ...loras.map((lora) => String(lora.strength)),

@@ -205,7 +205,6 @@ day one — this is not a speculative build.
 {
   "id": 2831523, "modelId": 2519268,
   "name": "V2",
-  "nsfwLevel": 60,
   "trainedWords": [],
   "trainingDetails": { "params": { "ecosystem": "flux2klein", "networkDim": 32, ... } }
 }
@@ -220,7 +219,8 @@ showing only filenames would be unusable. The sidecar gives us:
   activate at all. This is a real correctness issue, not a nicety.
 - `trainingDetails.params.ecosystem` (e.g. `"flux2klein"`) — a second, independent compatibility
   signal to cross-check the directory mapping.
-- `nsfwLevel` — available if we ever want UI sorting/filtering.
+- a numeric content-rating level (omitted from the sample above) — available if we ever want UI
+  sorting/filtering.
 
 Note `loras_metadata` is keyed slightly differently from `loras` (it has both `ltx2` and
 `ltx2_22B`), so lookup must be tolerant of a miss and degrade to the raw filename.
@@ -253,7 +253,7 @@ Three things follow:
    the one case where the two disagree.
 
 **Open question 3 is also settled.** Both LoRAs currently active on the video model —
-`LTX-2-Image2Vid-Adapter.safetensors` and a mature-content helper LoRA — exist as files in `loras/ltx2`.
+`LTX-2-Image2Vid-Adapter.safetensors` and a second helper LoRA — exist as files in `loras/ltx2`.
 WanGP therefore takes **bare filenames resolved relative to the family directory**, exactly as
 EasyMedia assumed. No paths.
 

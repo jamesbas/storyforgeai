@@ -9,7 +9,7 @@ import type { WorldBible } from "@/lib/schemas/canvas";
 
 /**
  * A synthetic concept for the Phase 0 concept-drift baseline
- * (docs/storyforge assessment.md, F01/F02/F04/F08).
+ * (docs/enhancement-assessment/storyforge assessment.md, F01/F02/F04/F08).
  *
  * Invented for these tests. It is deliberately not taken from, and must never
  * be replaced by, anyone's real project: the point is a neutral, reproducible

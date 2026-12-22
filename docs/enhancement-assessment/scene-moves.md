@@ -33,7 +33,7 @@ appreciably more if each grew its own renumbering implementation.
 
 ### The finding that changes the plan
 
-[docs/build-specs/add-scene-manual.md](./docs/build-specs/add-scene-manual.md)
+[docs/build-specs/add-scene-manual.md](../build-specs/add-scene-manual.md)
 (dated 2026-08-22) already specifies insertion in full — 24 functional
 requirements, UX, technical design. **It was never implemented.** `insertScene`,
 `addScene` and any renumbering helper do not exist anywhere in `lib/`, `app/`,
@@ -58,7 +58,7 @@ two different renumbering implementations existing.
 **Scene id is the primary key, and nothing derives order from it.** `findScene`
 matches on id; running order is array position. Ids happen to *contain* the
 original scene number — `${project.id}-scene-003` from
-[storyboard-agent.ts:180](./lib/agents/storyboard-agent.ts#L180) — but nothing
+[storyboard-agent.ts:180](../../lib/agents/storyboard-agent.ts#L180) — but nothing
 parses it back out, so an id reading `scene-003` while sitting seventh is
 cosmetically odd and functionally harmless.
 
@@ -66,28 +66,28 @@ cosmetically odd and functionally harmless.
 
 | Keyed by scene id | Where |
 | --- | --- |
-| `attempts` (rendered frames and clips) | [storyboard.ts:241](./lib/schemas/storyboard.ts#L241) |
-| `previews` | [storyboard.ts:243](./lib/schemas/storyboard.ts#L243) |
-| `project.sceneSeeds` | [project.ts:194](./lib/schemas/project.ts#L194) |
-| `project.sceneLoras` | [project.ts:186](./lib/schemas/project.ts#L186) |
-| `project.sceneEndFrameRefs` | [project.ts:204](./lib/schemas/project.ts#L204) |
-| `project.wardrobeChanges` | [project.ts:168](./lib/schemas/project.ts#L168) |
-| `assembly.plan.clips[].sceneId` | [assembly.ts:5](./lib/schemas/assembly.ts#L5) |
-| `audioPlan` cues | [audio.ts:57](./lib/schemas/audio.ts#L57) |
-| `executions[].artifact` (`${sceneId}.image_prompt`) | [provenance.ts](./lib/schemas/provenance.ts) |
+| `attempts` (rendered frames and clips) | [storyboard.ts:241](../../lib/schemas/storyboard.ts#L241) |
+| `previews` | [storyboard.ts:243](../../lib/schemas/storyboard.ts#L243) |
+| `project.sceneSeeds` | [project.ts:194](../../lib/schemas/project.ts#L194) |
+| `project.sceneLoras` | [project.ts:186](../../lib/schemas/project.ts#L186) |
+| `project.sceneEndFrameRefs` | [project.ts:204](../../lib/schemas/project.ts#L204) |
+| `project.wardrobeChanges` | [project.ts:168](../../lib/schemas/project.ts#L168) |
+| `assembly.plan.clips[].sceneId` | [assembly.ts:5](../../lib/schemas/assembly.ts#L5) |
+| `audioPlan` cues | [audio.ts:57](../../lib/schemas/audio.ts#L57) |
+| `executions[].artifact` (`${sceneId}.image_prompt`) | [provenance.ts](../../lib/schemas/provenance.ts) |
 
 **Audio cues are scene-relative and survive a move untouched.** `audioCueSchema`
 carries `sceneId` plus `startSeconds`, documented as "Offset from the start of
-the anchor scene" ([audio.ts:62](./lib/schemas/audio.ts#L62)). A cue two seconds
+the anchor scene" ([audio.ts:62](../../lib/schemas/audio.ts#L62)). A cue two seconds
 into scene 7 is still two seconds into that scene wherever it lands.
 
 **A move changes no project totals.** `segmentCount`, `generatedDurationSeconds`,
 `requestedDurationSeconds` and `finalTrimSeconds`
-([project.ts:43–47](./lib/schemas/project.ts#L43)) are all invariant under a
+([project.ts:43–47](../../lib/schemas/project.ts#L43)) are all invariant under a
 permutation. This is the main respect in which moving is simpler than inserting.
 
 **Retiming already exists in miniature.** `retimeScenes`
-([project-service.ts:213](./lib/services/project-service.ts#L213)) holds every
+([project-service.ts:213](../../lib/services/project-service.ts#L213)) holds every
 scene to a clip length and clamps trims. It is a close cousin of what is needed.
 
 ---
@@ -96,16 +96,16 @@ scene to a clip length and clamps trims. It is a close cousin of what is needed.
 
 ### 3.1 Mechanical — must be fixed by the transform
 
-**Scene numbers.** `sceneNumber` ([storyboard.ts:127](./lib/schemas/storyboard.ts#L127))
+**Scene numbers.** `sceneNumber` ([storyboard.ts:127](../../lib/schemas/storyboard.ts#L127))
 is stored, displayed everywhere, and used as a plan-map key. After any move or
 insert it must be contiguous from 1, no gaps, no duplicates.
 
 **Timings.** `startTimeSeconds` / `endTimeSeconds`
-([storyboard.ts:128](./lib/schemas/storyboard.ts#L128)) are stored per scene and
+([storyboard.ts:128](../../lib/schemas/storyboard.ts#L128)) are stored per scene and
 must be recomputed for every scene from the lowest disturbed position onward.
 
 **The end trim.** `trimAtEndSeconds` is written only onto the final scene
-([storyboard-agent.ts:187](./lib/agents/storyboard-agent.ts#L187)). Move a scene
+([storyboard-agent.ts:187](../../lib/agents/storyboard-agent.ts#L187)). Move a scene
 to or from last place and the trim must move with the position, not the scene —
 otherwise a cut lands in the middle of the piece.
 
@@ -113,7 +113,7 @@ otherwise a cut lands in the middle of the piece.
 
 `directorialPlan.sceneIntent` and `cinematographyPlan.sceneShotPlans` are
 `z.record(z.string())`, resolved by `sceneEntry()`
-([creative-context.ts:49](./lib/agents/creative-context.ts#L49)), which accepts
+([creative-context.ts:49](../../lib/agents/creative-context.ts#L49)), which accepts
 **four** key shapes for the same scene:
 
 ```ts
@@ -138,10 +138,10 @@ alone.
 ### 3.3 Semantic — must be reported honestly, never silently repaired
 
 **Continuity seams.** With `sceneContinuity` of `reuse_end_frame` or
-`continue_video` ([types.ts:126](./lib/types.ts#L126) — `reuse_end_frame` is the
+`continue_video` ([types.ts:126](../../lib/types.ts#L126) — `reuse_end_frame` is the
 default), a scene opens on its predecessor's end frame. An attempt records this
 as `startImageInherited: true` with `startImagePath` pointing at the neighbour's
-rendered frame ([generation.ts:20–34](./lib/schemas/generation.ts#L20)).
+rendered frame ([generation.ts:20–34](../../lib/schemas/generation.ts#L20)).
 
 A **move disturbs up to three seams at once**, which is what makes it messier
 than an insert:
@@ -154,12 +154,12 @@ than an insert:
 previous scene's end-frame prompt — it carries `previousEndFramePrompt` through
 the loop and sets `inheritsOpening` when continuity is `reuse_end_frame` and the
 pair is not a `seamBreak`
-([prompt-agents.ts:279](./lib/agents/prompt-agents.ts#L279),
-[:328](./lib/agents/prompt-agents.ts#L328)). The *text* therefore goes stale in
+([prompt-agents.ts:279](../../lib/agents/prompt-agents.ts#L279),
+[:328](../../lib/agents/prompt-agents.ts#L328)). The *text* therefore goes stale in
 exactly the same places as the frames.
 
 **Wardrobe — the subtlest consequence.** `wardrobeTimeline`
-([wardrobe.ts:20](./lib/agents/wardrobe.ts#L20)) walks scenes in running order
+([wardrobe.ts:20](../../lib/agents/wardrobe.ts#L20)) walks scenes in running order
 carrying each character's outfit forward, applying `wardrobeChanges` as it goes.
 Moving a scene across a costume change therefore changes what that scene's
 characters are wearing — **and changes it for every scene between the old and
@@ -169,13 +169,13 @@ timeline genuinely differs. This is the one consequence a creator is least
 likely to predict, and it deserves its own line in the warning.
 
 **Assembly.** `finalCutClipSchema` stores **both** `sceneId` and `sceneNumber`
-([assembly.ts:5](./lib/schemas/assembly.ts#L5)), and the clip array is ordered.
+([assembly.ts:5](../../lib/schemas/assembly.ts#L5)), and the clip array is ordered.
 A stored assembly is wrong in both respects after a move and must be marked
 stale.
 
 ### 3.4 Concurrency
 
-`getQueue(projectId).active` ([scene-queue.ts:123](./lib/services/scene-queue.ts#L123))
+`getQueue(projectId).active` ([scene-queue.ts:123](../../lib/services/scene-queue.ts#L123))
 reports whether scenes are pending or running. Reordering under a live drainer
 would leave queue entries holding a `sceneNumber` that no longer names the scene
 they were built for.
@@ -188,7 +188,7 @@ they were built for.
   single rendered frame, seed, LoRA choice, wardrobe change, prompt edit or
   provenance record — for the moved scene or any other.
 - A scene can be inserted at any position, to the contract already set out in
-  [add-scene-manual.md](./docs/build-specs/add-scene-manual.md).
+  [add-scene-manual.md](../build-specs/add-scene-manual.md).
 - After either operation the running order is internally consistent: numbering,
   timings, the end trim and the number-keyed plans all describe the scenes they
   are attached to.
@@ -280,7 +280,7 @@ they were built for.
 ### Inserting
 
 - **FR-13:** Insertion MUST follow the requirements already set out in
-  [add-scene-manual.md](./docs/build-specs/add-scene-manual.md) §6, which this
+  [add-scene-manual.md](../build-specs/add-scene-manual.md) §6, which this
   spec adopts by reference rather than restating. The substantive change is that
   its renumbering and retiming MUST come from the FR-1 core.
 - **FR-14:** The new scene's `id` MUST be minted independently of its number and
@@ -321,7 +321,7 @@ they were built for.
   - It MUST name the scenes it would rewrite, and MUST make clear that doing so
     replaces their current prompt text — including any hand edits.
   - It MUST reuse `regenerateScenesPrompts(id, sceneIds, { passes })`
-    ([project-service.ts:1125](./lib/services/project-service.ts#L1125)) rather
+    ([project-service.ts:1125](../../lib/services/project-service.ts#L1125)) rather
     than a new path. That function already walks every scene in running order,
     so the wardrobe timeline and the seam match are computed against the
     **new** neighbours — which is the entire point, and the reason this must
@@ -344,7 +344,7 @@ they were built for.
 
 Each scene card is an `<article>` opening with a header that is currently a
 two-child flex row — title on the left, timing and status on the right
-([scene-card.tsx:192](./components/storyboard/scene-card.tsx#L192)):
+([scene-card.tsx:192](../../components/storyboard/scene-card.tsx#L192)):
 
 ```jsx
 <header className="flex items-baseline justify-between">
@@ -425,7 +425,7 @@ buttons are individually unambiguous.
   the opening prompts for scenes 8 and 12 to match their new neighbours. This
   replaces their current prompt text."*
 - **FR-U13:** For an insert, the dialog doubles as the card form already
-  specified in [add-scene-manual.md](./docs/build-specs/add-scene-manual.md) §7,
+  specified in [add-scene-manual.md](../build-specs/add-scene-manual.md) §7,
   and MUST name the two scenes it is going between.
 
 ### After the operation

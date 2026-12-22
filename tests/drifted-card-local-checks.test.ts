@@ -24,7 +24,8 @@ import {
 } from "@/tests/fixtures/concept-drift-bmw";
 
 /**
- * Phase 0 baseline for docs/storyforge assessment.md, findings F02 and F08.
+ * Phase 0 baseline for docs/enhancement-assessment/storyforge assessment.md,
+ * findings F02 and F08.
  *
  * A characterization: it pins today's behaviour so the gap is on record. The
  * card below has already lost every requirement of the concept — the couple

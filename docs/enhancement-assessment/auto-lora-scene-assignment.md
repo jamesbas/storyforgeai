@@ -95,7 +95,7 @@ Measured across the 77 sidecars for the two pinned families:
 | `model.name` (**not read today**) | 77/77, descriptive | `"<pose name> - Side View LTX"`, `"<style> Body Physics Fluid Motion Enhancer \| Lora \| LTX2.3"` |
 | `trainedWords` | 42/77 | see §4 |
 | `description` | 35/77 | free prose, HTML-tagged |
-| `model.nsfw` | 77/77 | boolean |
+| maturity flag (under `model`) | 77/77 | boolean |
 | `model.tags` | 0/77 | absent here — do not design around it |
 
 The picker currently labels `example.safetensors` as **"v1.0"** rather than **"EXAMPLE"**. Standalone UX
@@ -272,7 +272,7 @@ Nothing else works without this, and it fixes three live defects.
 - `readSidecar()`: read `model.name` as the label, falling back to top-level `name`, then filename.
 - Extend `LoraCatalogEntry`:
   - `description?: string` (HTML-stripped, truncated)
-  - `nsfw?: boolean` (from `model.nsfw`)
+  - `mature?: boolean` (from the sidecar's maturity flag)
   - `ecosystem?: string` (from `trainingDetails.params.ecosystem` — an independent compatibility
     signal, per `LORA Use.md` §4.3)
   - `triggerWords: { text: string; kind: "token" | "phrase" | "prose" }[]` — classified, per §4.2
@@ -362,7 +362,7 @@ keyword score at no extra cost.
 
 ### Phase 3 — Judgement and polish
 
-- **Audience gating:** `model.nsfw` is present on every sidecar. A project whose audience is
+- **Audience gating:** the maturity flag is present on every sidecar. A project whose audience is
   `children` or `families` should not have a mature-flagged LoRA auto-attached. Gate auto-assign only, never
   manual selection.
 - **Strength:** default `1`; allow a lower proposed weight for stacked enhancer LoRAs, clamped.

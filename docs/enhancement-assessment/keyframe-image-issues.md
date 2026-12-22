@@ -15,7 +15,7 @@ stored description and stated their outfit afterwards as a detached sentence. On
 a three-person shot that was two thirds of the prompt, one character described at
 four times the length of the person the shot was about. The model drew that
 character twice, omitted another, and put the missing man's clothes on someone
-meant to be unclothed.
+who should not have been wearing them.
 
 Fixed in **v1.53**. Jump to **§2d** for the resolution and **§8** for what is
 left to do.
@@ -73,13 +73,13 @@ frame over from the previous scene, and it leads the list, flagged by
 | s14 end — Character A + unnamed man | yes | 1 | **2** | **Correct.** Both right. |
 | s13 end — Character B + Character A + unnamed man | yes | 2 | **3** | **Catastrophic.** See below. |
 
-The s13 end frame asked for: the unnamed man **unclothed** in a close two-person
+The s13 end frame asked for: the unnamed man **in his own set wardrobe state** in a two-person
 pose with Character A, and Character B seated in a corner chair in a white polo and blue jeans.
 
 What rendered:
 
 - The man in the two-person pose is **light-skinned, wearing Character B's white polo
-  and blue jeans** — though specified as unclothed.
+  and blue jeans** — though neither was specified for him.
 - The person in the corner chair is **a second woman resembling Character A**, not
   Character B.
 - The unnamed black man is **absent entirely**.
@@ -103,7 +103,7 @@ frame as well reached three, and failed.
 
 ### What was done about it (v1.50)
 
-`photographedSubject()` in [lib/services/media-service.ts](../lib/services/media-service.ts)
+`photographedSubject()` in [lib/services/media-service.ts](../../lib/services/media-service.ts)
 now keeps only the **first-named** character's photograph and drops the rest,
 logging `wangp.reference_images.trimmed` with `reason: "one_subject_per_frame"`.
 That holds the total at two — inherited frame plus one portrait — in every case.
@@ -131,7 +131,7 @@ v1.50 shipped, `s13 end` was rendered again, and it was **still wrong**. That
 render is the most informative artefact produced so far, and it overturns part of
 the reasoning above.
 
-`s13 end` asked for three people: the unnamed man **unclothed** with Character A, and
+`s13 end` asked for three people: the unnamed man **in his own set wardrobe state** with Character A, and
 Character B seated in a corner chair in a white polo and blue jeans. Under v1.50
 exactly one portrait was sent — Character A's, as the first-named. What came back:
 
@@ -186,7 +186,7 @@ conditioned on a picture whose population contradicts its prompt.*
 
 ### What was done about it (v1.51)
 
-`conditionEndOnStart()` in [lib/services/media-service.ts](../lib/services/media-service.ts):
+`conditionEndOnStart()` in [lib/services/media-service.ts](../../lib/services/media-service.ts):
 where no clip will carry an arrival, an end frame that states **more** people than
 its start frame is no longer conditioned on that start frame. It renders from its
 own description instead, the way `s3 start` did. Logged as
@@ -208,7 +208,7 @@ outfits the attributes can still cross. **This is the problem worth solving
 properly**, and §3 is the most promising route to it.
 
 A second observation worth chasing: the unnamed man's `Wardrobe continuity — the
-muscular Black man: <unclothed>` clause is the very **last** text in the prompt, the
+muscular Black man: <wardrobe state>` clause is the very **last** text in the prompt, the
 position normally described as strongest, and he still rendered in a polo. So
 "last is strongest" is not reliable when the attribute has no anchor. Position is
 not the lever; binding is.
@@ -236,7 +236,7 @@ The full stored end-frame prompt is 2183 characters. Where that text goes:
 | Appended `Character B:` block | 544 |
 | Appended `Character A:` block | **966** |
 | Unnamed man, in the scene description | 183 |
-| Unnamed man, appended (`the muscular Black man: <unclothed>`) | 50 |
+| Unnamed man, appended (`the muscular Black man: <wardrobe state>`) | 50 |
 
 **Character A is described at four times the length of the man the shot is about.**
 Two-thirds of the prompt is an appended cast sheet describing two people in
@@ -270,7 +270,7 @@ project, and is a strong candidate for why the man kept returning too light or
 replaced altogether.
 
 `withoutCharacterScopedTerms()` in
-[lib/agents/negative-prompt.ts](../lib/agents/negative-prompt.ts) now drops a term
+[lib/agents/negative-prompt.ts](../../lib/agents/negative-prompt.ts) now drops a term
 matching `<trait> for <CastName>` unless the frame states exactly one person, in
 which case the scope is redundant and the trait is kept. Applied at render time,
 so stored prompts need no repair. For `s13 end` this removes five terms including
@@ -326,7 +326,7 @@ The original is preserved in `project-backup-3ce84bc0-pre-testA.json`.
 **If this renders correctly, the prompt builder is the whole problem** and the
 fix is to compose prompts this way rather than appending a cast sheet. If it
 fails, the remaining explanation is that the model cannot compose three people in
-an entangled close-contact pose at all, and the answer is compositional — keep the
+a tightly framed group pose at all, and the answer is compositional — keep the
 third person out of these frames.
 
 ---
@@ -387,7 +387,7 @@ found no meaningful difference, and this document recommended leaving them off.
 A later full run on `krea2_turbo_edit` **with** identity references produced the
 best output of the whole investigation: three distinct people, correct clothing
 on each, the third person present in the background, and clean anatomy on an
-entangled two-person pose that had been failing for everything else.
+complex two-person pose that had been failing for everything else.
 
 Why the first comparison saw nothing is worth keeping in mind. It ran on
 `flux2_klein_9b` with v1.50's one-portrait cap in force, so exactly one
@@ -465,8 +465,8 @@ spend time re-deriving them.
 | 1.51 | A person joining a shot mid-scene replaced by a duplicate | The end frame is conditioned on its own start frame, whose population contradicts it. 1.48's failure at the within-scene join. **Did not fix `s13 end`** — see §2b. |
 | 1.52 | Character-scoped negative terms suppressing a trait globally | `dark skin for <character>` in a scene led by a black man. A negative prompt has no addressee. |
 | 1.53 | The appended cast sheet crowding out the shot | Full stored descriptions plus a detached `Wearing exactly:`. Trimmed to a budget, wardrobe bound into the same clause. **This was the cause** — see §2d. |
-| 2.18 | A prompt stating an unclothed state *"with dark slacks and a white shirt"* | Two separate faults. The garment vocabulary the removal pass matched on was incomplete (no `slacks`, `chinos`, `blazer`, `sweater`, `hoodie`, `cardigan`, `tights` and others), and it only recognised the `wearing <garment>` form — a model that writes `<unclothed> with <garment>` produced a contradiction no pass was looking for. Both forms are now stripped, against a wider vocabulary. |
-| 2.18 | The scene guard removing clothing from people who were only in the room | Its sentence asserted an unclothed state for *every participant* — and "participant" is not a distinction an image model draws. It now applies that state only to those taking part in the scene and says anyone else in frame keeps the clothing described. |
+| 2.18 | A prompt contradicting its own wardrobe state *"with dark slacks and a white shirt"* | Two separate faults. The garment vocabulary the removal pass matched on was incomplete (no `slacks`, `chinos`, `blazer`, `sweater`, `hoodie`, `cardigan`, `tights` and others), and it only recognised the `wearing <garment>` form — a model that writes `<wardrobe state> with <garment>` produced a contradiction no pass was looking for. Both forms are now stripped, against a wider vocabulary. |
+| 2.18 | The scene guard changing the wardrobe of people who were only in the room | Its sentence asserted one wardrobe state for *every participant* — and "participant" is not a distinction an image model draws. It now applies that state only to those taking part in the scene and says anyone else in frame keeps the clothing described. |
 | — | A hand-edited project file invisible to the running app | The repository hydrated once per process and never re-read, so an external correction stayed unseen until a restart and was overwritten by the next save. |
 
 **The recurring shape:** the same "who is in this shot" question was answered from
@@ -482,9 +482,9 @@ frame adds). Any new code path that passes an image alongside a prompt should be
 checked against this before anything else.
 
 **A standing caution on the garment-removal pass.** It is tempting to widen it to a
-bare `in <garment>`, which would catch an unclothed state followed by `in <garment>`. Do not. The same
-pattern matches *"the waiter in a black jacket"* — a bystander who is supposed to
-be dressed — and the pass cannot tell them apart, because the contradiction it
+bare `in <garment>`, which would catch a wardrobe state followed by `in <garment>`. Do not. The same
+pattern matches *"the waiter in a black jacket"* — a bystander whose jacket is
+supposed to stay — and the pass cannot tell them apart, because the contradiction it
 is looking for is a property of a sentence and `in` is not scoped to a person.
 Widening it trades a rare visible fault for a common invisible one. There is a
 test pinning this; if it starts failing, the fix is the test, not the rule.
@@ -519,7 +519,7 @@ An 18-scene run was then repeated on `flux2_klein_9b` against the existing Krea
 set: same build, references on in both, same pinned seeds, same prompts. Only the
 model differed. Two things separate them on this material.
 
-**Anatomy on entangled poses.** Klein distorted a close-contact two-shot badly — an
+**Anatomy on complex poses.** Klein distorted a tight two-shot badly — an
 elongated ribcage, wrong proportions, a stray limb at the frame edge. Krea's
 version of the same seed is coherent.
 
@@ -530,7 +530,7 @@ and the third person leaning in close to the foreground. Krea placed both as des
 Identity and wardrobe were correct on **both**, which is the part the prompt fix
 owns rather than the model.
 
-**Conclusion, scoped:** for this project — mature-rated, multi-person, close-contact
+**Conclusion, scoped:** for this project — multi-person, tightly framed
 staging — `krea2_turbo_edit` is the better choice, and its name is a fair
 description of what it is good at. That is one project and one kind of content;
 a chase sequence or a crowd scene has not been tested and might well go the other
@@ -541,7 +541,7 @@ Of 97 image models on the server, **22 are installed**. The reference-capable
 non-edit options are `flux2_klein_9b` (8 default steps) and `flux2_klein_base_9b`
 (30). `flux2_dev` (Flux 2 Dev 32B) qualifies but is **not downloaded**.
 
-**Trap:** `ACCELERATOR_PATTERNS` in [lib/wangp/steps.ts](../lib/wangp/steps.ts)
+**Trap:** `ACCELERATOR_PATTERNS` in [lib/wangp/steps.ts](../../lib/wangp/steps.ts)
 recognises `turbo`, `distill`, `schnell` and so on, but **not `klein`**. So
 `flux2_klein_9b`, whose own default is 8 steps, gets forced up to the 30-step
 floor — four times the render time and over-cooked output. Adding `klein` to that
@@ -566,7 +566,7 @@ override outranks the floor.
 **Known bad:**
 
 - Any frame carrying two photographs, before 1.50.
-- Anatomy in close-contact two-person compositions is unreliable (extra limbs). This
+- Anatomy in tightly framed two-person compositions is unreliable (extra limbs). This
   is model quality, not app logic, and is out of scope for the above.
 
 ---
@@ -590,7 +590,7 @@ immediately.
 
 To recompute what a frame *would* be sent without rendering, load the project
 record and call `rebuiltPrompts()` from
-[lib/agents/cast-sheet.ts](../lib/agents/cast-sheet.ts) together with
+[lib/agents/cast-sheet.ts](../../lib/agents/cast-sheet.ts) together with
 `wardrobeTimeline()`. That is how §2's table was produced.
 
 Do not run `npm run build` while a generation is in progress — the production
@@ -617,7 +617,7 @@ characters. What remains:
    appended. Test A — the version that worked first time — had one compact
    description per person written inline and **no names at all**. Reaching that
    shape means rewriting `castSystemDirective` in
-   [lib/agents/cast.ts](../lib/agents/cast.ts) and dropping the appended sheet,
+   [lib/agents/cast.ts](../../lib/agents/cast.ts) and dropping the appended sheet,
    and it only affects newly generated storyboards.
 3. **Re-test v1.50's one-portrait cap** and remove it if the prompt fix makes it
    redundant. It was introduced on a rule §2a disproved.

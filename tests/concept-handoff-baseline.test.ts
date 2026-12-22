@@ -19,7 +19,8 @@ import {
 } from "@/tests/fixtures/concept-drift-bmw";
 
 /**
- * Phase 0 baseline for docs/storyforge assessment.md, finding F01 (and F04).
+ * Phase 0 baseline for docs/enhancement-assessment/storyforge assessment.md,
+ * finding F01 (and F04).
  *
  * A characterization, not a specification: every assertion here pins what the
  * pipeline does today, so the loss is on record before anything changes it.

@@ -13,8 +13,8 @@ disagree with the assessment's priorities, and the order I would fix things in.
 | # | Claim | Verdict | Evidence |
 |---|---|---|---|
 | P0-1a | Legacy deterministic builder writes camera language into still prompts | **Confirmed** | `mock-agents.ts` `buildImagePrompts` emits `Opening framing of the shot; <cameraMovement> begins from here.` and `Closing framing after <cameraMovement>, …` |
-| P0-1b | `motion_in_still` never runs on non-explicit projects | **Confirmed** | `prompt-gate.ts` `gateImagePrompt` returns at `if (!ctx.explicit) return codes;` and again at `if (!depictsSexAct(ctx.scene)) return codes;` — both before the motion check |
-| P0-1c | Motion vocabulary is narrow | **Confirmed** | `MOTION_IN_STILL` covers rhythm/tempo/repeatedly/continuous/back-and-forth/in-and-out/each thrust. It does not cover camera travel, duration, or sequenced verbs |
+| P0-1b | `motion_in_still` never runs on projects that are not mature-rated | **Confirmed** | `prompt-gate.ts` `gateImagePrompt` returns early on the project's content rating, and again on the scene's content type — both before the motion check |
+| P0-1c | Motion vocabulary is narrow | **Confirmed** | `MOTION_IN_STILL` covers only rhythm, tempo and repetition words. It does not cover camera travel, duration, or sequenced verbs |
 | P0-1d | `MEDIA_PROMPT_COMPOSER_V2` off by default, so the better path is dormant | **Confirmed** | `config.ts` → `bool(process.env.MEDIA_PROMPT_COMPOSER_V2, false)` |
 | P0-2 | No durable requirement/intent contract | **Confirmed as fact** | `createProjectSchema` + `creativeBriefSchema` carry prose and a `constraints: string[]`. Nothing distinguishes user fact, AI assumption, hard requirement, prohibition, or exact copy |
 | P0-3a | Director-path Story Plan ignores the selected variant | **Confirmed** | `project-service.ts` `withStoryPlan()` sets `ctx.selectedVariant` but never merges it into `ctx.brief`; `storyArchitectAgent` sends only `{ project, brief }`. The orchestrator's merge at `orchestrator.ts` L47–63 is not reused |
@@ -45,7 +45,7 @@ The findings are right; the ordering is not what I would choose.
    fixes the symptom that prompted the review.** The keyframe inconsistency being
    reported is explained almost entirely by P0-1a/1b/1c — camera language written
    into stills by the builder, and a stillness check that is switched off for
-   every non-explicit project. Those are hours of work, not weeks.
+   every project that is not mature-rated. Those are hours of work, not weeks.
 
 2. **The variant bugs (P0-3a/3b/3c) are the highest ROI in the document and are
    not framed that way.** They are three small, concrete defects with large silent
@@ -78,7 +78,7 @@ The findings are right; the ordering is not what I would choose.
 ### Stage 1 — Stop the leaks (targets the reported symptom) — **done, v1.81**
 
 - [x] **1.1 Make the stillness check universal.** The motion test now runs before
-      the `!ctx.explicit` and `depictsSexAct` returns in `gateImagePrompt`.
+      the content-rating and content-type returns in `gateImagePrompt`.
 
 - [x] **1.2 Split the motion vocabulary by confidence.** Three hard-fail groups in
       `prompt-gate.ts`: `CAMERA_TRAVEL_IN_STILL`, `DURATION_IN_STILL` (digits and

@@ -34,11 +34,11 @@ A reference image is never seen by a planning agent. It is converted once into a
 structured written artefact, and everything downstream reads that text. This is
 deliberate and well-reasoned — attaching images to a call switches the provider
 to `OPENAI_VISION_MODEL`, so confining vision to one call confines that
-substitution to one call. See [concept-reader.ts](../lib/agents/concept-reader.ts).
+substitution to one call. See [concept-reader.ts](../../lib/agents/concept-reader.ts).
 
 ### What the reading contains
 
-`conceptVisualsSchema` in [agents.ts](../lib/schemas/agents.ts):
+`conceptVisualsSchema` in [agents.ts](../../lib/schemas/agents.ts):
 
 | Field | Content |
 |---|---|
@@ -67,10 +67,10 @@ Confirmed by tracing `conceptVisualsPayload` / `conceptVisualsDirective`:
 
 | Agent | Receives reference reading? | What it decides |
 |---|---|---|
-| Intake Agent → creative brief | **Yes** — [intake-agent.ts](../lib/agents/intake-agent.ts) | Logline, synopsis, narrative arc, visual style |
-| World Builder | **Yes** — [canvas-agents.ts](../lib/agents/canvas-agents.ts) | World bible |
-| Art Director | **Yes** — [canvas-agents.ts](../lib/agents/canvas-agents.ts) | Art direction plan |
-| Visual Bible | **Yes** — [visual-bible-agent.ts](../lib/agents/visual-bible-agent.ts) | Locked visual description |
+| Intake Agent → creative brief | **Yes** — [intake-agent.ts](../../lib/agents/intake-agent.ts) | Logline, synopsis, narrative arc, visual style |
+| World Builder | **Yes** — [canvas-agents.ts](../../lib/agents/canvas-agents.ts) | World bible |
+| Art Director | **Yes** — [canvas-agents.ts](../../lib/agents/canvas-agents.ts) | Art direction plan |
+| Visual Bible | **Yes** — [visual-bible-agent.ts](../../lib/agents/visual-bible-agent.ts) | Locked visual description |
 | **Concept Explorer (variants)** | **No** | **The story directions you choose between** |
 | **Story Architect** | **No** | **Logline, beats, emotional progression** |
 | Director | No | Shot intent |
@@ -78,7 +78,7 @@ Confirmed by tracing `conceptVisualsPayload` / `conceptVisualsDirective`:
 | Scene prompt agents | No (indirectly, via Visual Bible) | Per-shot prompts |
 
 The Story Architect's payload is literally `{ project: ctx.project, brief: ctx.brief }`
-— [story-architect-agent.ts](../lib/agents/story-architect-agent.ts). It never sees
+— [story-architect-agent.ts](../../lib/agents/story-architect-agent.ts). It never sees
 `conceptVisuals`.
 
 ### How strong is the influence, where it exists?
@@ -94,7 +94,7 @@ So the reading only fills silence. It cannot override anything you typed.
 ### The comparison behaviour you spotted
 
 This is `contradictions`, and it is stronger than annotation. From
-[concept-visuals.ts](../lib/agents/concept-visuals.ts):
+[concept-visuals.ts](../../lib/agents/concept-visuals.ts):
 
 > A payload carrying `wardrobe: ["black silk robe"]` alongside a note saying the
 > concept disagrees hands the model both and asks it to arbitrate… So a field
@@ -113,7 +113,7 @@ uploading an inspiring picture expects.
 
 ### When the reading runs
 
-`withConceptVisuals` in [project-service.ts](../lib/services/project-service.ts)
+`withConceptVisuals` in [project-service.ts](../../lib/services/project-service.ts)
 re-reads automatically whenever the set of reference files differs from
 `conceptVisuals.sources`. It is wired into:
 
@@ -127,7 +127,7 @@ Notably **not** `generateVariants`. Currency is decided by filenames rather than
 timestamps, which is a genuinely good design — adding or removing an image
 invalidates the reading exactly when it should, with no clocks involved.
 
-> **Documentation defect.** [architecture.md](architecture.md) names this
+> **Documentation defect.** [architecture.md](../architecture.md) names this
 > function `resolveConceptVisuals`. No such symbol exists. The behaviour is
 > real; only the name is wrong.
 
@@ -139,12 +139,12 @@ invalidates the reading exactly when it should, with no clocks involved.
 
 Three independent blocks:
 
-**The concept is mandatory.** `conceptField` in [intake.ts](../lib/schemas/intake.ts)
+**The concept is mandatory.** `conceptField` in [intake.ts](../../lib/schemas/intake.ts)
 is `z.string().min(1, "concept is required")`. A project cannot be created
 without typed text.
 
 **Images arrive after the project exists.** From
-[new-project-form.tsx](../components/intake/new-project-form.tsx):
+[new-project-form.tsx](../../components/intake/new-project-form.tsx):
 
 > `references` are uploaded after the project exists — the upload route is keyed
 > to a project id.
@@ -156,7 +156,7 @@ the image can be stored.
 **"Expand with AI" is blind to images.** `enhanceConceptSchema` accepts
 `concept`, `requestedDurationSeconds`, `style`, `tone`, `audience`,
 `creativeMode`. There is no image field, and
-[concept-enhancer.ts](../lib/agents/concept-enhancer.ts) never loads one. The one
+[concept-enhancer.ts](../../lib/agents/concept-enhancer.ts) never loads one. The one
 feature in the app whose explicit job is *developing your idea into a fuller
 one* cannot see the pictures of the idea.
 
@@ -244,7 +244,7 @@ classification is too aggressive.
 ### R6 — Fix the architecture doc *(trivial)*
 
 `resolveConceptVisuals` → `withConceptVisuals` in
-[architecture.md](architecture.md).
+[architecture.md](../architecture.md).
 
 ---
 

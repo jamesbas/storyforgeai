@@ -5,7 +5,7 @@
 > shorter visual-prose ceilings, at most six short LTX sentences and three
 > connected beats, and accepted keyframe prompts as endpoint context. Fallback
 > clips no longer append full look and planning blocks. See
-> [Prompt crafting](../README.md#prompt-crafting) for the current contract.
+> [Prompt crafting](../../README.md#prompt-crafting) for the current contract.
 
 > **Partly superseded, 2026-08-14.** LTX has since folded its prompting guidance
 > into one document covering 2.5
@@ -47,7 +47,7 @@ agree with each other.
 
 ### Path A — deterministic v1 (`MEDIA_PROMPT_COMPOSER_V2=false`, the current default)
 
-[lib/agents/mock-agents.ts](../lib/agents/mock-agents.ts) `buildVideoPrompts`
+[lib/agents/mock-agents.ts](../../lib/agents/mock-agents.ts) `buildVideoPrompts`
 concatenates, in this order:
 
 ```
@@ -71,9 +71,9 @@ identity, wardrobe, location, and lighting throughout. cinematic style, moody mo
 
 ### Path B — deterministic v2 (`MEDIA_PROMPT_COMPOSER_V2=true`, SPEC-003, flag off)
 
-[lib/agents/media-prompt-builder.ts](../lib/agents/media-prompt-builder.ts)
+[lib/agents/media-prompt-builder.ts](../../lib/agents/media-prompt-builder.ts)
 `buildMediaPromptSpec` turns the scene card into a `MediaPromptSpec`;
-[lib/agents/media-prompt-renderers.ts](../lib/agents/media-prompt-renderers.ts)
+[lib/agents/media-prompt-renderers.ts](../../lib/agents/media-prompt-renderers.ts)
 `renderVideoPrompt` has a real `case "ltx"` branch: dominant motion → secondary
 motion → camera → end state → ambience → dialogue → narration → continuity, one
 flowing paragraph, trimmed to `wordBudget("ltx", "video", seconds)` =
@@ -90,11 +90,11 @@ moody mood.
 
 ### Path C — LLM (Video Prompt Agent)
 
-[lib/agents/prompt-agents.ts](../lib/agents/prompt-agents.ts) composes the system
+[lib/agents/prompt-agents.ts](../../lib/agents/prompt-agents.ts) composes the system
 prompt as `videoPromptSystem(segmentSeconds)` +
 `explicitnessDirective` + `videoPromptDirective(family, {segmentSeconds, nativeAudio})`
 + `castSystemDirective` + `precedenceDirective`. The LTX branch of
-[lib/agents/model-directives.ts](../lib/agents/model-directives.ts) is the only
+[lib/agents/model-directives.ts](../../lib/agents/model-directives.ts) is the only
 place in the app that carries LTX-specific guidance today, and it is decent: one
 flowing present-tense paragraph, 4–8 sentences, behaviour instead of emotion
 labels, camera stated relative to subject, no readable text, audio described,
@@ -199,9 +199,9 @@ still produce poor adherence."* Documented values:
 | `stg_scale` | Spatio-temporal guidance — frame-to-frame consistency. The lever for identity drift | 0.5–1.5 | — |
 | `rescale_scale` | Counteracts over-saturation at high CFG | — | 0.7 |
 
-`buildSettingsManifest` in [lib/wangp/settings.ts](../lib/wangp/settings.ts)
+`buildSettingsManifest` in [lib/wangp/settings.ts](../../lib/wangp/settings.ts)
 never writes `guidance_scale` (the alias map in
-[lib/wangp/mcp/aliases.ts](../lib/wangp/mcp/aliases.ts) knows the field exists
+[lib/wangp/mcp/aliases.ts](../../lib/wangp/mcp/aliases.ts) knows the field exists
 and maps `guidance_scale` ↔ `cfg_scale`, but nothing sets it). It is therefore
 inherited from `schema.defaultSettings`, which this repo has already established
 is **saved WanGP UI state, not a model property** — the same root cause as the
@@ -322,7 +322,7 @@ retires the dead `resolutionPreset` field.
 
 **R6 — Give `imagePromptDirective` an `ltx` case.** LTX-2 renders stills as well
 as clips (`mainOutput` reports `image` in still mode — see
-[lib/wangp/model-router.ts](../lib/wangp/model-router.ts)), so a project pinned
+[lib/wangp/model-router.ts](../../lib/wangp/model-router.ts)), so a project pinned
 to LTX for keyframes currently gets an empty image directive. It should ask for
 texture and material at two scales and for spatial blocking (R7).
 
@@ -357,7 +357,7 @@ about words.
 **R12 — Scale the motion budget with duration (decided, see §2.1).** Concretely:
 
 - Add `SECONDS_PER_ACTION_BEAT = 3` to
-  [lib/agents/media-prompt-spec.ts](../lib/agents/media-prompt-spec.ts) beside
+  [lib/agents/media-prompt-spec.ts](../../lib/agents/media-prompt-spec.ts) beside
   `WORDS_PER_SECOND`, and `additionalBeats: string[]` to `MediaPromptSpec`.
 - `splitMotion(actionDescription, seconds)` keeps returning `dominant` and
   `secondary` — so Wan and the generic renderer are untouched **by
@@ -397,7 +397,7 @@ regress lip sync**, so it should land last and behind the flag.
 
 **R14 — Manage the LTX guidance parameters instead of inheriting them.** Mirror
 `resolveSteps` with a `resolveGuidance(schema, project, family)` in
-[lib/wangp/steps.ts](../lib/wangp/steps.ts) or a sibling module:
+[lib/wangp/steps.ts](../../lib/wangp/steps.ts) or a sibling module:
 
 - Discover first: `npm run wangp:schema ltx2_22B guidance|cfg|stg|rescale` to
   find which of the three WanGP actually declares. **Nothing should be written
@@ -448,18 +448,18 @@ Qwen, FLUX or Krea output; any change to the WanGP transport or the scene queue.
 
 | # | Slice | Files | Flag |
 |---|---|---|---|
-| 1 | LTX profile resolver `ltxProfileOf`, `hasNativeAudio` folded in | [lib/wangp/family.ts](../lib/wangp/family.ts), [lib/agents/model-directives.ts](../lib/agents/model-directives.ts) | none |
-| 2 | Remove doubled continuity / intent / shot plan from the v2 deterministic path | [lib/agents/mock-agents.ts](../lib/agents/mock-agents.ts), [lib/agents/media-prompt-builder.ts](../lib/agents/media-prompt-builder.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
-| 3 | Family-aware look suffix (R1) | [lib/agents/look.ts](../lib/agents/look.ts), call sites in [prompt-agents.ts](../lib/agents/prompt-agents.ts), [mock-agents.ts](../lib/agents/mock-agents.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
-| 4 | Ambience + Foley + delivery/volume cues (R2) | [lib/agents/media-prompt-builder.ts](../lib/agents/media-prompt-builder.ts), [media-prompt-renderers.ts](../lib/agents/media-prompt-renderers.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
-| 5 | LTX negative terms (R3) | [lib/agents/mock-agents.ts](../lib/agents/mock-agents.ts), [negative-prompt.ts](../lib/agents/negative-prompt.ts) | none |
-| 6 | LTX image directive + spatial blocking (R6, R7) | [lib/agents/model-directives.ts](../lib/agents/model-directives.ts), [prompt-agents.ts](../lib/agents/prompt-agents.ts) | none |
-| 7 | `project.aspect` end to end (R5) | [lib/schemas/project.ts](../lib/schemas/project.ts), [lib/services/wangp-service.ts](../lib/services/wangp-service.ts), [components/settings/project-settings.tsx](../components/settings/project-settings.tsx) | none |
-| 8 | Preview fixture with plans (R10), `WORDS_PER_SECOND` unification (R9) | [scripts/prompt-preview.ts](../scripts/prompt-preview.ts), [lib/agents/media-prompt-spec.ts](../lib/agents/media-prompt-spec.ts) | none |
-| 9 | 200-word LTX cap (R11) + duration-scaled motion budget (R12) | [lib/agents/media-prompt-spec.ts](../lib/agents/media-prompt-spec.ts), [media-prompt-builder.ts](../lib/agents/media-prompt-builder.ts), [model-directives.ts](../lib/agents/model-directives.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
-| 10 | `resolveGuidance` — cfg/stg/rescale, accelerator-aware (R14) | [lib/wangp/steps.ts](../lib/wangp/steps.ts) or sibling, [settings.ts](../lib/wangp/settings.ts), [components/settings/project-settings.tsx](../components/settings/project-settings.tsx) | none |
-| 11 | Camera-LoRA mapping (R15) | [lib/lora/](../lib/lora), [lib/agents/media-prompt-builder.ts](../lib/agents/media-prompt-builder.ts) | none |
-| 12 | Chronological beat ordering (R13) | [lib/agents/media-prompt-spec.ts](../lib/agents/media-prompt-spec.ts), [media-prompt-renderers.ts](../lib/agents/media-prompt-renderers.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
+| 1 | LTX profile resolver `ltxProfileOf`, `hasNativeAudio` folded in | [lib/wangp/family.ts](../../lib/wangp/family.ts), [lib/agents/model-directives.ts](../../lib/agents/model-directives.ts) | none |
+| 2 | Remove doubled continuity / intent / shot plan from the v2 deterministic path | [lib/agents/mock-agents.ts](../../lib/agents/mock-agents.ts), [lib/agents/media-prompt-builder.ts](../../lib/agents/media-prompt-builder.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
+| 3 | Family-aware look suffix (R1) | [lib/agents/look.ts](../../lib/agents/look.ts), call sites in [prompt-agents.ts](../../lib/agents/prompt-agents.ts), [mock-agents.ts](../../lib/agents/mock-agents.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
+| 4 | Ambience + Foley + delivery/volume cues (R2) | [lib/agents/media-prompt-builder.ts](../../lib/agents/media-prompt-builder.ts), [media-prompt-renderers.ts](../../lib/agents/media-prompt-renderers.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
+| 5 | LTX negative terms (R3) | [lib/agents/mock-agents.ts](../../lib/agents/mock-agents.ts), [negative-prompt.ts](../../lib/agents/negative-prompt.ts) | none |
+| 6 | LTX image directive + spatial blocking (R6, R7) | [lib/agents/model-directives.ts](../../lib/agents/model-directives.ts), [prompt-agents.ts](../../lib/agents/prompt-agents.ts) | none |
+| 7 | `project.aspect` end to end (R5) | [lib/schemas/project.ts](../../lib/schemas/project.ts), [lib/services/wangp-service.ts](../../lib/services/wangp-service.ts), [components/settings/project-settings.tsx](../../components/settings/project-settings.tsx) | none |
+| 8 | Preview fixture with plans (R10), `WORDS_PER_SECOND` unification (R9) | [scripts/prompt-preview.ts](../../scripts/prompt-preview.ts), [lib/agents/media-prompt-spec.ts](../../lib/agents/media-prompt-spec.ts) | none |
+| 9 | 200-word LTX cap (R11) + duration-scaled motion budget (R12) | [lib/agents/media-prompt-spec.ts](../../lib/agents/media-prompt-spec.ts), [media-prompt-builder.ts](../../lib/agents/media-prompt-builder.ts), [model-directives.ts](../../lib/agents/model-directives.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
+| 10 | `resolveGuidance` — cfg/stg/rescale, accelerator-aware (R14) | [lib/wangp/steps.ts](../../lib/wangp/steps.ts) or sibling, [settings.ts](../../lib/wangp/settings.ts), [components/settings/project-settings.tsx](../../components/settings/project-settings.tsx) | none |
+| 11 | Camera-LoRA mapping (R15) | [lib/lora/](../../lib/lora), [lib/agents/media-prompt-builder.ts](../../lib/agents/media-prompt-builder.ts) | none |
+| 12 | Chronological beat ordering (R13) | [lib/agents/media-prompt-spec.ts](../../lib/agents/media-prompt-spec.ts), [media-prompt-renderers.ts](../../lib/agents/media-prompt-renderers.ts) | `MEDIA_PROMPT_COMPOSER_V2` |
 
 Slices 1–6 and 9 are prompt-text changes and are covered by the existing flag.
 Slice 7 changes a stored schema and needs `sceneIdRemapper`-style attention only
@@ -503,19 +503,19 @@ flag-independent slices. Slice 12 is the riskiest and goes last.
 
 ### Tests
 
-- Extend [tests/prompt-best-practices.test.ts](../tests/prompt-best-practices.test.ts)
+- Extend [tests/prompt-best-practices.test.ts](../../tests/prompt-best-practices.test.ts)
   with an LTX block asserting FR-1…FR-4, FR-9 and FR-10. FR-9 needs a sweep over
   5/10/15/20s with and without a long dialogue exchange, because the trim
   deliberately protects quoted sentences and the cap is therefore soft.
 - New `tests/ltx-profile.test.ts` for FR-6, including `ltx2_22B`,
   `ltx_video`, and a metadata-declared `ltx2`.
-- Extend [tests/steps.test.ts](../tests/steps.test.ts) or a sibling for FR-11,
+- Extend [tests/steps.test.ts](../../tests/steps.test.ts) or a sibling for FR-11,
   reusing its existing distilled-checkpoint fixture — the guidance trap is the
   same trap the steps tests were written for.
 - FR-10a is the cheap insurance on R12: render one fixture through every family
   before and after and assert equality for the four that are out of scope.
 - `splitMotion` is exercised by
-  [tests/media-prompt-renderers.test.ts](../tests/media-prompt-renderers.test.ts)
+  [tests/media-prompt-renderers.test.ts](../../tests/media-prompt-renderers.test.ts)
   with a three-sentence fixture ("She seats the gear. The scarf whips left. A
   clock chimes."), which currently asserts the third sentence is **dropped**.
   Under R12 that is only true below 9s, so the existing case needs a duration

@@ -20,16 +20,16 @@ generation — so a project can mix them freely.
 | **Image** | Feasible, real work | **Large** (~2–3 weeks) | The whole manifest pipeline is built on WanGP schema discovery and local filesystem paths. A cloud adapter must synthesise a schema and move bytes in both directions. |
 | **Video** | Feasible, hardest | **Large** (~2–3 weeks, overlapping image) | Everything in the image row, plus long-running async jobs, audio-bearing output, start/end-frame conditioning that most cloud APIs do not offer, and per-clip costs measured in dollars. |
 
-The single biggest risk is **not technical** — see §5. It is that this application has
-first-class support for explicit adult content, and every mainstream cloud provider
-forbids it.
+The single biggest risk is **not technical** — see §5. It is that this application
+supports projects for every audience rating, including mature ones, and mainstream cloud
+providers do not accept mature-rated content.
 
 ### The one-line architectural answer
 
 The codebase has an unusually clean seam for this. `WangpClient`
-([lib/wangp/client.ts](./lib/wangp/client.ts)) is an interface with exactly two
+([lib/wangp/client.ts](../../lib/wangp/client.ts)) is an interface with exactly two
 implementations, selected by a single factory
-([lib/wangp/factory.ts](./lib/wangp/factory.ts#L13)), and `getWangpClient()` is called
+([lib/wangp/factory.ts](../../lib/wangp/factory.ts#L13)), and `getWangpClient()` is called
 in only **four** files. Implementing cloud backends *as additional `WangpClient`
 implementations* — rather than as a parallel pipeline — is what keeps this project
 from becoming a rewrite.
@@ -57,7 +57,7 @@ design below assumes them.
 ### 3.1 The LLM path is already provider-agnostic
 
 `getPlanningProvider()`
-([lib/agents/llm/provider.ts:468](./lib/agents/llm/provider.ts#L468)) returns a provider
+([lib/agents/llm/provider.ts:468](../../lib/agents/llm/provider.ts#L468)) returns a provider
 when two conditions hold:
 
 - `config.flags.aiPlanning` is true (`AI_PLANNING_ENABLED`), and
@@ -72,16 +72,16 @@ What exists and helps:
 
 - **Provenance already records the provider.** `ProviderResult<T>` carries
   `provider`, `model` and `format`
-  ([lib/agents/llm/provider.ts:13](./lib/agents/llm/provider.ts#L13)), and
+  ([lib/agents/llm/provider.ts:13](../../lib/agents/llm/provider.ts#L13)), and
   `executeArtifact()` writes all three onto the artifact
-  ([lib/agents/provenance.ts:76](./lib/agents/provenance.ts#L76)). An artifact can
+  ([lib/agents/provenance.ts:76](../../lib/agents/provenance.ts#L76)). An artifact can
   already say which cloud model produced it, with no schema change.
 - **A response-format negotiation ladder** (`json_schema` → `json_object` → `text`)
   already exists to cope with servers of differing capability
-  ([lib/agents/llm/provider.ts:176](./lib/agents/llm/provider.ts#L176)). Cloud APIs sit
+  ([lib/agents/llm/provider.ts:176](../../lib/agents/llm/provider.ts#L176)). Cloud APIs sit
   at the *capable* end of that ladder, so this is a problem that solves itself.
 - **Centralised system-prompt injection** via `resolveSystemPrompt()`
-  ([lib/agents/llm/system-prompt.ts](./lib/agents/llm/system-prompt.ts)) with three
+  ([lib/agents/llm/system-prompt.ts](../../lib/agents/llm/system-prompt.ts)) with three
   scopes: `agenticCanvas`, `storyboard`, `renderPrompts`.
 
 What exists and hurts:
@@ -93,7 +93,7 @@ What exists and hurts:
   generation" is not expressible today.
 - **Local-only assumptions baked in:**
   - `enqueuePlanning()` serialises *all* planning calls when a base URL is set
-    ([lib/agents/llm/provider.ts:452](./lib/agents/llm/provider.ts#L452)), because a
+    ([lib/agents/llm/provider.ts:452](../../lib/agents/llm/provider.ts#L452)), because a
     local server handles one request at a time. Against a cloud API this is pure
     latency — an agentic canvas run that could fan out runs strictly sequentially.
   - `apiKey: config.openai.apiKey || "local"` — a placeholder key for local servers
@@ -104,14 +104,14 @@ What exists and hurts:
 - **LM Studio VRAM lifecycle.** `llm-runtime-service.ts` shells out to the `lms` CLI to
   load/unload the planning model so the LLM and the diffusion model do not fight over
   the GPU, and `LLM_UNLOAD_BEFORE_BATCH` evicts it before a batch run. `config.llmRuntime.enabled`
-  is already gated on `OPENAI_BASE_URL` being set ([lib/config.ts:193](./lib/config.ts#L193)),
+  is already gated on `OPENAI_BASE_URL` being set ([lib/config.ts:193](../../lib/config.ts#L193)),
   so it half-disables itself for cloud — but the logic needs to become explicitly
   backend-aware, and there is a genuine **win** here: with a cloud LLM there is no VRAM
   contention at all, so the unload/reload dance disappears and batch runs get faster.
 
 ### 3.2 The media path is deeply WanGP-shaped
 
-`WangpClient` ([lib/wangp/client.ts](./lib/wangp/client.ts)) is small and clean:
+`WangpClient` ([lib/wangp/client.ts](../../lib/wangp/client.ts)) is small and clean:
 
 ```ts
 listModels(mainOutput?: "image" | "video" | "audio"): Promise<WangpModel[]>;
@@ -123,18 +123,18 @@ health(): Promise<boolean>;
 ```
 
 But what sits *above* it assumes WanGP's semantics throughout. `buildVideoManifest()`
-([lib/services/wangp-service.ts:483](./lib/services/wangp-service.ts#L483)) and
-`buildImageManifest()` ([lib/services/wangp-service.ts:825](./lib/services/wangp-service.ts#L825))
+([lib/services/wangp-service.ts:483](../../lib/services/wangp-service.ts#L483)) and
+`buildImageManifest()` ([lib/services/wangp-service.ts:825](../../lib/services/wangp-service.ts#L825))
 both follow the same discovery-first recipe: list models → pick one → **fetch its
 schema** → override only fields the schema declares
-(`buildSettingsManifest`, [lib/wangp/settings.ts:209](./lib/wangp/settings.ts#L209)).
+(`buildSettingsManifest`, [lib/wangp/settings.ts:209](../../lib/wangp/settings.ts#L209)).
 
 Five structural facts drive the whole design below.
 
 **Fact 1 — everything is a local filesystem path, in both directions.**
 
 Outputs: `WangpJob.generatedFiles` is `z.array(z.string())`
-([lib/schemas/wangp.ts:94](./lib/schemas/wangp.ts#L94)) and consumers index it
+([lib/schemas/wangp.ts:94](../../lib/schemas/wangp.ts#L94)) and consumers index it
 directly and treat the result as a path on disk:
 
 ```ts
@@ -143,13 +143,13 @@ const rendered = job.generatedFiles[0];          // media-service.ts:759-760
 ```
 
 Inputs are the same, and are opened *by the WanGP process itself*. From
-[lib/wangp/settings.ts:24](./lib/wangp/settings.ts#L24):
+[lib/wangp/settings.ts:24](../../lib/wangp/settings.ts#L24):
 
 > Reference images for identity conditioning (WanGP `image_refs`). **Absolute paths
 > readable by the WanGP process.** Verified against a live server: WanGP opens each
 > path and fails the job with `[Errno 2]` if it is [missing].
 
-and for `video_source` ([settings.ts:48](./lib/wangp/settings.ts#L48)): "Absolute path
+and for `video_source` ([settings.ts:48](../../lib/wangp/settings.ts#L48)): "Absolute path
 readable by the WanGP process; it is ffprobed on submission."
 
 A cloud API can do neither. It needs **uploaded bytes or a public URL** going in, and it
@@ -157,7 +157,7 @@ returns a **signed HTTPS URL** coming out. This is the single largest piece of n
 
 **Fact 2 — served media must sit inside an approved root.**
 `approvedMediaRoots()` returns `[config.dataDir, config.wangp.outputDir]`
-([lib/media/path-policy.ts:36](./lib/media/path-policy.ts#L36)), and every streaming
+([lib/media/path-policy.ts:36](../../lib/media/path-policy.ts#L36)), and every streaming
 route proves containment both lexically and through `realpath`. Downloaded cloud output
 must therefore land **inside `config.dataDir`**, or the UI will refuse to display it.
 Handled correctly, this needs no policy change at all — which is the desirable outcome,
@@ -165,22 +165,22 @@ since the policy is a security control.
 
 **Fact 3 — schema discovery has no cloud equivalent.** The following all read the WanGP
 model schema and would have nothing to read for a cloud model: allowed resolutions
-(`resolutionFor`, [wangp-service.ts:639](./lib/services/wangp-service.ts#L639)), step
-counts (`stepsFor`, [:668](./lib/services/wangp-service.ts#L668)), whether a negative
-prompt is accepted (`declaresNegativePrompt`, [:207](./lib/services/wangp-service.ts#L207)),
+(`resolutionFor`, [wangp-service.ts:639](../../lib/services/wangp-service.ts#L639)), step
+counts (`stepsFor`, [:668](../../lib/services/wangp-service.ts#L668)), whether a negative
+prompt is accepted (`declaresNegativePrompt`, [:207](../../lib/services/wangp-service.ts#L207)),
 LoRA capability, reference-image capacity (`referenceImageCapacity`,
-[model-router.ts:51](./lib/wangp/model-router.ts#L51)), and model-family routing for
+[model-router.ts:51](../../lib/wangp/model-router.ts#L51)), and model-family routing for
 H3/MiniMax, LTX-2, Flux, Qwen and Krea.
 
 **Fact 4 — a global single-job queue.** `enqueue()`
-([wangp-service.ts:727](./lib/services/wangp-service.ts#L727)) serialises every
+([wangp-service.ts:727](../../lib/services/wangp-service.ts#L727)) serialises every
 submission because "WanGP holds a single generation session". A cloud provider has no
 such limit and can render scenes in parallel — a **large latency win**, but only if the
 queue is made backend-aware rather than global.
 
 **Fact 5 — the capability schema already anticipated this.**
 `modelCapabilitySchema` has `provider: z.enum(["wangp", "external"])`
-([lib/schemas/wangp.ts:102](./lib/schemas/wangp.ts#L102)). The concept of a non-WanGP
+([lib/schemas/wangp.ts:102](../../lib/schemas/wangp.ts#L102)). The concept of a non-WanGP
 provider was designed for, even if nothing implements it.
 
 ### 3.3 There is a proven pattern for runtime-editable settings
@@ -189,16 +189,16 @@ Two features already do exactly what R-4/R-5 need, and they share one shape:
 
 | Layer | Generation defaults | System prompts |
 | --- | --- | --- |
-| Schema | [lib/schemas/generation-defaults.ts](./lib/schemas/generation-defaults.ts) | `lib/schemas/system-prompt-settings.ts` |
-| Store | [lib/db/generation-defaults-store.ts](./lib/db/generation-defaults-store.ts) | `lib/db/system-prompt-settings-store.ts` |
+| Schema | [lib/schemas/generation-defaults.ts](../../lib/schemas/generation-defaults.ts) | `lib/schemas/system-prompt-settings.ts` |
+| Store | [lib/db/generation-defaults-store.ts](../../lib/db/generation-defaults-store.ts) | `lib/db/system-prompt-settings-store.ts` |
 | Service | `lib/services/generation-defaults-service.ts` | `lib/services/system-prompt-settings-service.ts` |
 | Route | `app/api/settings/generation-defaults/route.ts` | `app/api/settings/system-prompts/route.ts` |
-| UI | [components/settings/generation-defaults.tsx](./components/settings/generation-defaults.tsx) | `components/settings/system-prompt-settings.tsx` |
+| UI | [components/settings/generation-defaults.tsx](../../components/settings/generation-defaults.tsx) | `components/settings/system-prompt-settings.tsx` |
 
 Each is a single versioned JSON file under the data directory, read through a
 never-throws `get()` that falls back to an empty record, and written under a global
 promise lock so concurrent route handlers cannot clobber each other. The settings page
-([app/settings/page.tsx](./app/settings/page.tsx)) is simply a stack of
+([app/settings/page.tsx](../../app/settings/page.tsx)) is simply a stack of
 `<CollapsibleSection>` components.
 
 **The new remote-AI settings section should be a fourth instance of this exact pattern.**
@@ -232,13 +232,13 @@ Beyond the shared adapter work in §6.4, image-specific issues:
 - **Reference images are the app's identity mechanism.** `image_refs` carries the
   character library's photographs, and `buildImageManifest` *throws* when references are
   requested but the model cannot take them
-  ([wangp-service.ts:862](./lib/services/wangp-service.ts#L862)). A cloud image model
+  ([wangp-service.ts:862](../../lib/services/wangp-service.ts#L862)). A cloud image model
   must support reference/identity input or the character library silently stops working.
   Aggregator-hosted Flux Kontext / Qwen Image Edit endpoints do; plain text-to-image
   endpoints do not. **The adapter must declare this capability honestly** so the existing
   guard keeps firing.
 - **Face swap is a second WanGP round-trip** on every keyframe
-  ([face-swap-service.ts](./lib/services/face-swap-service.ts)) using a matched set of
+  ([face-swap-service.ts](../../lib/services/face-swap-service.ts)) using a matched set of
   Qwen/Krea checkpoints and LoRA pairs. Per R-6 this is hidden for cloud image backends.
   Note the interaction: a project whose characters rely on face swap for likeness will
   look *worse* on cloud, not merely different.
@@ -255,7 +255,7 @@ Beyond the shared adapter work in §6.4, image-specific issues:
   a first frame changes what the product is** — scenes stop landing on their designed end
   frame. This must be surfaced in the UI, not discovered in the output.
 - **Audio (R-3).** Today LTX-2 returns a video *with* an audio track, and
-  `videoModelsWithAudio()` ([model-router.ts:175](./lib/wangp/model-router.ts#L175))
+  `videoModelsWithAudio()` ([model-router.ts:175](../../lib/wangp/model-router.ts#L175))
   exists to find such models. A cloud model returning silent video breaks the operator's
   actual workflow. The adapter's capability descriptor must carry `supportsAudioOutput`
   and the UI must warn when a selected cloud video model lacks it.
@@ -273,16 +273,16 @@ Beyond the shared adapter work in §6.4, image-specific issues:
 This deserves its own section because it can invalidate the feature for this
 application's primary use case regardless of how well the code is written.
 
-StoryForge has **deliberate, first-class support for explicit adult content**:
+StoryForge has **deliberate, first-class support for mature-rated projects**:
 
-- [lib/agents/explicitness.ts](./lib/agents/explicitness.ts) detects explicit projects
-  and scenes and injects `explicitnessDirective()` telling the model that "this project
-  is made for adults and its sexual content is meant to be shown rather than" implied.
-- There is an `/api/projects/[projectId]/undressed-scenes` route, wardrobe authority
-  logic, and tests (`explicit-prompts.test.ts`, `garment-authority.test.ts`).
+- [lib/agents/explicitness.ts](../../lib/agents/explicitness.ts) detects the content rating
+  of a project and its scenes, and gives the model a matching directive so the prompts are
+  written for the intended audience.
+- The wardrobe authority logic, a supporting API route and dedicated tests cover the same
+  projects.
 
 Every provider named in R-1 — OpenAI, Google, Runway, Luma, Kling, and both fal.ai and
-Replicate for hosted endpoints — prohibits sexual content in their usage policies.
+Replicate for hosted endpoints — prohibits mature-rated content in their usage policies.
 Consequences:
 
 1. **Requests will be refused**, often after being billed, and often with an unhelpful
@@ -292,11 +292,12 @@ Consequences:
 3. The failure is **silent-ish and confusing**: a moderation refusal surfaces as a failed
    job, and the operator will reasonably read that as a bug.
 
-**This does not block the feature** — plenty of projects are not explicit, and cloud
+**This does not block the feature** — plenty of projects are not mature-rated, and cloud
 backends are genuinely attractive for those. But the design must:
 
-- **Detect the conflict up front.** `isExplicitProject()` already exists. If a project is
-  explicit and a cloud backend is selected, say so plainly *before* the first paid call.
+- **Detect the conflict up front.** The project-rating check already exists (in the module
+  linked above). If a project is mature-rated and a cloud backend is selected, say so
+  plainly *before* the first paid call.
 - **Classify moderation refusals distinctly** from transient errors, so the UI can say
   "the provider refused this content" rather than "generation failed", and so the retry
   logic does not burn money re-submitting something that will never be accepted.
@@ -311,7 +312,7 @@ backends are genuinely attractive for those. But the design must:
 
 Avoid the word "mode". `generationMode` already exists on the project and means
 something else entirely — `storyboard_only` / `keyframes_only` / `full_auto`
-([lib/schemas/project.ts:66](./lib/schemas/project.ts#L66), with a dedicated
+([lib/schemas/project.ts:66](../../lib/schemas/project.ts#L66), with a dedicated
 `tests/generation-mode.test.ts`). Reusing it would be actively confusing.
 
 Proposed vocabulary: each of the three areas has a **backend**, whose **location** is
@@ -331,7 +332,7 @@ New files, mirroring §3.3 exactly:
 - `lib/services/remote-ai-settings-service.ts`
 - `app/api/settings/remote-ai/route.ts` (GET/PUT)
 - `components/settings/remote-ai-settings.tsx`, added to
-  [app/settings/page.tsx](./app/settings/page.tsx)
+  [app/settings/page.tsx](../../app/settings/page.tsx)
 
 Sketch of the schema — note that **no field holds a secret** (R-4):
 
@@ -403,7 +404,7 @@ lib/media-backends/
   providers/replicate.ts
 ```
 
-`getWangpClient()` ([factory.ts:13](./lib/wangp/factory.ts#L13)) grows from a
+`getWangpClient()` ([factory.ts:13](../../lib/wangp/factory.ts#L13)) grows from a
 two-way choice into a resolver keyed by area and location. Because `setWangpClient()`
 already exists for test injection and `getWangpClient()` appears in only four files, the
 blast radius stays small.
@@ -420,12 +421,12 @@ discovered (addressing Fact 3):
 - `getModelSchema()` returns a **synthetic `WangpModelSchema`** declaring only fields the
   cloud endpoint genuinely accepts. This is the elegant part: because
   `buildSettingsManifest()` only ever sets fields the schema declares
-  ([settings.ts:209](./lib/wangp/settings.ts#L209)), simply *omitting* `num_inference_steps`,
+  ([settings.ts:209](../../lib/wangp/settings.ts#L209)), simply *omitting* `num_inference_steps`,
   `activated_loras` and `spatial_upsampling` from the synthetic schema makes the entire
   upstream pipeline stop sending them — **with no changes to the manifest builders at all.**
 - `generate()` / `getJob()` / `cancelJob()` map onto the provider's submit/poll/cancel,
   preserving the existing `submitted | running | completed | failed | cancelled` states so
-  `runToCompletion()` ([wangp-service.ts:760](./lib/services/wangp-service.ts#L760)) and
+  `runToCompletion()` ([wangp-service.ts:760](../../lib/services/wangp-service.ts#L760)) and
   the durable-task machinery (SPEC-008) work unchanged.
 
 **The localisation layer (Fact 1) is the real work.** Two directions:
@@ -447,7 +448,7 @@ This is what preserves the ~59 test files that touch the WanGP contract.
 The synthetic schema handles the *backend* half automatically, as described above. The
 *UI* half needs the capability descriptor exposed through the existing models API so
 components can react. Affected surfaces: the LoRA selector in
-[generation-defaults.tsx](./components/settings/generation-defaults.tsx), the per-project
+[generation-defaults.tsx](../../components/settings/generation-defaults.tsx), the per-project
 settings screen, the face-swap toggle in the character library, and step-count inputs.
 
 Pattern: hide the control and render one sentence explaining why — "LoRAs are a local
@@ -456,7 +457,7 @@ experience is untouched.
 
 ### 6.6 Concurrency
 
-Make `enqueue()` ([wangp-service.ts:727](./lib/services/wangp-service.ts#L727)) apply
+Make `enqueue()` ([wangp-service.ts:727](../../lib/services/wangp-service.ts#L727)) apply
 only when the resolved backend is local. Cloud jobs should run with a bounded
 concurrency limit (start at 2–3) rather than either strict serialisation or unbounded
 fan-out, which would hit rate limits and make cost spikes hard to predict.
@@ -467,7 +468,7 @@ fan-out, which would hit rate limits and make cost spikes hard to predict.
 
 | # | Risk | Severity | Mitigation |
 | --- | --- | --- | --- |
-| RISK-1 | **Content policy refusals** for explicit projects (§5) | **Critical** | Pre-flight warning using `isExplicitProject()`; classify moderation refusals distinctly; never auto-fall-back to local. |
+| RISK-1 | **Content policy refusals** for mature-rated projects (§5) | **Critical** | Pre-flight warning using the existing project-rating check; classify moderation refusals distinctly; never auto-fall-back to local. |
 | RISK-2 | Cloud video model returns **no audio track** (R-3) | High | `supportsAudioOutput` in the capability descriptor; warn at selection time. |
 | RISK-3 | **No end-frame conditioning** on most cloud video APIs | High | Publish `mediaInputs.image.end` honestly; warn that scenes will not land on their end frame. |
 | RISK-4 | **Identity/likeness regression** — no LoRAs, no face swap, weaker reference support | High | Require reference-capable cloud image models for projects using the character library; let the existing `buildImageManifest` guard throw. |
@@ -525,13 +526,13 @@ gate.
 `lib/services/remote-ai-settings-service.ts`, `app/api/settings/remote-ai/route.ts`,
 `components/settings/remote-ai-settings.tsx`, `lib/media-backends/*`.
 
-**Modified:** [lib/config.ts](./lib/config.ts) (cloud credential blocks),
-[lib/wangp/factory.ts](./lib/wangp/factory.ts) (backend resolution),
-[lib/agents/llm/provider.ts](./lib/agents/llm/provider.ts) (per-area connection,
-conditional queue), [lib/services/llm-runtime-service.ts](./lib/services/llm-runtime-service.ts)
-(gate on local), [lib/services/wangp-service.ts](./lib/services/wangp-service.ts)
-(conditional `enqueue`), [lib/schemas/project.ts](./lib/schemas/project.ts) (`backends`),
-[app/settings/page.tsx](./app/settings/page.tsx), the settings/character-library
+**Modified:** [lib/config.ts](../../lib/config.ts) (cloud credential blocks),
+[lib/wangp/factory.ts](../../lib/wangp/factory.ts) (backend resolution),
+[lib/agents/llm/provider.ts](../../lib/agents/llm/provider.ts) (per-area connection,
+conditional queue), [lib/services/llm-runtime-service.ts](../../lib/services/llm-runtime-service.ts)
+(gate on local), [lib/services/wangp-service.ts](../../lib/services/wangp-service.ts)
+(conditional `enqueue`), [lib/schemas/project.ts](../../lib/schemas/project.ts) (`backends`),
+[app/settings/page.tsx](../../app/settings/page.tsx), the settings/character-library
 components for feature hiding, `app/help/page.tsx`, `.env.example`, and — per the repo's
 release-log rule — `README.md`, `CHANGELOG.md` and `lib/version.ts`.
 
