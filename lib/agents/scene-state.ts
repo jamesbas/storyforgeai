@@ -62,7 +62,7 @@ export const nobody = (holder: string): boolean => /^(?:nobody|no one|none|no-on
 export const holderStated = (object: ObjectState): boolean => stated(object.holder);
 
 const CLOTHING =
-  /^(?:t-?shirt|shirt|blouse|top|vest|waistcoat|jacket|coat|blazer|suit|sweater|jumper|hoodie|cardigan|dress|gown|skirt|trousers|pants|jeans|shorts|leggings|underwear|bra|briefs|boxers|panties|socks?|shoes?|boots?|sneakers|sandals|gloves?|hat|cap|helmet|scarf|tie|belt|apron|uniform|overalls|jumpsuit|robe|mask|hood|glasses|sunglasses|goggles|watch|necklace|bracelet|harness|collar|clothes|clothing)$/i;
+  /^(?:t-?shirt|shirt|blouse|top|vest|waistcoat|jacket|coat|blazer|suit|sweater|jumper|hoodie|cardigan|dress|gown|skirt|trousers|pants|jeans|shorts|leggings|underwear|bra|briefs|boxers|panties|socks?|shoes?|boots?|sneakers|sandals|gloves?|hat|cap|helmet|scarf|tie|belt|apron|uniform|overalls|jumpsuit|robe|mask|hood|glasses|sunglasses|goggles|watch|necklace|bracelet|earrings?|brooch|badge|medal|lanyard|holster|harness|collar|clothes|clothing)$/i;
 const BODY = new RegExp(`^${PART_OF_BODY}$`, "i");
 
 /**
@@ -172,6 +172,8 @@ const VERB: Partial<Record<PersonState["posture"], string>> = {
   lying: "lies", leaning: "leans", hanging: "hangs",
 };
 const PLACED = /^(?:against|at|on|in|inside|by|near|beside|behind|below|beneath|under|above|over|between|to|from|within|along|across|around|before|facing|next to|in front of)\b/i;
+/** "seated in the left pocket", "still tucked inside her sleeve": the place is what follows. */
+const HOW_IT_RESTS = new RegExp(`^(?:still\\s+|now\\s+)?(?:[a-z]+(?:ed|ing)|held|kept|hung|laid|left|set|caught)\\s+(?=${PLACED.source.slice(1)})`, "i");
 const HEIGHT_WORDS: Partial<Record<HandState["height"], string>> = {
   above_head: "above the head", head: "at head height", chest: "at chest height",
   waist: "at waist height", floor: "at floor level",
@@ -220,7 +222,7 @@ function restraintFact(person: PersonState, who: string): StateFact {
 }
 
 function objectFact(object: ObjectState, who: string | undefined): StateFact | undefined {
-  const where = tidy(object.where);
+  const where = tidy(object.where).replace(HOW_IT_RESTS, "");
   const placed = PLACED.test(where) && countWords(where) <= 10;
   const thing = theThing(object.name);
   if (!who) return placed ? { kind: "object", what: object.name, sentence: sentence(`${thing} is ${where}`) } : undefined;
@@ -234,9 +236,14 @@ function objectFact(object: ObjectState, who: string | undefined): StateFact | u
  * each object that somebody carries, for the people the frame shows.
  *
  * An object counts once a person has it at either end of the scene, so a door
- * or a column never does. Cut at `STATE_LINE_WORDS`, restraints first.
+ * or a column never does. Cut at `limit` words, restraints first.
  */
-export function stateFacts(state: ResolvedState, frame: "start" | "end", visible: readonly string[]): StateFact[] {
+export function stateFacts(
+  state: ResolvedState,
+  frame: "start" | "end",
+  visible: readonly string[],
+  limit = STATE_LINE_WORDS,
+): StateFact[] {
   const { people, objects } = state[frame];
   const shown = (name: string) => visible.find((person) => samePerson(person, name));
   const everyone = [...state.start.people, ...state.end.people];
@@ -259,7 +266,7 @@ export function stateFacts(state: ResolvedState, frame: "start" | "end", visible
   let words = 0;
   return facts.filter((fact) => {
     const cost = countWords(fact.sentence);
-    if (words + cost > STATE_LINE_WORDS) return false;
+    if (words + cost > limit) return false;
     words += cost;
     return true;
   });

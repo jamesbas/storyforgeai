@@ -17,6 +17,7 @@ import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { DialogueDepth, KeyframeCheckMode, KeyframeResolutionPreset, ResolutionPreset } from "@/lib/types";
 import { keyframeCheckMode } from "@/lib/schemas/scene-check";
 import { isRealisticStyle } from "@/lib/agents/physical-wording";
+import { physicalChecksOn } from "@/lib/agents/scene-state";
 import { KEYFRAME_RESOLUTION_PRESETS, MAX_SEGMENT_SECONDS, MIN_SEGMENT_SECONDS, RESOLUTION_PRESETS } from "@/lib/types";
 import { RESOLUTION_DOCS } from "@/lib/presets";
 import { clampPreset, resolveResolution, videoResolutionCeiling } from "@/lib/wangp/resolution";
@@ -1086,7 +1087,9 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             a new seed, checks those again, and keeps whichever version has fewer problems; a replaced
             end frame is carried into the next scene. That happens in a full generation batch and in a
             keyframe rerun of selected scenes. Where a run has already made clips from the frames, it
-            flags only. It is on by default for a project with approved concept requirements. Run it by
+            flags only. It is on by default for a project with approved concept requirements. With
+            <strong> Physical checks</strong> on, it also looks at whether whoever is held still is, and
+            who has each object; that does not turn it on, so choose it here if you want it. Run it by
             hand any time with <strong>Check keyframes</strong>; a finding about a rendered frame offers
             <strong> Re-render on a new seed</strong>.
           </p>
@@ -1114,6 +1117,13 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
               <strong> This project&apos;s style does not follow everyday physics, so it is not used here.</strong>
             )}
           </p>
+          {physicalChecksOn(project) && project.endFrameReferences === false &&
+          (project.sceneContinuity ?? "reuse_end_frame") === "reuse_end_frame" ? (
+            <p className="text-xs text-amber-200" data-testid="set-redrawn-note">
+              Each keyframe in this project redraws the set from text, so walls and fixtures may change
+              from one to the next. <strong>Show it the carried frame</strong>, above, keeps them.
+            </p>
+          ) : null}
         </div>
 
         {saved ? <p className="text-xs text-emerald-400">Saved.</p> : null}

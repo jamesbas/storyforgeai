@@ -2539,6 +2539,14 @@ export default function HelpPage() {
               advice: none is an error, so none holds a render.
             </li>
             <li className={li}>
+              <strong>Check keyframes</strong> looks at the rendered frame for the same facts:{" "}
+              <strong>restraint_broken</strong> (someone who should be held is visibly free) and{" "}
+              <strong>object_misplaced</strong> (an object is visibly with somebody else, or with
+              nobody). What the picture does not show is never reported. Physical checks do not make
+              it run by itself: press it on a scene, or set{" "}
+              <em>Check keyframes after they render</em> in the project settings.
+            </li>
+            <li className={li}>
               Open <strong>Physical state</strong> on a scene card to see and correct what was read.
               Leave anything the card does not say as <em>unstated</em>; it is never checked. Your
               correction is never read over. If the card changes it is marked and no longer used

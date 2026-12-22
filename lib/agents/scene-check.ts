@@ -12,9 +12,12 @@ import type { Project } from "@/lib/schemas/project";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { sceneRequirements } from "@/lib/agents/requirement-binding";
-import { sceneStateTimeline, stateWords, type ResolvedState, type StateWords } from "@/lib/agents/scene-state";
+import {
+  sceneStateTimeline, stateFacts, stateWords, type ResolvedState, type StateWords,
+} from "@/lib/agents/scene-state";
 import { stateIssues, type StateGateCode } from "@/lib/agents/state-gate";
 import type { SceneStates } from "@/lib/schemas/scene-state";
+import type { FrameParticipantPair } from "@/lib/agents/frame-contract";
 import {
   modelCheckSchema,
   type FindingField,
@@ -98,7 +101,9 @@ export type SceneCheckInput = {
   /**
    * Where bodies and objects are at each end, as recorded from the cards.
    * Absent unless the project tracks it, so every other project's hash is
-   * unchanged; and from a keyframe check, which is not dated by an edit to it.
+   * unchanged. For a keyframe check it holds only what a picture can be held
+   * to: who is held and by what, and who has each object, never for a start
+   * frame carried in, which this scene did not make.
    */
   state?: StateWords;
 };
@@ -230,6 +235,19 @@ function keyframeIdentity(sources: SceneCheckSources): { start?: string; end?: s
   return { ...(start && !sources.startInherited ? { start } : {}), ...(end ? { end } : {}) };
 }
 
+/** What this scene's own frames must show of bodies and objects. Undefined when that is nothing. */
+function heldFacts(
+  physical: ResolvedState,
+  sources: SceneCheckSources,
+  participants: FrameParticipantPair | undefined,
+): StateWords | undefined {
+  const lines = (frame: "start" | "end") =>
+    stateFacts(physical, frame, participants?.[frame].names ?? [], Infinity).map((fact) => fact.sentence);
+  const start = sources.startInherited ? [] : lines("start");
+  const end = lines("end");
+  return start.length || end.length ? { start, end, changes: [] } : undefined;
+}
+
 /** What a check of this scene reads. Pure, so the browser can tell when a result is out of date. */
 export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneCheckDepth): SceneCheckInput {
   const { project, scenes, scene, cast, visualBible } = sources;
@@ -245,7 +263,10 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
   const key = String(scene.sceneNumber);
   const requirements = sceneRequirements(sources.contract, sources.contract?.binding, scene)
     .map((r) => ({ id: r.id, statement: r.statement, strength: r.strength }));
-  const physical = depth === "keyframes" ? undefined : physicalStateOf(sources);
+  const physical = physicalStateOf(sources);
+  const state = !physical ? undefined
+    : depth === "keyframes" ? heldFacts(physical, sources, context.frameParticipants)
+      : stateWords(physical, scene.frameVisibility);
 
   return {
     version: SCENE_CHECK_VERSION,
@@ -292,7 +313,7 @@ export function buildSceneCheckInput(sources: SceneCheckSources, depth: SceneChe
     // of date — but not a carried-in start frame, which it never judges.
     ...(depth === "keyframes" ? { frames: keyframeIdentity(sources) } : {}),
     ...(requirements.length ? { requirements } : {}),
-    ...(physical ? { state: stateWords(physical, scene.frameVisibility) } : {}),
+    ...(state ? { state } : {}),
   };
 }
 
@@ -860,6 +881,26 @@ export const KEYFRAME_CHECK_SYSTEM =
   "change in the prompt, or that a new seed is likely enough. Return an empty findings list when " +
   "every frame matches.";
 
+/**
+ * Said only when the scene's recorded state gives a frame something to be held
+ * to. The list comes from the cards, not from the prompt: a prompt that lost
+ * someone's handcuffs would otherwise be satisfied by a picture without them.
+ */
+export const KEYFRAME_STATE_DIRECTIVE =
+  "\n\n`expected.<frame>.held` lists what the story has recorded about bodies and objects at that " +
+  "instant. For each attached frame that has it, check two more things, even where they are not the " +
+  "key action, and give each its own code:\n" +
+  "6. restraint_broken — you can see the wrists, harness or other part of a person that `held` says " +
+  "is fastened, and it is free, or what should fasten it is missing, open or attached to nothing.\n" +
+  "7. object_misplaced — you can see an object from `held`, and a different person has it, or nobody " +
+  "does. On the right person, but in a slightly different spot, is not a fault.\n" +
+  "Not being able to see something is never a fault: say nothing about an object in a pocket, too " +
+  "small to make out, hidden or out of frame, or about hands that are out of frame. Where the person " +
+  "is not in the frame at all, report person_missing and neither of these. Use severity 'warning' " +
+  "for both. As evidence quote the line from `held`, copied exactly, with source 'state'.";
+/** The findings only a recorded state can support. */
+const KEYFRAME_STATE_CODES = new Set(["restraint_broken", "object_misplaced"]);
+
 /** The category a keyframe finding belongs in, whatever the model called it. */
 const KEYFRAME_CATEGORY: Record<string, SceneFinding["category"]> = {
   seat_wrong: "concept",
@@ -869,6 +910,8 @@ const KEYFRAME_CATEGORY: Record<string, SceneFinding["category"]> = {
   person_duplicated: "staging",
   wardrobe_wrong: "continuity",
   act_not_shown: "action",
+  restraint_broken: "continuity",
+  object_misplaced: "continuity",
 };
 
 /**
@@ -906,7 +949,9 @@ export async function runKeyframeCheck(args: {
   const frame = (name: "start" | "end") => ({
     people: args.input.scene.frameVisibility?.[name] ?? [],
     prompt: name === "start" ? args.input.prompts.startFramePrompt : args.input.prompts.endFramePrompt,
+    ...(args.input.state?.[name].length ? { held: args.input.state[name] } : {}),
   });
+  const hasHeld = args.attached.some((name) => args.input.state?.[name].length);
   const { value, execution } = await executeArtifact<{ findings: ModelFinding[] } | null>({
     artifact: `${args.sceneId}.scene_check.keyframes`,
     scope: args.sceneId,
@@ -914,7 +959,7 @@ export async function runKeyframeCheck(args: {
     provider: args.provider,
     onExecution: args.onExecution,
     evidence: { mode: "visual", attachments: args.images.length },
-    llm: providerCall(args.provider, KEYFRAME_CHECK_SYSTEM, JSON.stringify({
+    llm: providerCall(args.provider, hasHeld ? KEYFRAME_CHECK_SYSTEM + KEYFRAME_STATE_DIRECTIVE : KEYFRAME_CHECK_SYSTEM, JSON.stringify({
       attached: args.attached,
       expected: Object.fromEntries(args.attached.map((name) => [name, frame(name)])),
       action: args.input.scene.actionDescription,
@@ -932,7 +977,12 @@ export async function runKeyframeCheck(args: {
   ]);
   const verified = verifiedFindings(value.findings.filter((finding) => reportable.has(finding.field)), args.input, "vision");
   const findings = carryAcceptances(
-    verified.kept.map((finding) => ({ ...finding, category: KEYFRAME_CATEGORY[finding.code] ?? finding.category })),
+    verified.kept.filter((finding) => restsOnState(finding, args.input, verified.kept)).map((finding) => ({
+      ...finding,
+      category: KEYFRAME_CATEGORY[finding.code] ?? finding.category,
+      // Advice, like every finding that rests on the recorded state.
+      ...(KEYFRAME_STATE_CODES.has(finding.code) && finding.severity === "error" ? { severity: "warning" as const } : {}),
+    })),
     args.previous,
     inputHash,
   );
@@ -948,6 +998,31 @@ export async function runKeyframeCheck(args: {
   };
 }
 
+/**
+ * Whether a finding about a restraint or an object quotes what is recorded for
+ * that very frame. Anything else is the model's own idea of who should have what.
+ */
+function restsOnState(finding: SceneFinding, input: SceneCheckInput, all: readonly SceneFinding[]): boolean {
+  if (!KEYFRAME_STATE_CODES.has(finding.code)) return true;
+  const frame = finding.field === "startImage" ? "start" : "end";
+  const people = [...new Set([...input.people.map((person) => person.name), ...(input.scene.frameVisibility?.[frame] ?? [])])];
+  const named = (text: string) => people.filter((name) => text.includes(name));
+  // Someone who is not in the picture is reported once, as missing.
+  const missing = all.filter((other) => other.code === "person_missing" && other.field === finding.field)
+    .flatMap((other) => named(other.explanation));
+  return (input.state?.[frame] ?? []).some((line) => {
+    if (!finding.evidence.some((item) => normalise(line).includes(normalise(item.excerpt)))) return false;
+    const about = named(line);
+    if (about.some((name) => missing.includes(name))) return false;
+    // "Not visible in his pocket" and "hanging outside his pocket" leave it with him all the same.
+    return finding.code !== "object_misplaced" || WITH_NOBODY_THERE.test(finding.explanation) ||
+      named(finding.explanation).some((name) => !about.includes(name));
+  });
+}
+
+/** Said of an object that has left its owner without naming who has it. */
+const WITH_NOBODY_THERE =
+  /\b(?:floor|ground|table|desk|bench|shelf|nobody|no one|dropped|fallen|falling|(?:some|any)(?:one|body) else|another|the other|a different)\b/i;
 /** The frames a keyframe check found something wrong with, by the field naming them. */
 export function failingKeyframes(check: SceneCheck | undefined): ("start" | "end")[] {
   if (!check) return [];

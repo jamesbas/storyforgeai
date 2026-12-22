@@ -1700,8 +1700,15 @@ story slice or rendered frames — change. Status is computed server-side
   findings, and `stateFacts` / `withStateFacts` compose the state line the image pass
   inserts in the body, ahead of the appended cast and wardrobe blocks, and protects from the
   trim. `input.state` and `STATE_REVIEW_DIRECTIVE` exist only where there is a state, so no
-  other project's hash moves, and never on a keyframe check. Every finding that rests on a
+  other project's hash moves. Every finding that rests on a
   state is a `warning`, the model's included: `resolveFollowUp` holds on errors only.
+- **Keyframes against the state.** For a keyframe check `input.state` holds only
+  `stateFacts` sentences, uncapped and without a carried start frame, sent as
+  `expected.<frame>.held` with `KEYFRAME_STATE_DIRECTIVE`. `restsOnState` then drops a
+  `restraint_broken` or `object_misplaced` that quotes no line recorded for that frame, that
+  says only that an object cannot be seen, or that is about someone reported missing. Both
+  are warnings, which `failingKeyframes` still acts on under *re-render once*.
+  A recorded state never switches the check on: `keyframeCheckMode` ignores it.
 - **Fixes** (`scene-check-fix.ts`) rewrite one field: the model edits the written
   body only and the appended sheets go back unchanged; `readsAsRewrite` rejects a
   rewrite; a rule `identity_missing` is fixed by `rebuiltPrompts` without a model.

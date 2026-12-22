@@ -20,6 +20,7 @@ import { countWords, imageEncoderWords } from "@/lib/agents/media-prompt-spec";
 import { textEncoderFor, type ImageRenderTarget, type ImageTextEncoder } from "@/lib/wangp/image-capabilities";
 import { promptTokens } from "@/lib/wangp/prompt-tokens";
 import { config } from "@/lib/config";
+import { DEFAULT_SCENE_CONTINUITY } from "@/lib/types";
 
 /**
  * A frame prompt that names someone without the skin tone or ethnicity their
@@ -149,8 +150,11 @@ export function storedSceneImageContext(
   });
   // The scene being judged may be an edit not yet in the list.
   const physical = sceneStateTimeline(project, scenes.map((s) => (s.id === scene.id ? scene : s)), states).get(scene.id);
-  const facts = (frame: "start" | "end") =>
-    stateFacts(physical!, frame, basic.frameParticipants?.[frame].names ?? []);
+  // An opening that carries on is the last scene's closing image, and is answered for there.
+  const carriesOn = physical?.seam !== undefined &&
+    (project.sceneContinuity ?? DEFAULT_SCENE_CONTINUITY) === "reuse_end_frame";
+  const facts = (frame: "start" | "end") => frame === "start" && carriesOn ? []
+    : stateFacts(physical!, frame, basic.frameParticipants?.[frame].names ?? []);
   return {
     ...basic,
     ...(physical ? { stateFacts: { start: facts("start"), end: facts("end") } } : {}),

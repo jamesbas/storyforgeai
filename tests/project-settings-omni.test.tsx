@@ -238,4 +238,15 @@ describe("Image speed-ups in project settings", () => {
     expect(screen.queryByRole("option", { name: /\(Reset\)/ })).toBeNull();
     expect(screen.getByText(/pDMD 2 Steps left a visible mesh texture over keyframes below Native/)).toBeInTheDocument();
   });
+
+  it.each([
+    ["notes", { physicalChecks: "on", endFrameReferences: false }, true],
+    ["says nothing where the carried frame is shown to the model", { physicalChecks: "on", endFrameReferences: true }, false],
+    ["says nothing with physical checks off", { endFrameReferences: false }, false],
+  ] as const)("%s that each keyframe redraws the set", async (_name, settings, shown) => {
+    serve({ ...baseProject, id: "set-project", sceneContinuity: "reuse_end_frame", ...settings }, null, {});
+    render(<ProjectSettings projectId="set-project" />);
+    expect(await screen.findByTestId("physical-checks")).toHaveValue(settings.hasOwnProperty("physicalChecks") ? "on" : "off");
+    expect(screen.queryByTestId("set-redrawn-note") !== null).toBe(shown);
+  });
 });

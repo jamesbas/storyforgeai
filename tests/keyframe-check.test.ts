@@ -9,7 +9,7 @@ import type { ZodType, ZodTypeDef } from "zod";
  */
 const vision = vi.hoisted(() => ({
   answers: [] as unknown[],
-  calls: [] as { user: string; images: string[] }[],
+  calls: [] as { system: string; user: string; images: string[] }[],
   order: [] as ("render" | "check")[],
   available: true,
   onCheck: undefined as (() => void) | undefined,
@@ -34,7 +34,7 @@ vi.mock("@/lib/agents/llm/provider", async (original) => ({
     name: "fake-vision",
     generateJson: async <T,>(system: string, user: string, schema: ZodType<T, ZodTypeDef, unknown>, options?: { images?: string[] }) => {
       if (!system.startsWith("You are the Keyframe Check")) return null;
-      vision.calls.push({ user, images: [...(options?.images ?? [])] });
+      vision.calls.push({ system, user, images: [...(options?.images ?? [])] });
       vision.order.push("check");
       vision.onCheck?.();
       const answer = vision.answers.shift() ?? { findings: [] };
@@ -57,13 +57,21 @@ import {
   summariseSceneChecks,
 } from "@/lib/services/scene-check-service";
 import { createCharacter, setReferenceImage } from "@/lib/services/character-service";
-import { failingKeyframes, runKeyframeCheck, type SceneCheckInput } from "@/lib/agents/scene-check";
+import {
+  buildSceneCheckInput, failingKeyframes, KEYFRAME_CHECK_SYSTEM, KEYFRAME_STATE_DIRECTIVE, runKeyframeCheck, sceneCheckSources,
+  type SceneCheckInput,
+} from "@/lib/agents/scene-check";
 import { keyframeCheckMode, type ModelFinding, type SceneCheck } from "@/lib/schemas/scene-check";
 import { repository } from "@/lib/db/store";
 import { setWangpClient } from "@/lib/wangp/factory";
 import { MockWangpClient } from "@/lib/wangp/mock-client";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import { bmwContract } from "@/tests/fixtures/concept-drift-bmw";
+import {
+  warehouseBible, warehouseDrafts, warehouseImageAnswers, warehouseProject, warehouseRecord,
+} from "@/tests/fixtures/physics-warehouse";
+import { cuffed, frame, person, stateOf, warehouseStates } from "@/tests/fixtures/scene-state";
+import type { Scene } from "@/lib/schemas/storyboard";
 
 /**
  * SPEC-013 Phase 3: keyframes are looked at once they have rendered — a
@@ -168,6 +176,29 @@ describe("whether a batch checks keyframes", () => {
     expect(keyframeCheckMode({ keyframeCheck: "rerender" }, undefined)).toBe("rerender");
   });
 
+  it("is not switched on by a recorded state: it looks for a lost restraint only once chosen", async () => {
+    const record = await oneScene({ contract: false });
+    const scene = { ...record.storyboard!.scenes[0]!, frameVisibility: { start: ["Mara"], end: ["Mara"] } };
+    const held = frame([person("Mara", { restraint: cuffed })]);
+    const tracked: ProjectRecord = {
+      ...record,
+      storyboard: { ...record.storyboard!, scenes: [scene] },
+      sceneStates: { [scene.id]: stateOf(scene, { start: held, end: held }) },
+    };
+    expect(tracked.project.physicalChecks).toBe("on");
+    await repository.update(record.project.id, tracked);
+    await generateSceneMedia(record.project.id, scene.id);
+    await checkKeyframesAfterRun(record.project.id, [scene.id]);
+    await settled(record.project.id);
+    expect(vision.calls).toHaveLength(0);
+
+    const latest = await getProjectRecord(record.project.id);
+    await repository.update(record.project.id, { ...latest, project: { ...latest.project, keyframeCheck: "flag" } });
+    await checkKeyframesAfterRun(record.project.id, [scene.id]);
+    await settled(record.project.id);
+    expect(vision.calls).toHaveLength(1);
+    expect(vision.calls[0]!.user).toContain("Mara is held by handcuffs fixed to the iron ring.");
+  });
   it("does not call the vision model when it is off", async () => {
     const record = await oneScene({ contract: false });
     const sceneId = record.storyboard!.scenes[0]!.id;
@@ -465,5 +496,74 @@ describe("the keyframe check itself", () => {
     expect(check.findings.map((f) => [f.field, f.code, f.category])).toEqual([["endImage", "act_not_shown", "action"]]);
     expect(failingKeyframes(check)).toEqual(["end"]);
     expect(failingKeyframes({ ...check, findings: check.findings.map((f) => ({ ...f, severity: "info" as const })) } as SceneCheck)).toEqual([]);
+  });
+});
+
+describe("the keyframe check against the recorded state", () => {
+  const HELD = "Nadia stands against the wooden post, held by handcuffs fixed to the iron ring, both hands above the head.";
+  const KEY = "The brass key is in Nadia's waistcoat pocket.";
+
+  async function look(options: { scene?: 0 | 1; findings?: ModelFinding[]; tracked?: boolean } = {}) {
+    const project = warehouseProject({ physicalChecks: options.tracked === false ? "off" : "on" });
+    const answers = warehouseImageAnswers();
+    const scenes = warehouseDrafts(project).map((draft, i): Scene => ({
+      ...draft, prompts: { ...answers[i]!, videoPromptSegment: "", videoNegativePrompt: "", promptQualityChecklist: [] },
+    }));
+    const record = { ...warehouseRecord(project, scenes, warehouseBible(project)), sceneStates: warehouseStates(scenes) };
+    const sources = sceneCheckSources(record, scenes[options.scene ?? 0]!.id, [])!;
+    vision.answers = [{ findings: options.findings ?? [] }];
+    const { getPlanningProvider } = await import("@/lib/agents/llm/provider");
+    const check = await runKeyframeCheck({
+      input: buildSceneCheckInput(sources, "keyframes"), provider: getPlanningProvider(), images: ["frame:a.png", "frame:b.png"],
+      attached: ["start", "end"], visionConfigured: true, startInherited: Boolean(sources.startInherited), sceneId: sources.scene.id,
+    });
+    return { check, call: vision.calls.at(-1)! };
+  }
+  const finding = (code: string, excerpt: string, explanation: string, field: "startImage" | "endImage" = "endImage"): ModelFinding => ({
+    code, category: "staging", severity: "error", certainty: "contradiction", field,
+    evidence: [{ source: "state", excerpt }], explanation,
+  });
+
+  it("asks about restraints and owners only where there is a state, and never of a carried start frame", async () => {
+    const plain = await look({ tracked: false });
+    expect(plain.call.system).toBe(KEYFRAME_CHECK_SYSTEM);
+    expect(plain.call.user).not.toContain("\"held\"");
+
+    const own = await look();
+    expect(own.call.system).toBe(KEYFRAME_CHECK_SYSTEM + KEYFRAME_STATE_DIRECTIVE);
+    expect(JSON.parse(own.call.user).expected).toMatchObject({ start: { held: [HELD, KEY] }, end: { held: [HELD, KEY] } });
+
+    const carried = await look({ scene: 1, findings: [finding("restraint_broken", HELD, "Nadia's wrists are free.", "startImage")] });
+    expect(JSON.parse(carried.call.user).expected.start).not.toHaveProperty("held");
+    expect(JSON.parse(carried.call.user).expected.end.held).toEqual([HELD, KEY]);
+    expect(carried.check.findings).toEqual([]);
+  });
+
+  it("keeps what the picture contradicts, as advice that a re-render can act on", async () => {
+    const { check } = await look({ findings: [
+      finding("restraint_broken", "held by handcuffs fixed to the iron ring", "Nadia's arms hang at her sides; the cuffs are not visible."),
+      finding("object_misplaced", KEY, "The brass key is clipped to Omar's jacket instead of being in Nadia's pocket."),
+    ] });
+    expect(check.findings.map((f) => [f.code, f.severity, f.category])).toEqual([
+      ["restraint_broken", "warning", "continuity"], ["object_misplaced", "warning", "continuity"],
+    ]);
+    expect(failingKeyframes(check)).toEqual(["end"]);
+    const dropped = await look({ findings: [finding("object_misplaced", KEY, "The brass key lies on the floor beside the post.")] });
+    expect(dropped.check.findings.map((f) => f.code)).toEqual(["object_misplaced"]);
+  });
+
+  it("drops what the picture merely does not show, and anything about someone who is not in it", async () => {
+    const { check } = await look({ findings: [
+      finding("object_misplaced", KEY, "The brass key is not visible in Nadia's waistcoat pocket."),
+      finding("object_misplaced", KEY, "The brass key hangs outside Nadia's pocket rather than inside it."),
+      finding("object_misplaced", "Omar has the lantern", "Omar has no lantern."),
+    ] });
+    expect(check.findings).toEqual([]);
+
+    const absent = await look({ findings: [
+      { ...finding("person_missing", "Nadia", "Nadia is missing from the frame."), evidence: [] },
+      finding("restraint_broken", HELD, "Nadia is missing, so nothing holds her."),
+    ] });
+    expect(absent.check.findings.map((f) => f.code)).toEqual(["person_missing"]);
   });
 });

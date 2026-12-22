@@ -191,6 +191,14 @@ describe("the state line", () => {
     expect(stateFacts(state, "end", ["Omar"])).toEqual([]);
   });
 
+  it("takes the place from however it is worded, and leaves a badge alone", () => {
+    const at = frame([person("Nadia")], [
+      object("brass key", "Nadia", "seated in the left chest pocket"), object("silver badge", "Nadia", "on her chest"),
+    ]);
+    expect(stateFacts({ start: at, end: at, changes: [] }, "end", ["Nadia"]).map((fact) => fact.sentence))
+      .toEqual(["Nadia has the brass key in the left chest pocket."]);
+  });
+
   it("stays within its word limit, restraints first", () => {
     const crowd = ["Ana", "Ben", "Cal", "Dee", "Eve"];
     const held = frame(crowd.map((name) => person(name, { posture: "standing", place: "against the wall", restraint: cuffed })), [object("lamp", "Ana")]);

@@ -3,6 +3,7 @@ import {
   buildSceneCheckInput, quotableSources, ruleFindings, runQuickCheck, sceneCheckInputHash, sceneCheckSources,
   STATE_REVIEW_DIRECTIVE, verifiedFindings,
 } from "@/lib/agents/scene-check";
+import { storedPromptWarnings, storedSceneImageContext } from "@/lib/agents/prompt-validation";
 import { sceneStateTimeline, type ResolvedState } from "@/lib/agents/scene-state";
 import { stateIssues } from "@/lib/agents/state-gate";
 import type { FrameState, SceneStates } from "@/lib/schemas/scene-state";
@@ -192,7 +193,11 @@ describe("the Scene Check with a recorded state", () => {
     const after = hashes(record("on", warehouseStates));
     expect(after[0]).not.toBe(before[0]);
     expect(after[1]).not.toBe(before[1]);
-    expect(after[2]).toBe(before[2]);
+    // An edited state dates the look at the frames too (Phase 4), but only where it gives them something to show.
+    expect(after[2]).not.toBe(before[2]);
+    const nothingHeld = (scenes: Scene[]): SceneStates => Object.fromEntries(scenes.map((scene) =>
+      [scene.id, stateOf(scene, { start: frame([person("Nadia")]), end: frame([person("Nadia")]) })]));
+    expect(hashes(record("on", nothingHeld))[2]).toBe(before[2]);
   });
 
   it("reports what is wrong as advice, on the card and on the prompt, and never as an error", () => {
@@ -214,6 +219,10 @@ describe("the Scene Check with a recorded state", () => {
       return states;
     });
     expect(ruleFindings(sources(from, 1)).filter((finding) => finding.field === "startFramePrompt")).toEqual([]);
+    const [, second] = from.storyboard!.scenes;
+    const stored = storedPromptWarnings(second!, storedSceneImageContext(from.project, second!, [], from.storyboard!.visualBible,
+      from.storyboard!.scenes, undefined, undefined, from.sceneStates));
+    expect(stored.filter((warning) => warning.startsWith("start: state_missing_in_prompt"))).toEqual([]);
   });
 
   it("tells the reviewer about the state only when there is one, and lets it be quoted", async () => {
