@@ -9,6 +9,7 @@ import { planningCast, planningProject, precedenceDirective, splitPlansForSegmen
 import { conceptRequirementsDirective, conceptRequirementsPayload } from "@/lib/agents/concept-requirements";
 import { castWardrobeAfter } from "@/lib/agents/wardrobe";
 import { revealUnstated, VISIBLE_RESULT_DIRECTIVE } from "@/lib/agents/clothing-wording";
+import { physicalWordingDirective } from "@/lib/agents/physical-wording";
 import { composeExecution, executeArtifact, providerCall } from "@/lib/agents/provenance";
 import { inferDialogueMode } from "@/lib/agents/media-prompt-spec";
 import { BUILDER_VERSION, PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
@@ -338,6 +339,7 @@ function cardWriter(ctx: AgentContext, provider: PlanningProvider) {
     creativeModeDirective(ctx.project) +
     explicitnessDirective(ctx.project, "plan") +
     seamDirective(ctx.project) +
+    physicalWordingDirective(ctx.project, "storyboard") +
     conceptRequirementsDirective(ctx.contract) +
     castSystemDirective(cast) +
     precedenceDirective(cast, ctx.plans, ctx.contract) +

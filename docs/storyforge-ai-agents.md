@@ -70,7 +70,7 @@ Five independent endpoints. Each writes one plan onto the project record.
 | Agent | Produces | Read by |
 |---|---|---|
 | Variant Explorer | 3 `CreativeVariant`s | `generateStoryboard` via `selectedVariantId` |
-| World Builder | `WorldBible` | Visual Bible, Storyboard, prompt agents |
+| World Builder | `WorldBible` | Visual Bible, Storyboard, prompt agents; its rules also reach the Story Architect |
 | Director | `DirectorialPlan` | as above |
 | Cinematographer | `CinematographyPlan` | as above |
 | Art Director | `ArtDirectionPlan` | as above |
@@ -150,6 +150,10 @@ Anticipation -> Intrigue -> Suspense -> Intensity -> Triumph -> Satisfaction   (
 
 Every beat is one subject, one action, one place, one continuous span — all six are renderable as
 written.
+
+**Added 2026-12-22:** the arc is written with the World Bible's rules when there is one, below the
+concept, the brief and approved requirements, and a beat in which an attempt fails must show what
+stops it.
 
 ### 3.3 Visual Bible — **B+**
 

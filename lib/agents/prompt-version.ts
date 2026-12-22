@@ -16,7 +16,9 @@ export const PROMPT_VERSIONS = {
   // v5: an approved Concept Contract's requirements are supplied and stated
   // as the highest authority; the arc records the direction and contract
   // revision it was written for.
-  storyArchitect: "story-architect-v5",
+  // v6: a failed attempt names what visibly stops it, and the World Bible's
+  // rules are supplied, below the concept, the brief and approved requirements.
+  storyArchitect: "story-architect-v6",
   // v3: the concept's stated skin tone or ethnicity for people outside the cast
   // is quoted, required in their descriptions, and asked for again when dropped.
   // v4: approved concept requirements are supplied and outrank every plan.
@@ -39,7 +41,9 @@ export const PROMPT_VERSIONS = {
   // begins the next card, so the closing keyframe shows it.
   // v11: ids, numbering, timing and status are no longer asked of the model;
   // they were always derived, and a card that omitted one lost its batch.
-  storyboard: "storyboard-v11",
+  // v12: hands are at the height of what they reach for, a body has room to
+  // move, and a restraint says where it is fixed (realistic styles only).
+  storyboard: "storyboard-v12",
   // v10: Krea 2 is told its published prompting rules — natural-language
   // paragraph, bound attributes, concrete light and materials, quoted lettering,
   // no quality tags or weighting syntax, and a short task-specific negative.
@@ -83,14 +87,18 @@ export const PROMPT_VERSIONS = {
   // v3: forbidden contradictions are described as rules the planners read, not
   // as negative prompts (nothing appends them to one); approved concept
   // requirements are supplied and outrank every plan.
-  worldBible: "world-bible-v3",
+  // v4: heights and distances are relations unless the concept or cast measures
+  // them, and the rules must all hold at once (realistic styles only).
+  worldBible: "world-bible-v4",
   // v2: with dialogue on, each scene intent says whether it is carried by
   // conversation, a brief line or silence.
   // v3: a chosen dialogue depth is stated instead of asking per scene.
   // v4: approved concept requirements are supplied and outrank every plan.
-  director: "director-v4",
+  // v5: World Bible facts are kept as written, never re-derived.
+  director: "director-v5",
   // v2: approved concept requirements are supplied and outrank every plan.
-  cinematographer: "cinematographer-v2",
+  // v3: World Bible facts are kept as written, never re-derived.
+  cinematographer: "cinematographer-v3",
   // v2: the production design summary is no longer described as appended to
   // every render prompt (nothing appends it); approved concept requirements
   // are supplied and outrank every plan.

@@ -189,7 +189,7 @@ subject of §3.2.
 | 4 | **Cinematographer** | `canvas-agents.ts` | `Project` (incl. continuity mode) + variant + story plan + plans | Camera plan | `cinematographyPlanSchema` | `POST /generate-cinematography-plan` |
 | 5 | **Art Director** | `canvas-agents.ts` | `Project` + variant + cast + story plan + plans (+ reference look) | Art direction plan | `artDirectionPlanSchema` | `POST /generate-art-direction-plan` |
 | 6 | **Intake Producer** | `intake-agent.ts` | `Project` (+ selected variant) (+ reference look) | Creative brief | `creativeBriefSchema` | Orchestrator, step 1 |
-| 7 | **Story Architect** | `story-architect-agent.ts` | `Project` + brief | Story plan, 1 beat per segment | `storyPlanSchema` | Orchestrator, step 2 |
+| 7 | **Story Architect** | `story-architect-agent.ts` | `Project` + brief + the World Bible's rules, when there is one | Story plan, 1 beat per segment | `storyPlanSchema` | Orchestrator, step 2 |
 | 8 | **Visual Bible** | `visual-bible-agent.ts` | `Project` + brief (+ reference look) | Continuity guide | `visualBibleSchema` | Orchestrator, step 3 |
 | 9 | **Storyboard Artist** | `storyboard-agent.ts` | `Project` + brief + story plan + visual bible (+ explicitness directive) | Scene drafts, incl. `charactersPresent`, `wardrobeChanges`, `dialogueMode`, `dialogueIntent` and a dialogue draft | `sceneDraftSchema[]` | Orchestrator, step 4 |
 | 9a | **Dialogue Writer** | `dialogue-agent.ts` | One scene card + mode targets (after voice-over) + allowed speakers + previous scene's finished lines + next scene's beat (+ Director's scene intent, creator's note) | That scene's `dialogueMode` and `dialogue` | `dialogueAnswerSchema` | Orchestrator, step 4a, when `dialogueRequired` (with a project `dialogueDepth` of `full`/`brief`, that mode is locked on every scene with someone in it, and `full` also rewrites in-range drafts); `POST /dialogue/rewrite` |
@@ -445,7 +445,12 @@ flowchart TB
    them reads another's output directly. They do receive the pinned cast, the
    selected variant and whatever plans already exist, so a later run sees more
    than an earlier one. Whatever is on the `ProjectRecord` at `generateStoryboard`
-   time is threaded into the pipeline by `lib/agents/creative-context.ts`.
+   time is threaded into the pipeline by `lib/agents/creative-context.ts`. The
+   Story Architect gets one thing from the canvas: the World Bible's
+   `universeRules`, `continuityConstraints` and `forbiddenContradictions`, as
+   `worldRules` (`lib/agents/world-rules.ts`). They rank below the concept, the
+   brief and approved requirements, and a rule naming a numbered segment is left
+   out, because it restates the arc the bible was written beside.
 3. **Plan context is budgeted, not dumped.** Planning agents (Visual Bible,
    Storyboard Artist) receive the plan documents whole — they run once and emit
    prose. Prompt agents receive only `sceneIntent[n]` and `sceneShotPlans[n]` for
@@ -676,6 +681,14 @@ theirs from a shared base plus `firstWindowDirective` and, on every continuation
 `windowPlacementDirective` and `windowBeatsDirective`
 ([§3.7](#37-long-per-segment-artifacts-are-written-a-window-at-a-time)). The base
 carries `dontRestateDirective` so the continuations inherit it too.
+
+**Realistic projects get physical wording rules.** `physicalWordingDirective()`
+(`lib/agents/physical-wording.ts`) appends one rule each to the World Builder
+(relations rather than invented measurements), Story Architect (a failed attempt
+shows its cause), Storyboard Artist (a hand is at the height of what it reaches
+for) and, when there is a World Bible, the Director and Cinematographer (repeat
+its facts, never rework them). `isRealisticStyle()` decides from the free-text
+`style`, so an animated, illustrated, fantasy or surreal project is left alone.
 
 **Counts are reached, not demanded.** Three of these used to reject a whole
 artifact for being short, which on the arc meant discarding the logline, the

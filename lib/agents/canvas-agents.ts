@@ -29,6 +29,7 @@ import { conceptPeople, conceptPeopleDirective, conceptPeoplePayload } from "@/l
 import { conceptRequirementsDirective, conceptRequirementsPayload } from "@/lib/agents/concept-requirements";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { explicitnessDirective } from "@/lib/agents/explicitness";
+import { physicalWordingDirective } from "@/lib/agents/physical-wording";
 import { cameraContinuityDirective } from "@/lib/agents/continuity";
 import { withSegmentGapsFilled } from "@/lib/agents/segment-gaps";
 import {
@@ -354,6 +355,7 @@ export async function worldBuilderAgent(
       ? providerCall(
           provider,
           WORLD_BUILDER_SYSTEM +
+            physicalWordingDirective(project, "worldBuilder") +
             conceptRequirementsDirective(ctx.contract) +
             castSystemDirective(ctx.cast ?? []) +
             conceptVisualsDirective(ctx.conceptVisuals) +
@@ -415,6 +417,11 @@ function segmentGap(
 
 
 
+/** Asks a plan that is handed the World Bible to repeat its facts rather than rework them. */
+function sharedFactsDirective(project: Project, plans: CreativePlans | undefined): string {
+  return plans?.worldBible ? physicalWordingDirective(project, "sharedFacts") : "";
+}
+
 export async function directorAgent(
   project: Project,
   provider: PlanningProvider | null,
@@ -441,6 +448,7 @@ export async function directorAgent(
     conceptRequirementsDirective(ctx.contract) +
     castSystemDirective(ctx.cast ?? []) +
     precedenceDirective(ctx.cast ?? [], ctx.plans, ctx.contract) +
+    sharedFactsDirective(project, ctx.plans) +
     // In `base`, not appended after, so every continuation carries it too —
     // the windows are where restating is easiest, since the beat is right there.
     dontRestateDirective(
@@ -524,6 +532,7 @@ export async function cinematographerAgent(
     cameraContinuityDirective(project) +
     conceptRequirementsDirective(ctx.contract) +
     precedenceDirective(ctx.cast ?? [], ctx.plans, ctx.contract) +
+    sharedFactsDirective(project, ctx.plans) +
     dontRestateDirective("the shot that covers it — size, lens, height and movement");
   const system =
     base +

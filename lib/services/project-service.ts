@@ -1749,6 +1749,9 @@ async function writeStoryPlan(record: ProjectRecord): Promise<ProjectRecord> {
     project: record.project,
     cast: await resolveProjectCast(record.project),
     selectedVariant: record.variants?.find((v) => v.id === record.selectedVariantId),
+    // The Director's and Cinematographer's plans are left out: they are written
+    // from the arc, so an arc written from them would only repeat the old one.
+    plans: { worldBible: record.worldBible },
     contract: record.conceptContract,
     correlationId,
     onExecution: (execution) => executions.push(execution),

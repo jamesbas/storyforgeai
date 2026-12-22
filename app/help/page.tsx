@@ -315,6 +315,11 @@ export default function HelpPage() {
             carries double the weight. Pick <em>Custom…</em> to type your own wording; it is used
             verbatim.
           </p>
+          <p className={p}>
+            The style also decides whether the planners are told to keep bodies, distances and
+            restraints physically possible. Animated, illustrated, fantasy and surreal styles are
+            not, whether picked from the list or typed.
+          </p>
           <OptionList options={STYLE_PRESETS} />
 
           <h3 className={h3}>Tone</h3>
@@ -1833,7 +1838,7 @@ export default function HelpPage() {
           <p className={p}>Each agent produces one artifact you can review and regenerate:</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li className={li}><strong>Intake Producer</strong> — turns your idea into a structured creative brief: logline, synopsis, narrative arc, visual style, tone, audience and constraints.</li>
-            <li className={li}><strong>Story Architect</strong> — builds the narrative arc: title, logline, emotional progression, and one story beat per segment.</li>
+            <li className={li}><strong>Story Architect</strong> — builds the narrative arc: title, logline, emotional progression, and one story beat per segment. Plans around the World Bible&apos;s rules when there is one.</li>
             <li className={li}><strong>Variant Explorer</strong> — proposes three distinct creative directions (hook, story angle, visual style, strengths, risks, best-fit platform) before you commit.</li>
             <li className={li}><strong>World Builder</strong> — a World Bible for continuity across a series: premise, universe and timeline rules, locations, character relationships, recurring motifs, and the contradictions that are forbidden.</li>
             <li className={li}><strong>Director</strong> — the creative thesis, pacing strategy, emotional arc, performance direction and per-scene intent. Answers &quot;what is this scene <em>for</em>&quot;.</li>
@@ -1856,6 +1861,11 @@ export default function HelpPage() {
             short art-direction summary. Render prompts are kept deliberately tight, because a prompt
             that buries the subject and action behind pages of world-building produces worse video,
             not better.
+          </p>
+          <p className={p}>
+            The World Bible&apos;s rules also go to the Story Architect when it writes an arc, below
+            your concept, the brief and any approved concept requirements. An arc written before the
+            World Bible does not have them until you regenerate it.
           </p>
           <p className={p}>
             When two sources disagree — say the Art Director specifies one wardrobe and a pinned
