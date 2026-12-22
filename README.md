@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.49** | 2026-12-21 | **Keyframes can use WanGP's speed-up profiles.** Project Settings gains **Image speed-ups**: where WanGP offers accelerator profiles for the image model, choose one for that model and its keyframes render in a few steps instead of dozens. In side-by-side tests on an RTX 5070 Ti, Qwen Image 2.1's Viggle Turbo v0.2.1 (6 steps) and v0.2 (5 steps) matched its 40-step recipe at Native about 8 and 9 times faster (about 18 seconds a keyframe instead of 143), and MiniMax H3 Image's pDMD 4 matched its recipe about 1.3 times faster. Every profile is labelled from those tests as recommended, fastest or draft only, and the labels replace WanGP's own suggestion, which points at a profile that tested as draft only. While a profile is chosen, the step and CFG boxes show what it sets and keep your own values for that model for when you turn it off; a keyframe's exclusions are written into its prompt at the profile's CFG of 1, and its LoRAs download the first time it is used. Qwen Image 2.1 Turbo, a separate model, remains about as fast. Nothing changes until you choose a profile. |
 | **3.48** | 2026-12-21 | **A keyframe with several photos of one character no longer names someone its prompt doesn't.** When a keyframe sends two or more reference photos of the same character, StoryForge tells the image model they show one person from different angles. That sentence used the character's library name even when the prompt calls the character something else, which pointed the model at a name it could not find in the scene. The name is now used only when the prompt uses it; otherwise the sentence says the photos show one person without naming anyone. Keyframes whose prompts use the library name are unchanged. Also included, off by default: `IMAGE_REFERENCE_LEGEND`, which labels each reference picture's role for the image model ("image 1 is the scene to edit, image 2 is a photograph of …"). Side-by-side tests on five image models found it did not improve the results, so it stays off. |
 | **3.47** | 2026-12-21 | **Older single step settings are now stored per model.** Before 3.42 a project, and the app-wide **Default models**, held one image step count for whatever model rendered; since then it was read as the count for the pinned model and shown as carried over. It is now converted as a project or the defaults load: it becomes the pinned model's own entry under **Image steps**, saved that way with the next change. On a project with no pinned model, where the count applied to whatever model rendered, it is dropped and noted in the log; in the defaults with no default model it is kept for Krea 2 Turbo Edit, the default when it was saved. Old project files and exports still import. The "carried over" note and the "older setting" row are gone; every other step setting works as before. |
 | **3.46** | 2026-12-21 | **New projects start on FLUX 3 Klein at its Native size.** The built-in default image model for new projects changes from Krea 2 Turbo Edit to FLUX 3 Klein, with keyframes at Native (2048×1152 at 16:9 or 9:16) and clips at Standard. In side-by-side tests on an RTX 5070 Ti it followed a detailed scene description best of the fast models (9 of 10, with legible shop labels and small props) in about 14 seconds a keyframe, reads long prompts in full, and handled StoryForge's edits of a carried-over frame, moving the camera and the pose while keeping the face. MiniMax H3 Image remains the choice for the most detailed frames, and Krea 2 Turbo Edit is a click away in Project Settings. Existing projects keep their model and quality, and saved **Default models** still win, so nothing changes where one is set. The New Project form's quality list gains **automatic** (Native where the image model has a native size for the project's shape, otherwise Standard) and **native**. A step count saved before 3.42 with no default model stays with Krea 2 Turbo Edit instead of moving to the new default. Krea 2 LoRAs do not load on FLUX 3 Klein. |
 | **3.45** | 2026-12-21 | **New Native keyframe size: MiniMax H3 Image renders at about 16 MP, with smaller copies for checks, thumbnails and clips.** Keyframe quality in Project Settings gains **Native**, the size the rendering image model works best at: 5472×3072 on MiniMax H3 Image, in about 40 seconds text-only on an RTX 5070 Ti (little more than it spends at the smaller sizes, which it renders on a 4 MP canvas anyway), 2752×1536 on Qwen Image 2.1, and 2048×1152 on FLUX 3 Klein. Other models render at High, and the settings screen shows the size and the measured time, or says it falls back to High, before you choose. Keyframe checks, QC and the concept reader now shrink an image larger than 2048 pixels or 6 MB to 1536 pixels instead of skipping it, so 6–8 MB concept uploads are read too; frames at Draft, Standard and High are sent exactly as before. Storyboard thumbnails show a 1536-pixel copy of a Native frame, and clips receive a copy of at most 4 MP. Clips never render at Native: choosing it keeps them at the quality they had. A face swap still returns a frame of about 1 MP, so a face-swapped Native keyframe is not 16 MP. A project set to Native will not open in an earlier version. Also new: a side-by-side image test script for developers, `npm run image:ab`. |
-| **3.44** | 2026-12-21 | **Keyframe prompts are kept within what the rendering model reads.** Only Krea 2 prompts were held to what their model reads, so FLUX.2 Klein, FLUX.1, Z-Image and Ming, which read about 370 words and drop the rest without a word, often lost the end of a long keyframe prompt, where the headcount and the cast and wardrobe lines sit. Every model whose text encoder reads about 512 tokens is now written to 350 words by default, set by **Short-context image models** under Settings → Prompt length limits, which replaces the Krea-only box and keeps its value; Qwen-Image 20B is held to 700 words, and models that read long prompts only by your own limits. Prompts are sized for the model the keyframes will actually render on, including the one used when the pinned model cannot take the project's reference photos, and on a project with a pinned image model they are worded for it too. **prompt_too_long** is checked at render against that model, with the advisory **prompt_long_with_references** where Krea 2 reads past its window because photos are attached. Scenes written for a model that reads longer prompts, such as a storyboard written for Qwen Image 2.1 and rendered on Krea 2, are flagged on the Storyboard with **Rewrite keyframe prompts**, which rewrites only those scenes' image prompts. FLUX 3, Qwen Image 2.1, MiniMax H3 Image, Z-Image, Ideogram and HiDream get prompt guidance of their own, taken from the notes WanGP ships for each, and a FLUX 3 prompt line starting with `#`, which the model would skip, keeps its words. Rewrite a project's keyframe prompts to get the new wording and lengths. |
 
 ---
 
@@ -140,10 +140,12 @@ recent updates are kept below — every release ever made is in
   per-LoRA strengths. Search either catalog by label, filename or trigger word.
   Trigger words are read from WanGP's sidecar metadata and appended to prompts
   automatically when missing.
-- **Video speed-ups** — apply WanGP's own accelerator profiles (AnyFlow 2.0,
-  HyperFlow, DMAD, pi-H3) whole, and turn on MiniMax H3 reference compression for
-  up to about twice as fast reference-mode clips, wherever WanGP offers them. See
-  [Video speed-ups](#video-speed-ups).
+- **Video and image speed-ups** — apply WanGP's own accelerator profiles whole:
+  AnyFlow 2.0, HyperFlow, DMAD and pi-H3 for clips, and Viggle Turbo, Pruna and
+  pDMD for keyframes, each keyframe profile labelled from StoryForge's own tests.
+  Turn on MiniMax H3 reference compression for up to about twice as fast
+  reference-mode clips, wherever WanGP offers it. See
+  [Video speed-ups](#video-speed-ups) and [Model selection](#model-selection).
 - **Editable scene cards and prompts** — correct a scene's objective, beat, visual,
   action or camera, then rewrite just that scene's prompts. Two model calls rather
   than the whole storyboard, with every other scene and its hand edits untouched.
@@ -1155,7 +1157,11 @@ model, which applied to whatever rendered, is dropped and noted in the log. Proj
 way: the **Image steps** box under **Denoising steps** shows what *Auto* resolves
 to for the model that will render (for example `Auto · 16 (FLUX 3 Klein recipe)`)
 and edits that model's count only, with **Reset to recommended** to go back to
-the recipe. On a WanGP older than 21.33, whose defaults may be saved UI state
+the recipe. When an image speed-up profile is chosen for that model (see
+[Model selection](#model-selection)), the box shows the profile's count instead,
+marked *set by* the profile, and your count is kept for when you turn it off.
+Profiles are chosen per project; these defaults do not set one. On a WanGP older
+than 21.33, whose defaults may be saved UI state
 rather than the recipe, keyframes keep the earlier rule: the model's count when
 something is accelerating it, otherwise a floor that scales with quality.
 
@@ -1894,6 +1900,35 @@ Qwen Image 2.1 (`loras/qwen21`) or H3 Image (`loras/minimax_h3`, shared with H3 
 selection is checked against the model it lands on, and anything the model does not
 have is dropped and logged.
 
+**Image speed-ups.** Where WanGP offers accelerator profiles for the model that
+renders keyframes, the project's **Settings** screen lists them under **Image
+speed-ups**, and a choice is stored for that model only. A profile is WanGP's own
+recipe for running the model fast: accelerator LoRAs, a step count, a CFG and a
+sampler, applied whole. While one is chosen, the **Image steps** and **Guidance
+(CFG)** boxes show its values (`6 (set by Viggle Turbo v0.2.1 6 Steps)`), and your
+own numbers for that model are kept for when you go back to **None**. Most
+profiles run at CFG 1, where a negative prompt has no effect, so a keyframe's
+exclusions are written into its prompt instead. Accelerator LoRAs among the
+project's image LoRAs give way to the profile's own, which WanGP downloads the
+first time a keyframe uses them. "(Reset)" profiles are not listed, because
+**None** already renders the model's own recipe. Each profile is labelled from
+side-by-side keyframe tests on the same RTX 5070 Ti, and those labels replace
+WanGP's own suggestion, which is shown only for a profile not yet tested:
+
+| Model | Profile | Label | At Native, against the model's recipe |
+|---|---|---|---|
+| Qwen Image 2.1 | Viggle Turbo v0.2.1 6 Steps | recommended for keyframes | about 8× faster (18 s against 143 s) |
+| Qwen Image 2.1 | Viggle Turbo v0.2 5 Steps | recommended for keyframes | about 9× faster |
+| Qwen Image 2.1 | Viggle Turbo 4 Steps | fastest; small text softens | about 11× faster |
+| Qwen Image 2.1 | Pruna v0.1 8 Steps, Pruna v0.1 5 Steps | draft only (WanGP suggests the 8-step one) | about 7× and 10× faster |
+| MiniMax H3 Image | pDMD 4 Steps | recommended at Native | about 1.3× faster (28 s against 36 s) |
+| MiniMax H3 Image | pDMD 2 Steps | draft only; avoid below Native, where it leaves a mesh texture | about 2× faster |
+
+Qwen Image 2.1 Turbo, a separate distilled model, is about as fast as the best
+Qwen 2.1 profile at similar quality; a profile is for staying on the standard
+model and its LoRAs. FLUX 3 Klein and Krea 2 Turbo Edit offer no profiles. Profiles
+need MCP v2.
+
 The current default MCP API v2.1 is supported alongside v1 and v2. Its compact
 Gallery-based results are resolved back to final media paths, so a completed
 render can be attached to its scene even when WanGP omits `generated_files`.
@@ -1975,6 +2010,8 @@ The project's **Settings** screen offers two of WanGP's own speed-ups for the
 video model, under **Video speed-ups**. Both are read from WanGP for the model
 that will actually render, so the section shows only what that model offers —
 on an older WanGP it shows neither, and renders behave exactly as before.
+Keyframes have their own profiles, under **Image speed-ups** (see
+[Model selection](#model-selection)).
 
 **Accelerator profile.** WanGP publishes per-model recipes for running fast:
 accelerator LoRAs, a step count and sampler settings that only work together

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { LoraSelector } from "@/components/settings/lora-selector";
 import { VideoSpeedups } from "@/components/settings/video-speedups";
+import { ImageSpeedups } from "@/components/settings/image-speedups";
 import type { ReferenceCompression } from "@/lib/wangp/reference-compression";
 import { ConceptImages } from "@/components/settings/concept-images";
 import { ClimaxSettings } from "@/components/settings/climax-settings";
@@ -28,7 +29,12 @@ import {
 import { familyOf, isMinimaxFamily, type ModelFamily } from "@/lib/wangp/family";
 import { isStandardQwen21Model } from "@/lib/wangp/qwen21";
 import { imageStepOverride, type ImageStepOverride } from "@/lib/wangp/steps";
-import type { ImageGuidanceChoice, ImageNativeChoice, ImageStepsChoice } from "@/lib/services/wangp-service";
+import type {
+  ImageGuidanceChoice,
+  ImageNativeChoice,
+  ImageProfileChoice,
+  ImageStepsChoice,
+} from "@/lib/services/wangp-service";
 
 type ModelsResponse = { models: WangpModel[]; total: number; availabilityKnown: boolean };
 
@@ -53,6 +59,8 @@ type ModelChoice = {
     guidance?: ImageGuidanceChoice;
     /** The Native keyframe size; null when none is known (renders at High). */
     native?: ImageNativeChoice;
+    /** The accelerator profile applied to this model, which then sets its steps and CFG. */
+    profile?: ImageProfileChoice;
   } | null;
   video: { modelType: string; name: string } | null;
 };
@@ -171,6 +179,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
 
       imageStepsFor?: { modelType: string; steps: number | null };
       imageGuidanceFor?: { modelType: string; guidance: number | null };
+      imageAcceleratorProfileFor?: { modelType: string; profileId: string | null };
       videoSteps?: number | null;
       videoAcceleratorProfile?: string | null;
       referenceCompression?: ReferenceCompression;
@@ -886,7 +895,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             switching back brings it back. A step count in an accelerator LoRA&apos;s name
             (<code>Lightning-8steps</code> → 8) still wins. Clips, and keyframes on a WanGP older
             than 21.33, decide automatically from the model and its LoRAs and hold a floor that
-            scales with quality.
+            scales with quality. An image speed-up profile, below, sets the keyframe steps and CFG
+            while it is chosen.
           </p>
           <div className="flex flex-wrap gap-4">
             <ImageStepsField
@@ -920,6 +930,16 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             onSave={(patch) => void save(patch)}
           />
         </div>
+
+        <ImageSpeedups
+          modelType={resolvedImageType || undefined}
+          modelName={choice?.image?.name}
+          profileId={resolvedImageType ? project.imageAcceleratorProfiles?.[resolvedImageType] : undefined}
+          atNative={project.resolutionPreset === "native" && choice?.image?.native !== null}
+          standardQwen21={standardQwen21}
+          busy={busy}
+          onSave={(patch) => void save(patch)}
+        />
 
         <VideoSpeedups
           modelType={choice?.video?.modelType ?? project.videoModel}
@@ -1180,29 +1200,33 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
 /**
  * Guidance (CFG) for the model that will render, offered only where that model
  * has a CFG setting. Like the step count, a value is remembered for that model
- * alone and bounded by what it publishes.
+ * alone and bounded by what it publishes. An accelerator profile that sets the
+ * CFG owns it: the field shows the profile's value and keeps the user's aside.
  */
 function ImageGuidanceField({
   image,
   busy,
   onSave,
 }: {
-  image: { modelType: string; name: string; guidance?: ImageGuidanceChoice } | null;
+  image: { modelType: string; name: string; guidance?: ImageGuidanceChoice; profile?: ImageProfileChoice } | null;
   busy: boolean;
   onSave: (patch: { imageGuidanceFor: { modelType: string; guidance: number | null } }) => void;
 }) {
   const guidance = image?.guidance;
   if (!image || !guidance?.exposed) return null;
   const { modelType, name } = image;
-  const override = guidance.override;
+  const byProfile = guidance.source === "accelerator_profile";
+  const override = byProfile ? undefined : guidance.override;
   const lowest = Math.max(0, guidance.min ?? 0);
   const highest = Math.min(50, guidance.max ?? 50);
   const accepts = (value: number) =>
     Number.isFinite(value) && value >= lowest && value <= highest &&
     (!guidance.allowed?.length || guidance.allowed.includes(value));
-  const autoLabel = guidance.auto === undefined
-    ? "auto"
-    : `Auto · ${guidance.auto} (${guidance.autoSource === "storyforge" ? "StoryForge setting" : `${name} recipe`})`;
+  const autoLabel = byProfile
+    ? `${guidance.value} (set by ${image.profile?.name ?? "the accelerator profile"})`
+    : guidance.auto === undefined
+      ? "auto"
+      : `Auto · ${guidance.auto} (${guidance.autoSource === "storyforge" ? "StoryForge setting" : `${name} recipe`})`;
   const reset = () => onSave({ imageGuidanceFor: { modelType, guidance: null } });
 
   return (
@@ -1210,14 +1234,14 @@ function ImageGuidanceField({
       <label>
         <span className="block">Guidance (CFG) · {name}</span>
         <input
-          key={`${modelType}:${override ?? ""}`}
+          key={`${modelType}:${override ?? ""}:${byProfile}`}
           type="number"
           min={lowest}
           max={highest}
           step={guidance.step ?? "any"}
           defaultValue={override ?? ""}
           placeholder={override === undefined ? autoLabel : "auto"}
-          disabled={busy}
+          disabled={busy || byProfile}
           onBlur={(e) => {
             const raw = e.target.value.trim();
             if (raw === "") {
@@ -1227,19 +1251,27 @@ function ImageGuidanceField({
             const next = Number(raw);
             if (accepts(next) && next !== override) onSave({ imageGuidanceFor: { modelType, guidance: next } });
           }}
-          className="mt-1 w-72 max-w-full rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent"
+          className="mt-1 w-72 max-w-full rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-60"
         />
       </label>
-      <span className="mt-1 block text-slate-500">
-        {[
-          guidance.allowed?.length
-            ? `Accepts ${guidance.allowed.join(", ")}.`
-            : guidance.min !== undefined || guidance.max !== undefined
-              ? `Accepts ${lowest} to ${highest}.`
-              : undefined,
-          "Higher follows the prompt, and any exclusions sent as a negative prompt, more strictly.",
-        ].filter(Boolean).join(" ")}
-      </span>
+      {byProfile ? (
+        guidance.setAside !== undefined ? (
+          <span className="mt-1 block text-slate-500">
+            your {guidance.setAside} for {name} is kept for when the profile is off
+          </span>
+        ) : null
+      ) : (
+        <span className="mt-1 block text-slate-500">
+          {[
+            guidance.allowed?.length
+              ? `Accepts ${guidance.allowed.join(", ")}.`
+              : guidance.min !== undefined || guidance.max !== undefined
+                ? `Accepts ${lowest} to ${highest}.`
+                : undefined,
+            "Higher follows the prompt, and any exclusions sent as a negative prompt, more strictly.",
+          ].filter(Boolean).join(" ")}
+        </span>
+      )}
       {override !== undefined ? (
         <span className="mt-1 flex flex-wrap items-center gap-2 text-slate-500">
           your setting for {name}
@@ -1277,8 +1309,10 @@ function nativeHint(native: ImageNativeChoice, modelName: string): string {
 }
 
 /** Why the automatic count is what it is, as the placeholder says it. */
-function autoStepsLabel(steps: ImageStepsChoice, modelName: string): string {
+function autoStepsLabel(steps: ImageStepsChoice, modelName: string, profileName?: string): string {
   switch (steps.reason) {
+    case "accelerator_profile":
+      return `set by ${profileName ?? "the accelerator profile"}`;
     case "recipe":
     case "model_guidance":
       return `${modelName} recipe`;
@@ -1300,7 +1334,9 @@ function autoStepsLabel(steps: ImageStepsChoice, modelName: string): string {
  *
  * A count belongs to one model, so the box is labelled with it and edits only
  * its entry. With WanGP unreachable it still edits the pinned model's entry
- * from the stored settings; with no pin there is no model to key it to.
+ * from the stored settings; with no pin there is no model to key it to. An
+ * accelerator profile with a step count owns it: the box shows the profile's
+ * count and keeps the user's aside.
  */
 function ImageStepsField({
   project,
@@ -1309,7 +1345,7 @@ function ImageStepsField({
   onSave,
 }: {
   project: ProjectRecord["project"];
-  image: { modelType: string; name: string; steps?: ImageStepsChoice } | null;
+  image: { modelType: string; name: string; steps?: ImageStepsChoice; profile?: ImageProfileChoice } | null;
   busy: boolean;
   onSave: (patch: { imageStepsFor?: { modelType: string; steps: number | null } }) => void;
 }) {
@@ -1331,6 +1367,7 @@ function ImageStepsField({
 
   const name = image?.name ?? modelType;
   const steps = image?.modelType === modelType ? image.steps : undefined;
+  const byProfile = steps?.reason === "accelerator_profile";
   // Without WanGP's answer, read the same rule the render uses from the stored settings.
   const override: Pick<ImageStepOverride, "steps"> | undefined = steps
     ? steps.override
@@ -1338,19 +1375,24 @@ function ImageStepsField({
 
   const reset = () => onSave({ imageStepsFor: { modelType, steps: null } });
   const caption = override ? `your setting for ${name}` : undefined;
+  const placeholder = !steps || override
+    ? "auto"
+    : byProfile
+      ? `${steps.value} (${autoStepsLabel(steps, name, image?.profile?.name)})`
+      : `Auto · ${steps.value} (${autoStepsLabel(steps, name)})`;
 
   return (
     <div className="text-xs text-slate-400" data-testid="image-steps">
       <label>
         <span className="block">Image steps · {name}</span>
         <input
-          key={`${modelType}:${override?.steps ?? ""}`}
+          key={`${modelType}:${override?.steps ?? ""}:${byProfile}`}
           type="number"
           min={1}
           max={200}
           defaultValue={override?.steps ?? ""}
-          placeholder={steps && !override ? `Auto · ${steps.value} (${autoStepsLabel(steps, name)})` : "auto"}
-          disabled={busy}
+          placeholder={placeholder}
+          disabled={busy || byProfile}
           onBlur={(e) => {
             const raw = e.target.value.trim();
             if (raw === "") {
@@ -1363,9 +1405,14 @@ function ImageStepsField({
               onSave({ imageStepsFor: { modelType, steps: next } });
             }
           }}
-          className="mt-1 w-72 max-w-full rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent"
+          className="mt-1 w-72 max-w-full rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-60"
         />
       </label>
+      {byProfile && steps?.setAside ? (
+        <span className="mt-1 block text-slate-500">
+          your {steps.setAside.steps} for {name} is kept for when the profile is off
+        </span>
+      ) : null}
       {caption ? (
         <span className="mt-1 flex flex-wrap items-center gap-2 text-slate-500">
           {caption}

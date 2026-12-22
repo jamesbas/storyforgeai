@@ -17,6 +17,8 @@ import {
   updateProjectModels,
 } from "@/lib/services/project-service";
 import { parseAcceleratorProfile, profileGuidance } from "@/lib/wangp/accelerator-profile";
+import { imageProfileAdvice, imageProfileNote, pickableImageProfiles } from "@/lib/wangp/image-profile-notes";
+import { IMAGE_PROFILES } from "@/scripts/image-ab/tests";
 import { setWangpClient } from "@/lib/wangp/factory";
 import { resetLoraCatalogCache } from "@/lib/wangp/lora-catalog";
 import type { WangpModelSchema } from "@/lib/schemas/wangp";
@@ -244,5 +246,36 @@ describe("an image accelerator profile on a project", () => {
     const record = await getProjectRecord(id);
     const { project: imported } = await importProject(JSON.parse(JSON.stringify(record)));
     expect(imported.imageAcceleratorProfiles).toEqual({ qwen_image_21_7B: VIGGLE });
+  });
+});
+
+describe("StoryForge's notes in the image profile picker", () => {
+  const PRUNA_8 = "accelerator_profile:qwen21/Pruna v0.1 8 Steps.json";
+  const KLEIN_BASE = IMAGE_PROFILES.flux3_klein_base[0];
+  const H3_RESET = "accelerator_profile:minimax_h3_image/H3-Image 6 Steps (Reset).json";
+
+  it("has a note for every profile tested on the GPU and none for an untested one", () => {
+    const tested = [...IMAGE_PROFILES.qwen_image_21_7B, ...IMAGE_PROFILES.minimax_h3_image];
+    expect(tested.filter((id) => !imageProfileNote(id))).toEqual([]);
+    expect(imageProfileNote(KLEIN_BASE)).toBeUndefined();
+    expect(imageProfileNote("toString")).toBeUndefined();
+  });
+
+  it("shows WanGP's recommended mark only where StoryForge has no note", () => {
+    expect(imageProfileAdvice({ id: PRUNA_8, recommended: true })).toMatchObject({
+      note: { verdict: "draft" },
+      wangpSuggestion: false,
+    });
+    expect(imageProfileAdvice({ id: KLEIN_BASE, recommended: true })).toEqual({ wangpSuggestion: true });
+    expect(imageProfileAdvice({ id: KLEIN_BASE, recommended: false })).toEqual({ wangpSuggestion: false });
+  });
+
+  it("hides a (Reset) profile unless it is the one already chosen", () => {
+    const listed = [
+      { id: H3_RESET, name: "H3-Image 6 Steps (Reset)" },
+      { id: PDMD4, name: "pDMD 4 Steps" },
+    ];
+    expect(pickableImageProfiles(listed).map((profile) => profile.id)).toEqual([PDMD4]);
+    expect(pickableImageProfiles(listed, H3_RESET).map((profile) => profile.id)).toEqual([H3_RESET, PDMD4]);
   });
 });

@@ -394,6 +394,26 @@ export default function HelpPage() {
             model publishes.
           </p>
           <p className={p}>
+            <strong>Image speed-ups</strong>, below the step boxes, appear when WanGP offers
+            accelerator profiles for the model that renders keyframes (Qwen Image 2.1 and MiniMax H3
+            Image; FLUX 3 Klein and Krea 2 offer none). A profile is WanGP&apos;s own recipe for
+            running that model fast — accelerator LoRAs, a step count, a CFG and a sampler — applied
+            whole and remembered for that model only. While one is chosen, the step and CFG boxes
+            show its values, marked <em>set by</em> the profile, and a number you typed for that
+            model is kept for when you go back to <strong>None</strong>. Most profiles run at CFG 1,
+            where a negative prompt does nothing, so a keyframe&apos;s exclusions are written into
+            its prompt instead. Accelerator LoRAs in the image LoRA list give way to the
+            profile&apos;s own, which WanGP downloads the first time a keyframe uses them. Each
+            profile is labelled from StoryForge&apos;s side-by-side keyframe tests: on Qwen Image
+            2.1, Viggle Turbo v0.2.1 (6 steps) and v0.2 (5 steps) matched the 40-step recipe about
+            8–9× faster at Native, Viggle Turbo 4 is fastest but softens small text, and both Pruna
+            profiles are for drafts, including the one WanGP suggests; on H3 Image, pDMD 4 matches
+            the recipe a little faster at Native, and pDMD 2 is for drafts and leaves a mesh texture
+            below Native. WanGP&apos;s own suggestion is shown only for a profile StoryForge has not
+            tested. Qwen Image 2.1 Turbo, a separate distilled model, is about as fast as the best
+            Qwen 2.1 profile; a profile is for staying on the standard model and its LoRAs.
+          </p>
+          <p className={p}>
             <strong>Video speed-ups</strong>, also on the project settings screen, appear only when
             WanGP offers them for the video model. An <em>accelerator profile</em> is WanGP&apos;s own
             recipe — accelerator LoRAs, step count and sampler — applied whole, so its step count
@@ -2335,7 +2355,8 @@ export default function HelpPage() {
             only does anything with guidance on (CFG above 1, or above 0 on Krea 2) or with NAG
             active, so Qwen Image 2.1 Turbo and Z-Image Turbo, which run with guidance off, have
             their exclusions folded in, and FLUX.2 Klein Base and FLUX 3 Klein Base, which run with
-            it on, receive a real negative prompt. Setting a model&apos;s CFG under{" "}
+            it on, receive a real negative prompt. An image speed-up profile&apos;s CFG counts the same
+            way, so at its CFG 1 the exclusions are folded in. Setting a model&apos;s CFG under{" "}
             <strong>Denoising steps</strong> moves it between the two. Clips, and keyframes on MCP
             v1, are routed by model family as before.
           </p>
