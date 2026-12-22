@@ -1640,18 +1640,24 @@ export async function buildImageManifest(args: {
   // Render-time only (SPEC-015): built from what is actually sent, after
   // trimming and substitution, so it is never stored and seams never see it.
   const promptText = fiboPromptText(args.prompt);
+  // The library name, only where the prompt itself uses it: a name the prompt
+  // never mentions points the model at nobody in the scene.
+  const subject = legendSubject(args.referenceSubject, promptText);
   const legendStyle = config.flags.imageReferenceLegend ? legendStyleFor(profile.promptFamily) : undefined;
   const legend = legendStyle && legendAllowed(legendStyle, config.media.imageReferenceLegendStyles)
     ? referenceLegend(legendStyle, {
         sceneFrame: Boolean(imageGuide) || sceneReference,
         photos: photoCount,
-        subject: legendSubject(args.referenceSubject, promptText),
+        subject,
       })
     : "";
   // The legend names every picture, so the several-photos directive would repeat it.
   const referenceDirective = !legend && args.referenceSubject && photoCount > 1
-    ? ` The ${photoCount} character reference photographs show the same person, ${args.referenceSubject},` +
-      ` from different angles. Use them together for ${args.referenceSubject}'s identity, not as separate people.`
+    ? typeof subject === "object"
+      ? ` The ${photoCount} character reference photographs show the same person, ${subject.name},` +
+        ` from different angles. Use them together for ${subject.name}'s identity, not as separate people.`
+      : ` The ${photoCount} character reference photographs show the same person from different angles.` +
+        " Use them together for that person's identity, not as separate people."
     : "";
   const prompt = fibo
     ? mapFiboDescription(args.prompt, (text) => withTriggerWords(`${text}${referenceDirective}`, loras))

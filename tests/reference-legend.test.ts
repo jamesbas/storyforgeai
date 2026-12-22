@@ -131,6 +131,17 @@ describe("the reference legend at render", () => {
     );
   });
 
+  /** The photos' library name was written even into a prompt that calls her something else. */
+  it("leaves a name the prompt does not use out of the several-photos directive", async () => {
+    const manifest = await render("qwen_image_21_7B", {
+      imageRefs: ["C:/library/tracey-1.png", "C:/library/tracey-2.png"], referenceSubject: "Tracey",
+    });
+    expect(manifest.settings.prompt).toBe(
+      `${EDIT} The 2 character reference photographs show the same person from different angles.` +
+        " Use them together for that person's identity, not as separate people.",
+    );
+  });
+
   it("changes nothing but the prompt", async () => {
     const off = await render("minimax_h3_image");
     legendOn();

@@ -916,7 +916,8 @@ export default function HelpPage() {
               known model limits: Qwen Image 2.1 allows the tested combination of one carried frame
               plus four photos, while Krea 2 allows two total images. Other multiple-reference models
               default to four total; single-reference models get one. Extra photos are identified
-              as angles of the same person, not additional people. Reference-to-video settings and
+              as angles of the same person, not additional people, and named only when the prompt
+              uses that character&apos;s name. Reference-to-video settings and
               face-swap photo handling are separate and unchanged. Requires an
               image model that accepts reference images; if the pinned model cannot, StoryForgeAI
               substitutes one that can. The background behind the subject is stripped automatically,
