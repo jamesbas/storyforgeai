@@ -108,6 +108,15 @@ export const config = {
      */
      h3NativePromptFormat: bool(process.env.H3_NATIVE_PROMPT_FORMAT, true),
     /**
+     * Name each reference picture's role at render (SPEC-015): "<image1> is the
+     * scene to edit. <image2> is a photograph of Maya." in the rendering
+     * model's own convention.
+     *
+     * Off until side-by-side renders show it helps: it changes the prompt of
+     * every keyframe sent with two or more images.
+     */
+    imageReferenceLegend: bool(process.env.IMAGE_REFERENCE_LEGEND, false),
+    /**
      * Durable task state and recovery (SPEC-008).
      *
      * Off until live reconciliation is proven. While off the legacy in-memory
@@ -313,6 +322,12 @@ export const config = {
      * is diluted. Measurably better on with a character photo.
      */
     removeReferenceBackground: bool(process.env.WANGP_REMOVE_REFERENCE_BACKGROUND, true),
+    /**
+     * The legend styles `IMAGE_REFERENCE_LEGEND` may use: `qwen21`, `h3_image`,
+     * `flux3`, `plain` (Krea 2, FLUX.2). Empty allows every style.
+     */
+    imageReferenceLegendStyles: (process.env.IMAGE_REFERENCE_LEGEND_STYLES ?? "")
+      .split(",").map((style) => style.trim()).filter(Boolean),
     /**
      * Upscaler written onto a clip whose resolution was held down by a model
      * ceiling.

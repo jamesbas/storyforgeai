@@ -1,4 +1,6 @@
 import { QWEN21_STANDARD_GUIDANCE } from "@/lib/wangp/qwen21";
+import { imagePromptFamilyOf } from "@/lib/wangp/image-capabilities";
+import { legendStyleFor, legendSubject, referenceLegend, withReferenceLegend } from "@/lib/wangp/reference-legend";
 
 /**
  * The named image A/B tests (SPEC-014 T1), as a pure registry: test name →
@@ -42,6 +44,10 @@ export type AbInputs = {
   characterPhoto?: string;
   /** The text of `--prompt-file`: replaces Appendix A in `reference`, required by `handoff`. */
   prompt?: string;
+  /** `--legend`: each `reference`/`handoff` arm again with SPEC-015's reference legend. */
+  legend?: boolean;
+  /** `--subject`: who the photo shows, named in the legend when the prompt uses the name. */
+  subject?: string;
 };
 
 export type AbRun = {
@@ -283,12 +289,12 @@ function referenceArms(prompts: AbPrompts, inputs: AbInputs): Arm[] {
   ];
   // KI: the first reference is the main subject (the carried frame to edit),
   // the rest are people (the character photo) — StoryForge's own encoding.
-  return sizes.map(([model, resolution]): Arm => ({
+  return withLegendArms(sizes.map(([model, resolution]): Arm => ({
     model, arm: "carried-plus-photo",
     variable: `KI edit of the carried frame plus one character photo, ${resolution}` +
       (inputs.prompt === undefined ? "" : ", prompt from --prompt-file"),
     settings: (seed) => settingsFor(model, { prompt: inputs.prompt ?? prompts.appendixA, seed, resolution, refs }),
-  }));
+  })), inputs);
 }
 
 /**
@@ -310,7 +316,7 @@ function handoffArms(inputs: AbInputs): Arm[] {
     ["flux2_klein_9b", HD, "control"],
     ["qwen_image_21_7B", HD, "control"],
   ];
-  return arms.map(([model, resolution, path]): Arm => ({
+  return withLegendArms(arms.map(([model, resolution, path]): Arm => ({
     model,
     arm: "handoff",
     variable: path === "control"
@@ -319,7 +325,39 @@ function handoffArms(inputs: AbInputs): Arm[] {
     settings: (seed) => settingsFor(model, path === "control"
       ? { prompt, seed, resolution, guide: carried, refs: [photo] }
       : { prompt, seed, resolution, refs: [carried, photo] }),
-  }));
+  })), inputs);
+}
+
+/**
+ * Each arm, followed under `--legend` by the same arm with the reference
+ * legend appended (SPEC-015). The legend comes from the arm's own settings,
+ * through the functions the render uses: the frame counts as the scene whether
+ * it goes as the Control Image (IV) or the first reference (KI), and
+ * `--subject` is named only where the prompt uses that name.
+ */
+function withLegendArms(arms: Arm[], inputs: AbInputs): Arm[] {
+  if (!inputs.legend) return arms;
+  return arms.flatMap((arm): Arm[] => {
+    const style = legendStyleFor(imagePromptFamilyOf(arm.model));
+    if (!style) return [arm];
+    return [arm, {
+      ...arm,
+      arm: `${arm.arm}+legend`,
+      variable: `${arm.variable}, with the ${style} reference legend`,
+      settings: (seed) => {
+        const settings = arm.settings(seed);
+        const prompt = String(settings.prompt);
+        const refs = Array.isArray(settings.image_refs) ? settings.image_refs.length : 0;
+        const ki = settings.video_prompt_type === "KI";
+        const legend = referenceLegend(style, {
+          sceneFrame: typeof settings.image_guide === "string" || ki,
+          photos: refs - (ki ? 1 : 0),
+          subject: legendSubject(inputs.subject, prompt),
+        });
+        return { ...settings, prompt: withReferenceLegend(prompt, legend) };
+      },
+    }];
+  });
 }
 
 export const AB_TESTS: Record<AbTestName, TestDefinition> = {
@@ -349,12 +387,12 @@ export const AB_TESTS: Record<AbTestName, TestDefinition> = {
     arms: (prompts) => nativeArms(prompts),
   },
   reference: {
-    description: "Appendix A (or --prompt-file) as a KI edit of a carried frame plus one character photo (--carried, --photo), on five models.",
+    description: "Appendix A (or --prompt-file) as a KI edit of a carried frame plus one character photo (--carried, --photo), on five models. --legend adds each arm with the reference legend.",
     seeds: [777],
     arms: (prompts, inputs) => referenceArms(prompts, inputs),
   },
   handoff: {
-    description: "A stored end-frame edit prompt (--prompt-file) on its carried frame plus a matching photo, as StoryForge sends each model: H3 Image and FLUX 3 Klein at Native, Krea 2, FLUX.2 Klein, Qwen 2.1.",
+    description: "A stored end-frame edit prompt (--prompt-file) on its carried frame plus a matching photo, as StoryForge sends each model: H3 Image and FLUX 3 Klein at Native, Krea 2, FLUX.2 Klein, Qwen 2.1. --legend adds each arm with the reference legend.",
     seeds: [777, 2024],
     arms: (_prompts, inputs) => handoffArms(inputs),
   },

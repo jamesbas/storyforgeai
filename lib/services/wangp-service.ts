@@ -86,6 +86,14 @@ import { APP_VERSION } from "@/lib/version";
 import { unloadPlanningModelForGeneration } from "@/lib/services/llm-runtime-service";
 import { isStandardQwen21Model, QWEN21_STANDARD_GUIDANCE, qwen21ImageOverrides } from "@/lib/wangp/qwen21";
 import { imagePromptWarnings } from "@/lib/agents/prompt-validation";
+import { countWords } from "@/lib/agents/media-prompt-spec";
+import {
+  legendAllowed,
+  legendStyleFor,
+  legendSubject,
+  referenceLegend,
+  withReferenceLegend,
+} from "@/lib/wangp/reference-legend";
 import type { ImageGateContext } from "@/lib/agents/prompt-gate";
 import { gateVideoPrompt, type VideoGateContext } from "@/lib/agents/video-prompt-gate";
 
@@ -1629,13 +1637,28 @@ export async function buildImageManifest(args: {
   }
 
   const photoCount = imageRefs.length - (sceneReference ? 1 : 0);
-  const referenceDirective = args.referenceSubject && photoCount > 1
+  // Render-time only (SPEC-015): built from what is actually sent, after
+  // trimming and substitution, so it is never stored and seams never see it.
+  const promptText = fiboPromptText(args.prompt);
+  const legendStyle = config.flags.imageReferenceLegend ? legendStyleFor(profile.promptFamily) : undefined;
+  const legend = legendStyle && legendAllowed(legendStyle, config.media.imageReferenceLegendStyles)
+    ? referenceLegend(legendStyle, {
+        sceneFrame: Boolean(imageGuide) || sceneReference,
+        photos: photoCount,
+        subject: legendSubject(args.referenceSubject, promptText),
+      })
+    : "";
+  // The legend names every picture, so the several-photos directive would repeat it.
+  const referenceDirective = !legend && args.referenceSubject && photoCount > 1
     ? ` The ${photoCount} character reference photographs show the same person, ${args.referenceSubject},` +
       ` from different angles. Use them together for ${args.referenceSubject}'s identity, not as separate people.`
     : "";
   const prompt = fibo
     ? mapFiboDescription(args.prompt, (text) => withTriggerWords(`${text}${referenceDirective}`, loras))
-    : withTriggerWords(`${fiboPromptText(args.prompt)}${referenceDirective}`, loras);
+    : withTriggerWords(
+      legend ? withReferenceLegend(promptText, legend) : `${promptText}${referenceDirective}`,
+      loras,
+    );
   // Guidance first: whether an exclusion reaches the render depends on the CFG
   // the job actually runs at. Only a v2 definition can answer that; v1 keeps
   // the family rules (SPEC-014 §8.3).
@@ -1720,6 +1743,8 @@ export async function buildImageManifest(args: {
     negativePath,
     negativeTerms,
     nag: profile.nag?.default ?? null,
+    legend: legend ? legendStyle : "none",
+    legendWords: countWords(legend),
     ...(qwen21.sampleSolver !== undefined
       ? { sampler: qwen21.sampleSolver, kvCache: qwen21.customSettings?.qwen21_kv_cache }
       : {}),

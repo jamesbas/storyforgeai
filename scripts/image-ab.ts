@@ -22,6 +22,7 @@ import { expandTest, RECIPES, testModels, type AbRun } from "./image-ab/tests";
  *   npm run image:ab -- negative-pairs --dry-run
  *   npm run image:ab -- steps --model flux3_klein_nvfp4
  *   npm run image:ab -- reference --carried <frame.png> --photo <person.png>
+ *   npm run image:ab -- handoff --carried <f> --photo <p> --prompt-file <edit.txt> --legend --subject Maya
  *
  * Each named test (`scripts/image-ab/tests.ts`) submits hand-built settings
  * with `runToCompletion`, the pattern of `krea-negative-ab.ts`, so StoryForge's
@@ -74,7 +75,13 @@ async function main(): Promise<number> {
   const runs = expandTest(args.test, prompts, {
     seeds: args.seeds,
     models: args.models,
-    inputs: { carriedFrame: args.carried, characterPhoto: args.photo, prompt },
+    inputs: {
+      carriedFrame: args.carried,
+      characterPhoto: args.photo,
+      prompt,
+      legend: args.legend,
+      subject: args.subject,
+    },
   });
   if (!runs.length) {
     console.error(`--model matched none of this test's models: ${testModels(args.test, prompts).join(", ")}.`);

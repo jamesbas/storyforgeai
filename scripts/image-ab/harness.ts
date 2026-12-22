@@ -47,15 +47,21 @@ export type AbArgs = {
   carried?: string;
   photo?: string;
   promptFile?: string;
+  /** `--legend`: add each reference/handoff arm again with the reference legend (SPEC-015). */
+  legend: boolean;
+  subject?: string;
 };
+
+/** The tests whose arms send a frame and a photo, and so can carry a legend. */
+const LEGEND_TESTS: readonly string[] = ["reference", "handoff"];
 
 const list = (value: string | undefined) =>
   (value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 
 /** `--flag value` and `--flag=value` alike; lists are comma-separated. */
 export function parseArgs(argv: readonly string[]): AbArgs {
-  const args: AbArgs = { force: false, dryRun: false, help: false };
-  const valued = new Set(["model", "seed", "out", "carried", "photo", "prompt-file"]);
+  const args: AbArgs = { force: false, dryRun: false, help: false, legend: false };
+  const valued = new Set(["model", "seed", "out", "carried", "photo", "prompt-file", "subject"]);
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
     if (token === "-h") {
@@ -71,6 +77,7 @@ export function parseArgs(argv: readonly string[]): AbArgs {
     if (name === "help" || name === "h") args.help = true;
     else if (name === "force") args.force = true;
     else if (name === "dry-run") args.dryRun = true;
+    else if (name === "legend") args.legend = true;
     else if (valued.has(name)) {
       const value = inline ?? argv[++index];
       if (value === undefined || value.startsWith("--")) throw new Error(`--${name} needs a value.`);
@@ -84,10 +91,15 @@ export function parseArgs(argv: readonly string[]): AbArgs {
       } else if (name === "out") args.out = value;
       else if (name === "carried") args.carried = value;
       else if (name === "prompt-file") args.promptFile = value;
+      else if (name === "subject") args.subject = value;
       else args.photo = value;
     } else {
       throw new Error(`Unknown option --${name}. Run with --help.`);
     }
+  }
+  if (args.subject !== undefined && !args.legend) throw new Error("--subject only applies with --legend.");
+  if (args.legend && args.test !== undefined && !LEGEND_TESTS.includes(args.test)) {
+    throw new Error(`--legend applies to the ${LEGEND_TESTS.join(" and ")} tests only.`);
   }
   return args;
 }
@@ -106,7 +118,7 @@ export function helpText(prompts: AbPrompts): string {
     "",
     "Usage: npm run image:ab -- <test> [--model a,b] [--seed n,m] [--out file.jsonl]",
     "                          [--carried frame.png --photo person.png] [--prompt-file prompt.txt]",
-    "                          [--dry-run] [--force]",
+    "                          [--legend [--subject name]] [--dry-run] [--force]",
     "",
     "Tests:",
     ...tests,
@@ -118,6 +130,8 @@ export function helpText(prompts: AbPrompts): string {
     "  --carried  reference/handoff: the frame to edit",
     "  --photo    reference/handoff: the character photo",
     "  --prompt-file  reference: replaces Appendix A; handoff: the stored edit prompt (required)",
+    "  --legend   reference/handoff: each arm again with the reference legend appended (SPEC-015)",
+    "  --subject  with --legend: who the photo shows; named only if the prompt uses the name",
     "  --dry-run  print the runs and their settings; submit nothing",
     "  --force    start even though WANGP_OUTPUT_DIR changed in the last 3 minutes",
     "",

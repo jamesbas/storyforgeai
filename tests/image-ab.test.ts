@@ -171,6 +171,42 @@ describe("the test registry", () => {
     expect(withResolvedRefs(ki!, outputs).image_refs).toEqual(["C:/out/duck-last.jpg"]);
     expect(() => withResolvedRefs(ki!, new Map())).toThrow(/did not render/);
   });
+
+  /** SPEC-015: the legend arm differs from its pair by the legend the render would append. */
+  it("adds each hand-off arm again with the reference legend under --legend", () => {
+    const edit = "Edit the supplied reference frame: Maya turns toward the sea.";
+    const runs = expandTest("handoff", prompts, {
+      seeds: [777],
+      inputs: {
+        carriedFrame: "C:/frames/carried.png", characterPhoto: "C:/library/maya.png", prompt: edit,
+        legend: true, subject: "Maya",
+      },
+    });
+    expect(runs).toHaveLength(10);
+    const pair = (model: string) => runs.filter((run) => run.model === model).map((run) => run.settings);
+    const withLegend = (model: string) => String(pair(model)[1]!.prompt);
+    expect(withLegend("minimax_h3_image")).toBe(`${edit} <Picture 1> is the scene to edit. <Picture 2> is a photograph of Maya.`);
+    expect(withLegend("flux3_klein_nvfp4"))
+      .toBe(`${edit} The first image is the scene to edit. The second image is a photograph of Maya.`);
+    expect(withLegend("krea2_turbo_edit")).toBe(`${edit} Image 1 is the scene to edit. Image 2 is a photograph of Maya.`);
+    // The Control Image (IV) is image 1, as a first KI reference is.
+    expect(withLegend("flux2_klein_9b")).toBe(`${edit} Image 1 is the scene to edit. Image 2 is a photograph of Maya.`);
+    expect(withLegend("qwen_image_21_7B")).toBe(`${edit} <image1> is the scene to edit. <image2> is a photograph of Maya.`);
+    const [plain, legend] = pair("qwen_image_21_7B");
+    expect(plain!.prompt).toBe(edit);
+    expect({ ...legend, prompt: edit }).toEqual(plain);
+    expect(runs.map((run) => run.id)).toContain("handoff/qwen_image_21_7B/handoff+legend/s777");
+  });
+
+  it("names --subject in the reference test only where the prompt does", () => {
+    const inputs = { carriedFrame: "C:/frames/carried.png", characterPhoto: "C:/library/tracey.png", legend: true };
+    const named = expandTest("reference", prompts, { inputs: { ...inputs, subject: "Maya" } });
+    expect(named).toHaveLength(10);
+    expect(named[1]!.settings.prompt).toBe(`${prompts.appendixA} <image1> is the scene to edit. <image2> is a photograph of Maya.`);
+    const other = expandTest("reference", prompts, { inputs: { ...inputs, subject: "Tracey" } });
+    expect(other[1]!.settings.prompt).toMatch(/<image2> is a photograph of the person the prompt names first\.$/);
+    expect(expandTest("reference", prompts, { inputs })).toHaveLength(10);
+  });
 });
 
 describe("the recent-render guard", () => {
@@ -243,10 +279,18 @@ describe("the command line", () => {
   it("reads options in either form", () => {
     expect(parseArgs(["steps", "--model", "z_image,flux2_klein_9b", "--seed=7", "--force", "--out", "r.jsonl"]))
       .toEqual({
-        test: "steps", models: ["z_image", "flux2_klein_9b"], seeds: [7], force: true, dryRun: false, help: false, out: "r.jsonl",
+        test: "steps", models: ["z_image", "flux2_klein_9b"], seeds: [7], force: true, dryRun: false, help: false,
+        legend: false, out: "r.jsonl",
       });
     expect(parseArgs(["handoff", "--prompt-file=scene2.txt"]).promptFile).toBe("scene2.txt");
     expect(() => parseArgs(["steps", "--seed", "x"])).toThrow(/whole numbers/);
     expect(() => parseArgs(["steps", "--bogus"])).toThrow(/Unknown option/);
+  });
+
+  it("takes --legend and --subject for the reference and hand-off tests only", () => {
+    expect(parseArgs(["handoff", "--legend", "--subject", "Maya"])).toMatchObject({ legend: true, subject: "Maya" });
+    expect(parseArgs(["reference", "--legend"])).toMatchObject({ legend: true });
+    expect(() => parseArgs(["reference", "--subject=Maya"])).toThrow(/only applies with --legend/);
+    expect(() => parseArgs(["steps", "--legend"])).toThrow(/reference and handoff tests only/);
   });
 });
