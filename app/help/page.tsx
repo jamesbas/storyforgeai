@@ -2579,6 +2579,10 @@ export default function HelpPage() {
             or a hand holds them up — StoryForge corrects the text, checks it again and carries on.
             Untying someone, opening clothing, someone else doing it or a different outcome is your
             decision: it waits under <strong>Physics</strong> on the scene and never stops a run.
+            One its readings disagreed on is only a note there, and may not be a problem at all.
+            Looking for corrections stops after a minute for every three scenes, so a long story is
+            not held up; anything it did not get to waits as well. Clothing that is described two ways
+            and a wrong number of people are left to the checks that already look for them.
             Choose <em>only tell me</em> in the setting to have nothing changed for you.
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5">

@@ -96,3 +96,9 @@ export function poseConflicts(
   const { card, prompts } = currentPoseReview(project, scenes, reviews, sceneId);
   return [...(card?.conflicts ?? []), ...(prompts?.conflicts ?? [])].filter((conflict) => !conflict.kept);
 }
+
+/** One the writer has to settle, rather than one that may not be a problem at all. */
+export const needsSettling = (conflict: PoseConflict): boolean => conflict.sure !== false;
+
+/** One StoryForge may still be able to correct without asking. */
+export const mayBePlain = (conflict: PoseConflict): boolean => Boolean(conflict.sure) && !conflict.tried;

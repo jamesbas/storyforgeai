@@ -12,8 +12,8 @@ const scene = (n: number): Scene => ({
   transitionIn: "Continuous", prompts: { startFramePrompt: `Start ${n}.`, endFramePrompt: `End ${n}.`, videoPromptSegment: "Clip." },
 } as unknown as Scene);
 const scenes = [scene(1), scene(2)];
-const reviewed = (index: number, why?: string) => ({
-  card: { key: cardPoseKey(project, scenes, index), conflicts: why ? [{ code: "pose_impossible" as const, where: "card" as const, statements: [], why, sure: true }] : [] },
+const reviewed = (index: number, why?: string, sure = true) => ({
+  card: { key: cardPoseKey(project, scenes, index), conflicts: why ? [{ code: "pose_impossible" as const, where: "card" as const, statements: [], why, sure }] : [] },
   prompts: { key: promptPoseKey(scenes[index]!)!, conflicts: [] },
 });
 const WHY = "Carl stands and Nina sits.";
@@ -33,11 +33,18 @@ const panel = (reviews?: PoseReviews, fixes?: PoseFix[]) => {
 describe("the Physics section of a scene", () => {
   it.each([
     ["nobody has looked", undefined, "not checked"],
-    ["nothing was found", { s2: reviewed(1) }, "nothing impossible"],
+    ["nothing was found", { s2: reviewed(1) }, "nothing to settle"],
     ["something was found", { s2: reviewed(1, WHY) }, "1 to settle"],
   ])("says so when %s", (_name, reviews, text) => {
     panel(reviews as PoseReviews | undefined);
     expect(screen.getByTestId("physics-panel")).toHaveTextContent(text);
+  });
+
+  it("only notes one the readings disagreed on, without opening for it or counting it", () => {
+    panel({ s2: reviewed(1, WHY, false) });
+    expect(screen.getByTestId("physics-panel")).not.toHaveAttribute("open");
+    expect(screen.getByTestId("physics-panel")).toHaveTextContent("nothing to settle · 1 note");
+    expect(screen.getByTestId("physics-note")).toHaveTextContent(`may not be a problem: ${WHY}`);
   });
 
   it("suggests ways to settle one, shows what each changes, and applies the one chosen", async () => {
@@ -103,6 +110,9 @@ describe("the physics check for the board", () => {
   it("offers to correct the obvious only where something is open, and says what is left", async () => {
     const { rerender } = render(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1) })} onSaved={vi.fn()} />);
     expect(screen.queryByTestId("physics-fix")).toBeNull();
+    rerender(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1, WHY, false) })} onSaved={vi.fn()} />);
+    expect(screen.queryByTestId("physics-fix")).toBeNull();
+    expect(screen.getByTestId("physics-tools")).toHaveTextContent("nothing to settle · 1 note");
     rerender(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1, WHY) })} onSaved={vi.fn()} />);
     answer({ record: record(), fixed: 1, open: 2, missed: [2] });
     fireEvent.click(screen.getByTestId("physics-fix"));

@@ -90,6 +90,14 @@ describe("reviewing poses", () => {
     expect(poseConflicts(project, scenes, result.reviews, "b")).toEqual([]);
   });
 
+  it("reads what a prompt says bodies do, and not the cast and wardrobe StoryForge adds after it", async () => {
+    const frame = `Wide shot. ${KISS}`;
+    const scenes = [{ ...board[1]!, prompts: { startFramePrompt: "Nina sits.", endFramePrompt: `${frame} Wardrobe continuity — Carl wears nothing.` } }];
+    const { calls } = await review({ pose_cards: () => none, pose_prompts: () => none }, scenes as never);
+    const sent = calls.find((call) => call.agent === "pose_prompts")!.payload!.frames as { prompt: string }[];
+    expect(sent.map(({ prompt }) => prompt)).toEqual(["Nina sits.", frame]);
+  });
+
   it.each([["the checks are off", { ...project, physicalChecks: "off" as const }], ["bodies need not obey physics", { ...project, style: "anime" }]])(
     "asks nobody where %s", async (_name, other) => {
       const model = recordingProvider({ pose_cards: () => none });

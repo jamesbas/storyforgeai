@@ -129,7 +129,7 @@ export const PROMPT_VERSIONS = {
   requirementBinding: "requirement-binding-v1",
   // v1: where each body and object is at both ends of a scene, and what changes.
   sceneState: "scene-state-v1",
-  poseReview: "pose-review-v1",
+  poseReview: "pose-review-v2",
 } as const;
 
 /**

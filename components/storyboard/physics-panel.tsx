@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { currentPoseReview, poseConflicts, promptPoseKey, type PoseProject } from "@/lib/agents/pose-review";
+import { currentPoseReview, needsSettling, poseConflicts, promptPoseKey, type PoseProject } from "@/lib/agents/pose-review";
 import type { PoseFix, PosePlace, PoseReviews } from "@/lib/schemas/pose-review";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 
@@ -90,7 +90,9 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const conflicts = poseConflicts(project, scenes, reviews, scene.id);
+  const conflicts = poseConflicts(project, scenes, reviews, scene.id).sort((a, b) => Number(needsSettling(b)) - Number(needsSettling(a)));
+  const open = conflicts.filter(needsSettling).length;
+  const notes = conflicts.length - open;
   const review = currentPoseReview(project, scenes, reviews, scene.id);
   const checked = Boolean(review.card && (review.prompts || promptPoseKey(scene) === undefined));
   const made = fixes.filter((fix) => fix.sceneId === scene.id && !fix.undone);
@@ -142,19 +144,19 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
   const undo = (fixId: string) =>
     void act<{ record: ProjectRecord }>("undo", { action: "undo", fixId }, ({ record }) => { setMessage("Put back as it was."); onSaved?.(record); });
   const check = () =>
-    void send<{ record: ProjectRecord; open: number }>("check", `/api/projects/${projectId}/physics`, { sceneIds: [scene.id] }, ({ record, open }) => {
-      setMessage(open ? null : "Nothing impossible found.");
+    void send<{ record: ProjectRecord; open: number }>("check", `/api/projects/${projectId}/physics`, { sceneIds: [scene.id] }, ({ record, open: left }) => {
+      setMessage(left ? null : "Nothing here needs settling.");
       onSaved?.(record);
     });
 
   const choice = { sceneNumbers: numbers, sceneId: scene.id, disabled: off, applying: working === "apply", onUse: apply };
-  const summary = conflicts.length
-    ? <span className="text-amber-200">{conflicts.length} to settle</span>
-    : !checked ? <span className="text-slate-500">not checked</span> : <span className="text-green-300">nothing impossible</span>;
+  const summary = open
+    ? <span className="text-amber-200">{open} to settle</span>
+    : !checked ? <span className="text-slate-500">not checked</span> : <span className="text-green-300">nothing to settle</span>;
   return (
-    <details className="mt-3 rounded-md border border-white/10 bg-black/20" data-testid="physics-panel" open={conflicts.length ? true : undefined}>
+    <details className="mt-3 rounded-md border border-white/10 bg-black/20" data-testid="physics-panel" open={open ? true : undefined}>
       <summary className="cursor-pointer px-3 py-2 text-xs text-slate-400 hover:text-slate-200">
-        Physics: {summary}{made.length ? <span className="text-slate-500"> · {made.length} corrected</span> : null}
+        Physics: {summary}{notes ? <span className="text-slate-500"> · {notes} {notes === 1 ? "note" : "notes"}</span> : null}{made.length ? <span className="text-slate-500"> · {made.length} corrected</span> : null}
       </summary>
       <div className="space-y-3 px-3 pb-3">
         <button type="button" onClick={check} disabled={off} className={button} data-testid="physics-check-scene">
@@ -164,8 +166,11 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
         {conflicts.map((conflict) => {
           const mine = asked && asked.where === conflict.where && asked.problem === conflict.why ? asked : null;
           return (
-            <div key={`${conflict.where}:${conflict.why}`} className="rounded border border-amber-400/30 bg-amber-400/5 p-2" data-testid="physics-conflict">
-              <p className="text-[11px] text-amber-100"><strong>{PLACE[conflict.where]}:</strong> {conflict.why}</p>
+            <div key={`${conflict.where}:${conflict.why}`} data-testid={needsSettling(conflict) ? "physics-conflict" : "physics-note"}
+              className={`rounded border p-2 ${needsSettling(conflict) ? "border-amber-400/30 bg-amber-400/5" : "border-white/10"}`}>
+              <p className={`text-[11px] ${needsSettling(conflict) ? "text-amber-100" : "text-slate-400"}`}>
+                <strong>{PLACE[conflict.where]}{needsSettling(conflict) ? "" : ", may not be a problem"}:</strong> {conflict.why}
+              </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" className={button} disabled={off} onClick={() => suggest(conflict.where, conflict.why)}>
                   {working === `suggest:${conflict.where}:${conflict.why}` ? "Finding ways…" : "Suggest ways to fix it"}

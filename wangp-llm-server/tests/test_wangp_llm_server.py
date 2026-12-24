@@ -87,6 +87,17 @@ class ParseChatRequest(unittest.TestCase):
         with self.assertRaises(protocol.ProtocolError):
             parse({"messages": messages, "thinking_budget": -1})
 
+    def test_a_json_request_is_told_to_finish_with_json_when_its_thinking_runs_out(self):
+        wangp = "\n<wangp_runtime_update>\nOutput only the finished prompt now.\n</wangp_runtime_update>\n</think>\n\n"
+        told = protocol.json_answer_notice(wangp)
+        self.assertNotIn("finished prompt", told)
+        self.assertIn("one complete JSON object", told)
+        self.assertTrue(told.startswith("\n<wangp_runtime_update>\n") and told.endswith("\n</wangp_runtime_update>\n</think>\n\n"))
+        # A WanGP that words this differently is left alone rather than given a message without its markup.
+        self.assertEqual(protocol.json_answer_notice("Answer now."), "Answer now.")
+        ask = {"messages": [{"role": "user", "content": "x"}]}
+        self.assertTrue(parse({**ask, "response_format": {"type": "json_object"}}).json_mode)
+        self.assertFalse(parse(ask).json_mode)
     def test_caps_max_tokens_and_reads_reasoning_effort(self):
         messages = [{"role": "user", "content": "Go"}]
         self.assertEqual(parse({"messages": messages, "max_tokens": 24000}).max_tokens, 16384)

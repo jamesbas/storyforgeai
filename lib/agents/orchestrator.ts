@@ -12,7 +12,7 @@ import { applyVariantToBrief } from "@/lib/agents/variant-set";
 import { foldWardrobeChanges, inferUndressChanges } from "@/lib/agents/wardrobe";
 import { ensureRequirementBinding } from "@/lib/agents/requirement-binding";
 import { ensureSceneStates } from "@/lib/agents/scene-state-agent";
-import { settleCards } from "@/lib/agents/pose-settle";
+import { correctionLimitMs, settleCards } from "@/lib/agents/pose-settle";
 import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 import type { AgentContext, OrchestratorDeps } from "@/lib/agents/types";
 import { logEvent } from "@/lib/telemetry";
@@ -83,6 +83,7 @@ export async function runStoryboardOrchestrator(
     try {
       const poses = await settleCards(project, ctx.sceneDrafts, provider, {
         onExecution: ctx.onExecution, correlationId: ctx.correlationId, onProgress: deps.onProgress,
+        limitMs: correctionLimitMs(ctx.sceneDrafts.length),
       });
       if (poses) {
         ctx.sceneDrafts = poses.scenes;

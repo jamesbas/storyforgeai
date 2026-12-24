@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
-import { poseConflicts } from "@/lib/agents/pose-review";
+import { mayBePlain, poseConflicts } from "@/lib/agents/pose-review";
+import { settlePrompts } from "@/lib/agents/pose-settle";
+import type { PoseReviews } from "@/lib/schemas/pose-review";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import { resetAgentRuns } from "@/lib/services/agent-runs";
 import { actOnPose, runPhysicsCheck, undoPoseFix } from "@/lib/services/pose-service";
@@ -128,6 +130,24 @@ describe("as StoryForge writes", () => {
     expect(at(after, 1).prompts.endFramePrompt).toContain(BAD);
     expect(after.poseFixes).toBeUndefined();
     expect(open(after, 1).map((conflict) => conflict.where)).toEqual(expect.arrayContaining(["end"]));
+  });
+
+  it("stops looking for corrections when the time is up, and does not look twice for one it could not find", async () => {
+    const { project, storyboard } = await withKiss();
+    const scenes = storyboard!.scenes;
+    const put = (all: readonly (typeof scenes)[number][]) => [...all];
+    const end = (reviews: PoseReviews) => reviews[scenes[1]!.id]!.prompts!.conflicts.find((c) => c.where === "end")!;
+    const model = useModel({ to: FREED });
+    const late = await settlePrompts(project, scenes, undefined, model.provider, { put, limitMs: 0 });
+    expect(model.count("pose_prompt_fix")).toBe(0);
+    expect(mayBePlain(end(late!.reviews))).toBe(true);
+
+    const tried = await settlePrompts(project, scenes, late!.reviews, model.provider, { put });
+    expect(mayBePlain(end(tried!.reviews))).toBe(false);
+    const asked = model.count("pose_prompt_fix");
+    expect(asked).toBeGreaterThan(0);
+    await settlePrompts(project, scenes, tried!.reviews, model.provider, { put });
+    expect(model.count("pose_prompt_fix")).toBe(asked);
   });
 
   it("leaves a frame it did not write alone, and every frame when only the clip was written", async () => {

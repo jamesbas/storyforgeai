@@ -130,6 +130,13 @@ describe("extractJsonObject", () => {
     expect(extractJsonObject('<think>weighing options</think>\n{"a":1}')).toEqual({ a: 1 });
   });
 
+  it("takes the finished object when a model thinks aloud and drafts one first", () => {
+    const reply =
+      ", so I will include them.\n\nDraft {\"startFramePrompt\": \"A man {or two} at a bar\"}\n\nToo short. Final:\n\n" +
+      "{\"startFramePrompt\": \"A man at a bar\", \"detail\": {\"lens\": \"40mm\"}}";
+    expect(extractJsonObject(reply)).toEqual({ startFramePrompt: "A man at a bar", detail: { lens: "40mm" } });
+  });
+
   it("returns null when there is no JSON at all", () => {
     expect(extractJsonObject("I cannot help with that.")).toBeNull();
   });

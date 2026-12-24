@@ -12,7 +12,7 @@ import type { Project } from "@/lib/schemas/project";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { sceneRequirements } from "@/lib/agents/requirement-binding";
-import { currentPoseReview, poseConflicts } from "@/lib/agents/pose-review";
+import { currentPoseReview, needsSettling, poseConflicts } from "@/lib/agents/pose-review";
 import type { PoseReviews } from "@/lib/schemas/pose-review";
 import {
   physicalChecksOn, sceneStateTimeline, stateFacts, stateWords, type ResolvedState, type StateWords,
@@ -471,7 +471,7 @@ function poseFindings({ project, scenes, scene, poses }: SceneCheckSources, inhe
         id: `rule:${field}:${conflict.code}:${i}`,
         code: conflict.code,
         category: "staging",
-        severity: "warning",
+        severity: needsSettling(conflict) ? "warning" : "info",
         certainty: "likely",
         origin: "rule",
         field,

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -14,6 +15,12 @@ from typing import Any
 MODEL_PREFIX = "wangp/"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 JSON_MODE_INSTRUCTION = "Respond with one JSON object and nothing else."
+# What a JSON request is told when its thinking budget runs out. WanGP's own words are "Output only the finished prompt
+# now", which some replies take literally: a bare prompt where an object with several fields was asked for.
+JSON_ANSWER_NOTICE = (
+    "Your planning is complete. Use the decisions you have already made. Write the answer now: one complete JSON object, "
+    "starting with { and ending with }, with every field the instructions ask for, and nothing before or after it."
+)
 # OpenAI's reasoning_effort: these turn thinking off, any other value turns it on.
 THINKING_OFF_EFFORTS = frozenset({"none", "minimal"})
 # The decoder's stop reasons that mean the answer was cut short rather than finished.
@@ -53,6 +60,8 @@ class ChatRequest:
     # Thinking tokens before the engine is told to write its answer; None leaves WanGP's own sizing.
     thinking_budget: int | None = None
     vision: VisionInput | None = None
+    # Whether the reply has to be a JSON object.
+    json_mode: bool = False
 
 
 def model_id(engine: str) -> str:
@@ -225,7 +234,14 @@ def parse_chat_request(body: Any, *, default_max_tokens: int, max_tokens_cap: in
         thinking=thinking,
         thinking_budget=budget if thinking and budget else None,
         vision=vision,
+        json_mode=json_mode,
     )
+
+
+def json_answer_notice(original: str) -> str:
+    """WanGP's end-of-thinking message asking for JSON, its markup kept. Unchanged if WanGP has reworded the markup."""
+    return re.sub(r"(<wangp_runtime_update>\s*).*?(\s*</wangp_runtime_update>)",
+                  lambda match: f"{match[1]}{JSON_ANSWER_NOTICE}{match[2]}", original, count=1, flags=re.DOTALL)
 
 
 def finish_reason(stop_reason: str | None) -> str:

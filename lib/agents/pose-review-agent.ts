@@ -4,6 +4,7 @@ import {
   cardPoseKey, posesToReview, promptPoseKey, readFrom, opensNewShot, type PoseProject, type PoseScene,
 } from "@/lib/agents/pose-review";
 import { PROMPT_VERSIONS } from "@/lib/agents/prompt-version";
+import { framePromptBody } from "@/lib/agents/scene-cast";
 import type { ProgressReporter } from "@/lib/agents/types";
 import { containsQuote } from "@/lib/schemas/concept-contract";
 import {
@@ -114,6 +115,9 @@ export const POSE_PROMPT_SYSTEM = [
   "  written, report nothing.",
   "- Report only bodies, objects and what the picture can show. Not style, light, mood, wording, or",
   "  what is difficult, unwise or unlikely.",
+  "- What people wear and how many people there are is checked elsewhere. Never report clothing that is",
+  "  described two ways, somebody both dressed and not, or a count that does not match. Clothing matters",
+  "  here only where it lies between two things that touch.",
   "- Never add a fact the prompt does not state.",
   "Return only valid JSON.",
 ].join("\n");
@@ -185,7 +189,9 @@ export async function readCards(caller: PoseCaller, project: PoseProject, scenes
 }
 
 /** One reading of some image prompts, numbered from 1. */
-export async function readPrompts(caller: PoseCaller, prompts: readonly string[]): Promise<PoseHit[] | null> {
+export async function readPrompts(caller: PoseCaller, whole: readonly string[]): Promise<PoseHit[] | null> {
+  // The cast and wardrobe blocks StoryForge adds hold no pose, and no correction may touch them.
+  const prompts = whole.map(framePromptBody);
   const answer: PoseAnswer | null = await caller.ask(POSE_PROMPT_SYSTEM, {
     frames: prompts.map((prompt, i) => ({ number: i + 1, prompt })),
   }, poseAnswerSchema);

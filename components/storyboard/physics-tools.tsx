@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ScenePicker } from "@/components/storyboard/scene-picker";
-import { poseConflicts, posesToReview } from "@/lib/agents/pose-review";
+import { mayBePlain, needsSettling, poseConflicts, posesToReview } from "@/lib/agents/pose-review";
 import { currentState } from "@/lib/agents/scene-state";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 
@@ -31,8 +31,10 @@ export function PhysicsTools({ projectId, record, disabled = false, onSaved, onB
   const scenes = record.storyboard?.scenes ?? [];
   const due = posesToReview(project, scenes, record.poseReviews);
   const unchecked = scenes.filter((_, i) => due.cards.includes(i) || due.prompts.includes(i));
-  const open = scenes.filter((scene) => poseConflicts(project, scenes, record.poseReviews, scene.id).length);
-  const sure = open.filter((scene) => poseConflicts(project, scenes, record.poseReviews, scene.id).some((conflict) => conflict.sure));
+  const found = new Map(scenes.map((scene) => [scene.id, poseConflicts(project, scenes, record.poseReviews, scene.id)]));
+  const open = scenes.filter((scene) => found.get(scene.id)!.some(needsSettling));
+  const plain = open.filter((scene) => found.get(scene.id)!.some(mayBePlain));
+  const notes = [...found.values()].flat().filter((conflict) => !needsSettling(conflict)).length;
   const corrected = (record.poseFixes ?? []).filter((fix) => !fix.undone).length;
   const outdated = scenes.filter((scene) => record.sceneStates?.[scene.id]?.source === "user" && !currentState(record.sceneStates, scene));
 
@@ -77,14 +79,15 @@ export function PhysicsTools({ projectId, record, disabled = false, onSaved, onB
             open.length ? <span key="open" className="text-amber-200">to settle in {sceneList(open.map((scene) => scene.sceneNumber))}</span> : null,
             unchecked.length ? <span key="unchecked" className="text-amber-200">{open.length ? " · " : ""}{unchecked.length} of {count(scenes.length, "scene")} not checked yet</span> : null,
           ]}
-          {!open.length && !unchecked.length ? <span className="text-slate-300">nothing impossible found</span> : null}
+          {!open.length && !unchecked.length ? <span className="text-slate-300">nothing to settle</span> : null}
+          {notes ? <span className="text-slate-500"> · {count(notes, "note")}</span> : null}
           {corrected ? <span className="text-slate-500"> · {count(corrected, "pose")} corrected</span> : null}
         </span>
         <button type="button" onClick={() => void run(rest, false)} disabled={off} data-testid="physics-check" className={button}>
           {running === "check" ? "Checking…" : rest ? `Check the other ${rest.length}` : "Physics check"}
         </button>
-        {sure.length ? (
-          <button type="button" onClick={() => void run(sure.map((scene) => scene.id), true)} disabled={off} data-testid="physics-fix" className={button}>
+        {plain.length ? (
+          <button type="button" onClick={() => void run(plain.map((scene) => scene.id), true)} disabled={off} data-testid="physics-fix" className={button}>
             {running === "fix" ? "Correcting…" : "Correct the obvious ones"}
           </button>
         ) : null}
@@ -92,8 +95,8 @@ export function PhysicsTools({ projectId, record, disabled = false, onSaved, onB
       </div>
       <p className="mt-1 text-[11px] text-slate-500">
         A check looks for poses, contacts and holds a body could not manage, in the scene cards and the keyframe
-        prompts, and changes nothing. Allow about two minutes for every six scenes.
-        {sure.length ? " Correct the obvious ones changes only poses, and each change can be undone on its scene." : ""}
+        prompts, and changes nothing. Allow about three minutes for every six scenes.
+        {plain.length ? " Correct the obvious ones changes only poses, and each change can be undone on its scene. Allow about a minute for each scene." : ""}
       </p>
       {scenes.length > 1 ? (
         <details className="mt-1">

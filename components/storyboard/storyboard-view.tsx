@@ -1608,11 +1608,11 @@ export function StoryboardView({ projectId }: { projectId: string }) {
             </p>
           ) : null}
           <p className="mt-2 text-[11px] text-amber-200/70">
-            Long storyboards are the usual cause: every card is produced in one request, so a
-            project with many segments can exceed what the model will return in one go. Load the
-            planning model and regenerate, and if it keeps happening, raise{" "}
-            <code>OPENAI_MAX_TOKENS</code> — but keep it below the context length the model was
-            loaded with, since prompt and output share it — or shorten the project.
+            The model answered, but not in a form that could be used, even when asked again. That is
+            usually a one-off, so rewriting only the scenes above is quicker than regenerating
+            everything. If it keeps happening with LM Studio or a hosted model, its answers may be
+            cut short: raise <code>OPENAI_MAX_TOKENS</code>, but keep it below the context length the
+            model was loaded with, since prompt and output share it.
           </p>
           <button
             type="button"

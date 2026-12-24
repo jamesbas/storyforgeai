@@ -87,6 +87,8 @@ export type GenerateOptions = {
   images?: readonly string[];
   /** App-wide custom prompt policy to apply to this workflow. */
   systemPromptScope?: SystemPromptScope;
+  /** Most thinking tokens this call is worth on WanGP's engine. A smaller budget in Settings still wins. */
+  maxThinking?: number;
 };
 
 /**
@@ -203,6 +205,8 @@ export function extractJsonObject(
       if (sliced) return sliced.value;
     }
   }
+  const last = lastJsonObject(trimmed);
+  if (last !== undefined) return last;
   if (options.closeUnfinished) {
     for (const candidate of candidates) {
       const start = candidate.indexOf("{");
@@ -213,6 +217,33 @@ export function extractJsonObject(
     }
   }
   return null;
+}
+
+/**
+ * The object a reply ends with, or undefined when it ends with none.
+ *
+ * Live, a model whose thinking was cut off went on thinking in its answer, wrote
+ * a draft there, and then the finished object. From the first brace to the last
+ * is both of them and the prose between, so the whole reply was thrown away.
+ * Starting from the last brace that opens, the first text that parses is the
+ * whole object: from any brace inside it, the closing ones do not match. One that
+ * stands where a value would is a piece of an object that was never finished.
+ */
+const INSIDE_JSON = /(?:"\s*:|[,[{])\s*$/;
+function lastJsonObject(text: string): unknown {
+  const end = text.lastIndexOf("}");
+  for (let start = text.lastIndexOf("{", end); start >= 0 && end > 0; start = start ? text.lastIndexOf("{", start - 1) : -1) {
+    if (INSIDE_JSON.test(text.slice(Math.max(0, start - 40), start))) continue;
+    const slice = text.slice(start, end + 1);
+    for (const candidate of [slice, repairJson(slice)]) {
+      try {
+        if (candidate !== undefined) return JSON.parse(candidate) as unknown;
+      } catch {
+        // Not a whole object from here; try from the brace before.
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -361,6 +392,9 @@ function unsupportedFormats(model: string): Set<FormatKind> {
   return unsupported;
 }
 
+/** The model answered, but nothing in the answer can be used. */
+const UNUSABLE: ReadonlySet<FailureReason> = new Set(["unparseable_json", "schema_mismatch", "empty_response"]);
+
 /** Build a `json_schema` response format from a Zod schema, or null if unsupported. */
 async function jsonSchemaFormat<T>(schema: ZodType<T>, name: string): Promise<ResponseFormat | null> {
   try {
@@ -463,11 +497,32 @@ function createOpenAiProvider(): PlanningProvider {
     }
   };
 
+  /**
+   * On WanGP's engine, asked again once without thinking when the answer cannot
+   * be used. When thinking runs out, the engine interrupts the model and tells it
+   * to answer, and some answers after that are not JSON: 24 of 362 prompt calls,
+   * against none of the 197 that were not interrupted.
+   */
   const generate = async <T,>(
     system: string,
     user: string,
     schema: ZodType<T, ZodTypeDef, unknown>,
     options: GenerateOptions = {},
+  ): Promise<ProviderResult<T>> => {
+    const asked = { thought: false, cutShort: false };
+    const first = await attempt(system, user, schema, options, asked);
+    // A longer answer than there is room for would be cut short again.
+    if (first.ok || !asked.thought || asked.cutShort || !UNUSABLE.has(first.reason)) return first;
+    logEvent("agent.llm.retried_without_thinking", { provider: first.provider, model: first.model, reason: first.reason });
+    return attempt(system, user, schema, { ...options, maxThinking: 0 });
+  };
+
+  const attempt = async <T,>(
+    system: string,
+    user: string,
+    schema: ZodType<T, ZodTypeDef, unknown>,
+    options: GenerateOptions,
+    asked: { thought: boolean; cutShort: boolean } = { thought: false, cutShort: false },
   ): Promise<ProviderResult<T>> => {
     let model: string | undefined;
     let usedFormat: string | undefined;
@@ -532,8 +587,10 @@ function createOpenAiProvider(): PlanningProvider {
         const schemaName = system.slice(0, 40);
         // Read per call, like the model, so a Settings change applies to the next call.
         const thinking = target.wangp
-          ? { thinking_budget: await getWangpThinkingBudget(options.systemPromptScope) }
+          ? { thinking_budget: Math.min(await getWangpThinkingBudget(options.systemPromptScope), options.maxThinking ?? Infinity) }
           : {};
+        // Images are read without thinking whatever is asked for.
+        asked.thought = Boolean(thinking.thinking_budget) && !useVision;
 
         const call = (format: ResponseFormat | null) =>
           client.chat.completions.create(
@@ -590,6 +647,7 @@ function createOpenAiProvider(): PlanningProvider {
         }
 
         const choice = res.choices?.[0];
+        asked.cutShort = choice?.finish_reason === "length";
         const content = choice?.message?.content ?? undefined;
         if (!content) {
           // Some servers accept a format but return nothing under it with a

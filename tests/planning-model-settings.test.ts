@@ -327,7 +327,9 @@ describe("WanGP's engine as the planning engine", () => {
   const WANGP_MODEL = "wangp/qwen4_35b_a3b";
 
   /** Answers as wangp_llm_server.py does: ready, and no json_schema. */
-  async function wangpServer() {
+  type Reply = { message: { content: string }; finish_reason: string };
+  const OK: Reply = { message: { content: '{"ok":true}' }, finish_reason: "stop" };
+  async function wangpServer(reply: (request: LlmRequest & { thinking_budget?: number }) => Reply = () => OK) {
     const requests: LlmRequest[] = [];
     const server = createServer(async (req, res) => {
       res.setHeader("Content-Type", "application/json");
@@ -344,7 +346,7 @@ describe("WanGP's engine as the planning engine", () => {
         res.end(JSON.stringify({ error: { message: "response_format json_schema is not supported" } }));
         return;
       }
-      res.end(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }] }));
+      res.end(JSON.stringify({ choices: [reply(body)] }));
     });
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -416,6 +418,27 @@ describe("WanGP's engine as the planning engine", () => {
     expect(lmStudio.map((request) => request.model)).toEqual([MODEL_A]);
     // LM Studio has its own reasoning budget; the WanGP field is not sent to it.
     expect(lmStudio[0]).not.toHaveProperty("thinking_budget");
+  });
+
+  /**
+   * Live, an answer interrupted when its thinking ran out came back as a bare
+   * prompt once in fifteen, and never when there was no thinking to interrupt.
+   */
+  it.each([
+    ["asks again without thinking when an answer cannot be used", { thinking: 1024, images: [], finish: "stop" }, [1024, 0], true],
+    ["does not ask again when there was no thinking to blame", { thinking: 0, images: [], finish: "stop" }, [0], false],
+    ["does not ask again for an answer there was no room for", { thinking: 1024, images: [], finish: "length" }, [1024], false],
+    ["does not ask again about images, which are never read with thinking", { thinking: 1024, images: ["data:image/png;base64,test"], finish: "stop" }, [1024], false],
+  ])("%s", async (_name, { thinking, images, finish }, budgets, ok) => {
+    const wangp = await wangpServer((request) => ok && request.thinking_budget === 0
+      ? OK : { message: { content: "A man stands at a bar." }, finish_reason: finish });
+    const service = await import("@/lib/services/planning-model-settings-service");
+    await service.savePlanningModelSettings({ model: MODEL_A, engine: "wangp", wangpThinkingBudget: thinking });
+    const { getPlanningProvider } = await import("@/lib/agents/llm/provider");
+    const result = await getPlanningProvider()!.generate!("Prompt agent", "Write", z.object({ ok: z.boolean() }), { images });
+    expect(result.ok).toBe(ok);
+    const answered = wangp.filter((request) => request.response_format?.type !== "json_schema");
+    expect(answered.map((request) => (request as { thinking_budget?: number }).thinking_budget)).toEqual(budgets);
   });
 
   it("will not save WanGP's engine as the choice when it is not enabled", async () => {

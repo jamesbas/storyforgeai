@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { carryEndFramesForward } from "@/lib/agents/continuity";
 import { getPlanningProvider, type PlanningProvider } from "@/lib/agents/llm/provider";
-import { currentPoseReview, poseConflicts, posesToReview, cardPoseKey, promptPoseKey } from "@/lib/agents/pose-review";
+import { currentPoseReview, mayBePlain, needsSettling, poseConflicts, posesToReview, cardPoseKey, promptPoseKey } from "@/lib/agents/pose-review";
 import { ensurePoseReviews, poseCaller, type PoseCaller } from "@/lib/agents/pose-review-agent";
 import { cardPoseOptions, promptPoseOptions, promptsFollowing } from "@/lib/agents/pose-fix-agent";
 import {
-  poseFixMade, promptsBeside, recordedCardChanges, recordedPromptChanges, reviewsAfterCardFix, reviewsAfterPromptFix, settlePrompts,
+  correctionLimitMs, markTried, poseFixMade, promptsBeside, recordedCardChanges, recordedPromptChanges, reviewsAfterCardFix, reviewsAfterPromptFix, settlePrompts,
 } from "@/lib/agents/pose-settle";
 import { storedPromptWarnings, storedSceneImageContext } from "@/lib/agents/prompt-validation";
 import { charactersInScene } from "@/lib/agents/scene-cast";
@@ -171,7 +171,9 @@ export async function checkWhatWasWritten(
     const executions: ArtifactExecution[] = [];
     const run = { only, frames: options.frames, onProgress: options.onProgress, onExecution: (e: ArtifactExecution) => void executions.push(e) };
     const result = correctsByItself(written.project)
-      ? await settlePrompts(written.project, written.storyboard.scenes, written.poseReviews, provider, { ...run, put: putter(written, cast) })
+      ? await settlePrompts(written.project, written.storyboard.scenes, written.poseReviews, provider, {
+        ...run, put: putter(written, cast), limitMs: correctionLimitMs(only?.size ?? written.storyboard.scenes.length),
+      })
       : { ...await ensurePoseReviews(written.project, written.storyboard.scenes, written.poseReviews, provider, run), fixes: [] as PoseFix[] };
     if (!result?.reviews) return written;
     const { record, fixes } = await save(id, {
@@ -287,7 +289,7 @@ export async function runPhysicsCheck(projectId: string, raw: unknown): Promise<
     const missed = scenes.flatMap((scene, i) => chosen.has(scene.id) && (due.cards.includes(i) || due.prompts.includes(i)) ? [scene.sceneNumber] : []);
     if (missed.length === chosen.size) throw new ValidationError("The planning model returned nothing usable, so nothing was changed. Try again.");
     const open = scenes.filter((scene) => chosen.has(scene.id))
-      .reduce((n, scene) => n + poseConflicts(project, scenes, record.poseReviews, scene.id).length, 0);
+      .reduce((n, scene) => n + poseConflicts(project, scenes, record.poseReviews, scene.id).filter(needsSettling).length, 0);
     logEvent("physics.checked", { projectId, scenes: chosen.size, fixed, open, missed: missed.length, trigger: "hand" });
     return { record, checked: chosen.size - missed.length, fixed, open, missed };
   });
@@ -302,10 +304,13 @@ async function correctCards(record: ProjectRecord, chosen: ReadonlySet<string>, 
     if (!chosen.has(id)) continue;
     const { project, storyboard, poseReviews } = current;
     const index = storyboard!.scenes.findIndex((scene) => scene.id === id);
-    const conflict = currentPoseReview(project, storyboard!.scenes, poseReviews, id).card?.conflicts.find((c) => c.sure && !c.kept);
+    const conflict = currentPoseReview(project, storyboard!.scenes, poseReviews, id).card?.conflicts.find((c) => mayBePlain(c) && !c.kept);
     if (index < 0 || !conflict) continue;
     const option = (await cardPoseOptions(caller, project, storyboard!.scenes, index, conflict.why, { onlyObvious: true })).find((o) => o.obvious);
-    if (!option) continue;
+    if (!option) {
+      current = { ...current, poseReviews: markTried(current.poseReviews ?? {}, id, conflict) };
+      continue;
+    }
     const done = await applyCard(caller, current, id, "auto", conflict, option.label, recordedCardChanges(storyboard!.scenes, option.changes));
     // A card whose prompts could not follow would leave the two telling different stories.
     if (done && !done.promptsLeft) { current = done.record; fixes += 1; }

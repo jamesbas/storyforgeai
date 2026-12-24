@@ -61,6 +61,8 @@ export type TelemetryEvent =
   | "llm.runtime"
   | "llm.wangp"
   | "agent.llm.json_repaired"
+  /** An unusable answer from WanGP's engine was asked for again with thinking off. */
+  | "agent.llm.retried_without_thinking"
   | "storyboard.batch_retried"
   | "wangp.discovery"
   | "agent.segment_gap_filled"

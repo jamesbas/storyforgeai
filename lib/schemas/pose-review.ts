@@ -29,8 +29,10 @@ export const poseConflictSchema = z.object({
   /** The words that do not fit together, as the text has them. */
   statements: z.array(z.string()).catch([]),
   why: text,
-  /** The first two readings both found it. One a third had to settle is asked about, never corrected unasked. */
+  /** The first two readings both found it. One a third had to settle is only noted, never corrected unasked. */
   sure: z.boolean().optional().catch(undefined),
+  /** StoryForge looked for a plain correction and found none, so it does not look again. */
+  tried: z.boolean().optional().catch(undefined),
   /** The writer meant it. Not reported again until the text changes. */
   kept: z.boolean().optional().catch(undefined),
 });

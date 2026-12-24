@@ -12,7 +12,7 @@ import sys
 import time
 from typing import Any, Callable
 
-from protocol import ChatRequest
+from protocol import ChatRequest, json_answer_notice
 
 
 def prepare(app_dir: str) -> None:
@@ -62,6 +62,7 @@ class Engine:
         self.runtime = None
         self._offload = None
         self._thinking_budget: int | None = None
+        self._answer_notice: str | None = None
         self._rebuild_after_vision = False
         # Set by the server: polled between generation steps, so a shutdown ends a generation cleanly.
         self.stop_requested: Callable[[], bool] | None = None
@@ -142,6 +143,18 @@ class Engine:
         thinking_budget.__wrapped__ = original
         qwen35_text._prompt_thinking_budget = thinking_budget
 
+    def _use_answer_notice(self, json_mode: bool) -> None:
+        """Choose what the model is told when its thinking budget runs out: WanGP's words, or a request for JSON.
+
+        generate_prompt reads the message from its module at each use, and this engine answers one request at a time.
+        """
+        from shared.prompt_enhancer import qwen35_prompt_decode
+
+        if self._answer_notice is None:
+            self._answer_notice = getattr(qwen35_prompt_decode, "THOUGHT_BUDGET_UPDATE", None)
+        if self._answer_notice is not None:
+            qwen35_prompt_decode.THOUGHT_BUDGET_UPDATE = json_answer_notice(self._answer_notice) if json_mode else self._answer_notice
+
     def _prompt_tokens(self, messages: list[dict[str, str]]) -> int:
         try:
             return len(self.tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True))
@@ -181,6 +194,7 @@ class Engine:
         report({})
         started = time.perf_counter()
         self._thinking_budget = request.thinking_budget if request.thinking else None
+        self._use_answer_notice(request.json_mode)
         try:
             outputs = self.llm.generate_messages(
                 [request.messages],

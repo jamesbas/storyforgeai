@@ -855,8 +855,16 @@ sequenceDiagram
   Two further adaptations. **Thinking budget:** WanGP sizes the budget itself in
   `qwen35_text._prompt_thinking_budget` — at least the whole answer's `max_tokens`.
   `engine.py` wraps that module function (it is looked up by name at each call) so
-  a request's `thinking_budget` applies, keeping WanGP's margin and its "planning is
-  complete, write the answer" injection when the budget runs out. **Images:** a
+  a request's `thinking_budget` applies, keeping WanGP's margin. When the budget runs
+  out WanGP injects `qwen35_prompt_decode.THOUGHT_BUDGET_UPDATE`, which asks for "only
+  the finished prompt": 24 of 362 prompt answers after it were unusable, against none of
+  the 197 without it. For a `json_object` request `_use_answer_notice` swaps that text
+  for `protocol.json_answer_notice`, which keeps WanGP's markup and asks for the object
+  (none of 96 unusable). Two safeguards sit in `provider.ts`: `lastJsonObject` takes the
+  object an answer ends with when thinking or a draft comes before it, and an answer that
+  still cannot be used is asked for once more with `thinking_budget: 0`
+  (`agent.llm.retried_without_thinking`), unless it was cut short or read images.
+  **Images:** a
   request with images goes to `runtime.image_caption_model.generate_image_captions`
   with a `vision` dict (system message as `instructions`, text after the last image
   through `{{request}}`) and one `ImageContext` whose labels are the text before
@@ -1717,7 +1725,12 @@ story slice or rendered frames — change. Status is computed server-side
   untying somebody makes the later cards due again. `pose-settle.ts` corrects a clash without
   asking only when it is `sure`, `changesOnlyPose` finds nothing released, uncovered or removed,
   `storyKept` says twice that the story is unchanged, the new text passes the same review, and
-  it brings no new stored-prompt warning. Cards are settled before prompts are written from
+  it brings no new stored-prompt warning. `correctionLimitMs` bounds that search, and one that
+  found nothing is marked `tried` and not searched again until the text changes. A clash that is
+  not `sure` is a note (`needsSettling`): it is not counted, and Scene Check carries it as `info`.
+  A prompt is read without its cast and wardrobe blocks (`framePromptBody`), which no correction
+  may edit, and clothing or headcount contradictions are left to the prompt gate.
+  Cards are settled before prompts are written from
   them; prompts are settled after the storyboard is saved, so a failure costs the check and
   not the writing. `project.physicalFixes: "flag"` reviews and corrects nothing. By hand,
   `POST /physics` checks scenes or corrects what is plain, and `POST /physics/{sceneId}`
