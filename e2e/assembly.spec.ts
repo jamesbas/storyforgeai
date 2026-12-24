@@ -9,6 +9,7 @@ test("approve scene media then assemble a rough cut with Deepy inspection", asyn
 
   await page.getByRole("button", { name: /generate storyboard/i }).click();
   await expect(page.getByTestId("scene-card")).toHaveCount(1);
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
 
   await page.getByRole("button", { name: /generate media/i }).click();
   await expect(page.getByTestId("scene-video-path")).toContainText(/\.wangp-mock/);
@@ -41,6 +42,7 @@ test("assembly stays blocked until every scene has an approved take", async ({ p
 
   await page.getByRole("button", { name: /generate storyboard/i }).click();
   await expect(page.getByTestId("scene-card")).toHaveCount(3);
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
 
   // Generate media for each scene; the label flips to "Regenerate media" once done.
   const generate = page.getByRole("button", { name: /^generate media$/i });
@@ -66,7 +68,10 @@ test("assembly stays blocked until every scene has an approved take", async ({ p
   // Recover through the per-scene review link, then approve what is left.
   await page.getByRole("link", { name: /review scene/i }).first().click();
   await expect(page).toHaveURL(/\/storyboard\//);
+  // The link opens the scene it is about, and leaves the others closed.
   const remaining = page.getByRole("button", { name: /approve attempt/i });
+  await expect(remaining).toHaveCount(1);
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
   await expect(remaining).toHaveCount(2);
   await remaining.first().click();
   await expect(remaining).toHaveCount(1);

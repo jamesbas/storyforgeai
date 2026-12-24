@@ -20,6 +20,7 @@ import { useSceneChecks } from "@/components/storyboard/use-scene-checks";
 import { PhysicsPanel } from "@/components/storyboard/physics-panel";
 import { PHYSICS_JOBS, PhysicsTools } from "@/components/storyboard/physics-tools";
 import { promptNotes } from "@/lib/agents/prompt-notes";
+import { openLinkedScene, openSceneCard, setAllSceneCards } from "@/components/storyboard/scene-card-open";
 import { BoardAttention, sceneAttention } from "@/components/storyboard/scene-attention";
 import { CheckProgress } from "@/components/storyboard/check-progress";
 import { WorkProgress } from "@/components/shared/work-progress";
@@ -203,6 +204,11 @@ export function StoryboardView({ projectId }: { projectId: string }) {
       setMedia(data.media);
     }
   }, [projectId]);
+
+  useEffect(() => {
+    document.addEventListener("click", openLinkedScene);
+    return () => document.removeEventListener("click", openLinkedScene);
+  }, []);
 
   // The pictures are listed apart from the record. Whatever put a new one on it —
   // this page, another tab, a render that outlived a reload — its files changed.
@@ -420,7 +426,8 @@ export function StoryboardView({ projectId }: { projectId: string }) {
         }
 
         window.setTimeout(() => {
-          document.getElementById(`scene-${result.sceneId}`)?.scrollIntoView({ block: "center" });
+          openSceneCard(result.sceneId);
+          document.getElementById(`scene-${result.sceneId}`)?.scrollIntoView({ block: "start" });
         }, 0);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not add the scene");
@@ -2276,7 +2283,15 @@ export function StoryboardView({ projectId }: { projectId: string }) {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-lg font-semibold">Scenes</h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-lg font-semibold">Scenes</h2>
+              <button type="button" onClick={() => setAllSceneCards(true)} className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-slate-300 hover:border-accent">
+                Open all
+              </button>
+              <button type="button" onClick={() => setAllSceneCards(false)} className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-slate-300 hover:border-accent">
+                Close all
+              </button>
+            </div>
             {storyboard.scenes.map((scene, index) => {
               const attempts = record.attempts?.[scene.id] ?? [];
               const latest = attempts[attempts.length - 1];

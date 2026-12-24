@@ -514,7 +514,40 @@ type SceneLike = {
  * everyone in the act was naked.
  */
 const NUDITY_STATE =
-  /(?<!\b(?:half|semi|partly|partially)[-\s]?)\b(?:nude|naked|undressed|fully\s+exposed|bare[-\s](?:body|ass|buttocks)|pubic\s+hair)\b/i;
+  /(?<!\b(?:half|semi|partly|partially)[-\s]?)\b(?:(?:nude|naked)(?!\s+(?:ass|arse|buttocks|bottom|backside|hips?|thighs?|legs?|groin|crotch|lower|breasts?|chest|torso|shoulders?|back|arms?|belly|stomach|feet|from|below|above|under|underneath|beneath)\b)|undressed|bare[-\s]body)\b/i;
+
+/**
+ * Words for the lower half uncovered, which is somebody undressed only where
+ * nothing is still on them.
+ *
+ * Live, a card pushed a dress up and said so — the dress stayed on, straps and
+ * all — and one phrase for what that left bare was read as the whole body. She
+ * was recorded as "nude" from there to the last scene, twelve in all, while
+ * every card and every written prompt kept the dress.
+ */
+const PARTLY_BARE =
+  /(?<!\b(?:half|semi|partly|partially)[-\s]?)\b(?:(?:nude|naked)\s+(?:ass|arse|buttocks|bottom|backside|hips?|thighs?|legs?|groin|crotch|lower|from|below|under|underneath|beneath)|fully\s+exposed|bare[-\s](?:ass|arse|buttocks)|pubic\s+hair)\b/i;
+
+/** A clause that takes a garment off rather than moving it. */
+const TAKEN_OFF =
+  /\boff\b(?!\s+(?:one|her|his|their|the)\s+shoulders?)|\b(?:remov\w*|discard\w*|sheds?|strip(?:s|ped|ping)?|peel\w*|drop(?:s|ped|ping)?|toss\w*|gone|without|no|out\s+of)\b|\bfalls?\s+(?:to|away)\b|\bon\s+the\s+(?:floor|ground|bed|seat|carpet)\b|\baround\s+(?:her|his|their)\s+ankles\b/i;
+
+/** "Top" said of a place or a part rather than of something worn. */
+const NOT_A_TOP = /\b(?:on|bar|table|counter|desk|piano|very)[-\s]+top\b|\btop\s+(?:of|lip|edge|step|floor|half|rail|button)\b/g;
+
+/** Whether the card still has them in something the outfit names, however it now sits. */
+function keepsOn(text: string, outfit: string): boolean {
+  const clauses = text.toLocaleLowerCase().replace(NOT_A_TOP, " ").split(/[.,;:!?()\u2014\u2013]|\band\b|\bthen\b/);
+  return [...garmentsOf(outfit).keys()]
+    .filter((garment) => GARMENT_TOKEN.test(garment) || LOWER_GARMENT_TOKEN.test(garment))
+    .some((garment) => {
+      const named = clauses.filter((clause) => garmentsOf(clause).has(garment));
+      return named.length > 0 && !named.some((clause) => TAKEN_OFF.test(clause));
+    });
+}
+
+const cardText = (scene: Pick<SceneDraft, "visualDescription" | "actionDescription" | "storyBeat">): string =>
+  `${scene.visualDescription} ${scene.actionDescription} ${scene.storyBeat}`;
 
 /**
  * Record the undressing the Storyboard Artist left out.
@@ -528,9 +561,9 @@ const NUDITY_STATE =
  * later scene. Only the first scene that states nudity is marked, only where
  * exactly one pinned character is present (with two or more, the card cannot say
  * who is bare, and the contradiction check on the storyboard screen is the place
- * for that call), only where that character is currently dressed, and never over
- * a scene
- * that already has a change of any origin. Marked `story` like the changes it
+ * for that call), only where that character is currently dressed and the card
+ * does not keep any of it on them, and never over a scene that already has a
+ * change of any origin. Marked `story` like the changes it
  * stands beside, so a regeneration rebuilds it from the new cards instead of
  * letting it outlive them.
  */
@@ -555,14 +588,16 @@ export function inferUndressChanges(
 
   for (const scene of scenes) {
     if (working.wardrobeChanges?.[scene.id]?.length) continue;
-    const text = `${scene.visualDescription} ${scene.actionDescription} ${scene.storyBeat}`;
-    if (!NUDITY_STATE.test(text)) continue;
+    const text = cardText(scene);
+    const whole = NUDITY_STATE.test(text);
+    if (!whole && !PARTLY_BARE.test(text)) continue;
 
     const present = charactersInScene(scene, cast);
     if (present.length !== 1) continue;
     const character = present[0]!;
     const outfit = wardrobeTimeline(working, scenes, cast).get(scene.id)?.start[character.id];
     if (!outfit || isNudeState(outfit)) continue;
+    if (!whole && keepsOn(text, outfit)) continue;
 
     working = {
       ...working,
@@ -692,6 +727,42 @@ export function foldWardrobeChanges(
   return { ...project, wardrobeChanges: merged };
 }
 
+/**
+ * Put right a "nude" recorded for a card that keeps their clothes on, before
+ * its prompts are written again.
+ *
+ * `inferUndressChanges` used to record one, and it carries to every later scene
+ * of a storyboard written then. Only what that rule could have written is
+ * looked at: the story's own plain "nude", on a card that says no more than
+ * that a part is bare and still has them dressed. What the storyboard proposed
+ * for the scene takes its place, or nothing does and the outfit before it
+ * carries on. A change somebody made by hand is never touched.
+ */
+export function mendInferredUndress<S extends Parameters<typeof inferUndressChanges>[1][number] & { wardrobeChanges?: DraftWardrobeChange[] }>(
+  project: Project,
+  scenes: readonly S[],
+  cast: readonly Character[],
+): Project {
+  let working = project;
+  for (const scene of scenes) {
+    const text = cardText(scene);
+    if (NUDITY_STATE.test(text) || !PARTLY_BARE.test(text)) continue;
+    const changes = working.wardrobeChanges?.[scene.id] ?? [];
+    const wrong = changes.find((change) => change.origin === "story" && change.characterId && isUndressed(change.wardrobe));
+    if (!wrong) continue;
+    const rest = changes.filter((change) => change !== wrong);
+    const without: Project = { ...working, wardrobeChanges: { ...working.wardrobeChanges, [scene.id]: rest } };
+    const outfit = wardrobeTimeline(without, scenes, cast).get(scene.id)?.start[wrong.characterId!];
+    if (!outfit || !keepsOn(text, outfit)) continue;
+    const proposed = (foldWardrobeChanges(without, scenes, cast).wardrobeChanges?.[scene.id] ?? [])
+      .filter((change) => change.characterId === wrong.characterId && !isUndressed(change.wardrobe));
+    working = { ...without, wardrobeChanges: { ...without.wardrobeChanges, [scene.id]: [...rest, ...proposed] } };
+    if (!rest.length && !proposed.length) delete working.wardrobeChanges![scene.id];
+  }
+  // The wrong one may have stood in for a later card that says it outright.
+  return working === project ? project : inferUndressChanges(working, scenes, cast);
+}
+
 function sameOutfitKey(outfit: string): string {
   return outfit.toLocaleLowerCase().replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim();
 }
@@ -747,7 +818,7 @@ function garmentsOf(outfit: string): Map<string, string | undefined> {
 
 /** Wording that leaves part of the body uncovered or a garment out of place. */
 const OUTFIT_EXPOSURE =
-  /\b(?:topless|shirtless|bottomless|bare[-\s](?:breasts?|breasted|chest(?:ed)?|buttocks|ass|bottom)|nipples?|breasts?\s+(?:bare|exposed|out|visible|free)|naked|nude|undressed|unbuttoned|unzipped|unhooked|unfastened|undone|lowered|removed|open(?:ed)?|(?:pulled|pushed|hiked|rolled|yanked|tugged|slipped)\s+(?:down|up|aside|off|open)|around\s+(?:her|his|their)\s+(?:ankles|knees|thighs))\b|(?<![\w-])off(?![\w-])/gi;
+  /\b(?:topless|shirtless|bottomless|bare[-\s](?:breasts?|breasted|chest(?:ed)?|buttocks|ass|bottom)|nipples?|breasts?\s+(?:bare|exposed|out|visible|free)|naked|nude|undressed|unbuttoned|unzipped|unhooked|unfastened|undone|lowered|removed|open(?:ed)?|(?:pulled|pushed|shoved|hiked|hitched|rucked|rolled|yanked|tugged|slipped|dragged|hooked|bunched|stretched|held)\s+(?:down|up|aside|sideways|off|open)|bunched|around\s+(?:her|his|their)\s+(?:ankles|knees|thighs))\b|(?<![\w-])off(?![\w-])/gi;
 
 function exposureTerms(outfit: string): Set<string> {
   return new Set((outfit.toLocaleLowerCase().match(OUTFIT_EXPOSURE) ?? []).map((term) => term.replace(/\s+/g, " ")));

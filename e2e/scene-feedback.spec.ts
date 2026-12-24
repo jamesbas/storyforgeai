@@ -60,6 +60,7 @@ test("scene feedback previews coordinated changes and saves only after acceptanc
     if (req.method() === "POST" && /\/(?:generate|keyframe|queue)$/.test(req.url())) renderRequests.push(req.url());
   });
   await page.goto(`/storyboard/${project.id}`);
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
   const panel = page.getByTestId("scene-feedback-panel").first();
   await panel.getByText("Refine with feedback", { exact: true }).click();
   await panel.getByLabel("Feedback target").selectOption("end");
@@ -81,6 +82,7 @@ test("scene feedback previews coordinated changes and saves only after acceptanc
   expect(saved.attempts).toEqual(original.attempts);
   expect(renderRequests).toEqual([]);
   await page.reload();
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
   const card = page.getByTestId("scene-card").first();
   await card.locator("summary").filter({ hasText: /^Prompts/ }).click();
   await expect(card.getByRole("textbox", { name: /^End frame(?: Warning:|$)/ })).toHaveValue(/The courier holds the cup in the left hand\./);

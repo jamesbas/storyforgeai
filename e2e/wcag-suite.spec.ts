@@ -83,6 +83,8 @@ test("project-scoped pages pass in their loaded and populated states", async ({ 
   await page.getByRole("button", { name: /generate storyboard/i }).click();
   await expect(page.getByTestId("scene-card")).toHaveCount(3);
   await scan(page, "storyboard populated");
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
+  await scan(page, "storyboard with its cards open");
 
   for (const [path, name] of [
     [`/agentic-canvas/${projectId}`, "agentic canvas"],

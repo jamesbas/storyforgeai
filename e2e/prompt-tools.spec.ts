@@ -64,6 +64,7 @@ test("bulk prompt tools target frames, preview without saving, and apply checked
   });
   expect(saved.storyboard!.scenes[0]).toEqual(original.storyboard!.scenes[0]);
   await page.reload();
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
   const secondCard = page.getByTestId("scene-card").nth(1);
   await secondCard.locator("summary").filter({ hasText: /^Prompts/ }).click();
   await expect(secondCard.getByRole("textbox", { name: /^Start frame/ })).toHaveValue("The courier stands by the red door.");

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   foldWardrobeChanges,
   inferUndressChanges,
+  mendInferredUndress,
   wardrobeContradictions,
   wardrobeTimeline,
 } from "@/lib/agents/wardrobe";
@@ -122,6 +123,64 @@ describe("inferring the undressing the storyboard left out", () => {
   });
 });
 
+/**
+ * Live: a card pushed a dress up over the hips and kept it on, and the phrase
+ * for what that left bare was read as the whole body. She was recorded as
+ * undressed from there to the last of eighteen scenes, while every card and
+ * prompt kept the dress.
+ */
+describe("a card that bares a part and keeps the clothes on", () => {
+  const DRESSED = { ...TLB, wardrobe: "short black dress with thin straps, black lace briefs" } as Character;
+  const MOVED = "short black dress still on her shoulders, its hem shoved up and bunched at her waist, black lace briefs hooked aside";
+  const pushed = (action: string, changes: { character: string; newWardrobe: string; depictedOnScreen: boolean }[] = []) =>
+    ({ ...scene(2, { actionDescription: action }), wardrobeChanges: changes });
+  const HIKED = "He shoves the hem of her black dress up over her hips, her bare buttocks against the brick.";
+
+  it.each([
+    ["the dress is pushed up", HIKED, false],
+    ["the words are of a part", "Her naked thighs show below the black dress.", false],
+    ["she is bare beneath it", "She is naked under the black dress.", false],
+    ["the dress comes off", "He pulls her black dress off and drops it, her bare buttocks against the brick.", true],
+    ["nothing is said of any clothes", "She bends over the rail, her bare buttocks to the light.", true],
+    ["it says so outright, whatever lies about", "She stands naked beside the black dress.", true],
+    ["only the bar has a top", "She lies back on the bar top, her bare buttocks to the light.", true],
+  ])("records her as undressed only where nothing stays on: %s", (_name, action, undressed) => {
+    const inferred = inferUndressChanges(project(), [scene(1), pushed(action)], [{ ...DRESSED, wardrobe: `${DRESSED.wardrobe}, grey knit top` } as Character]);
+    expect(Boolean(inferred.wardrobeChanges?.["p-scene-002"])).toBe(undressed);
+  });
+
+  it("records how the outfit has moved instead of taking it for the same one again", () => {
+    const cards = [scene(1), pushed(HIKED, [{ character: "TLBr3f", newWardrobe: MOVED, depictedOnScreen: true }])];
+    const folded = foldWardrobeChanges(project(), cards, [DRESSED]);
+    expect(folded.wardrobeChanges?.["p-scene-002"]).toMatchObject([{ wardrobe: MOVED, mode: "within" }]);
+  });
+
+  describe("in a storyboard written before that was known", () => {
+    const wrong = { characterId: "c-1", wardrobe: "nude", mode: "between" as const };
+    const recorded = (origin?: "story") => project({ "p-scene-002": [{ ...wrong, ...(origin ? { origin } : {}) }] });
+    const proposal = [{ character: "TLBr3f", newWardrobe: MOVED, depictedOnScreen: true }];
+
+    it("takes the outfit the storyboard proposed, or leaves the one before it", () => {
+      const mended = mendInferredUndress(recorded("story"), [scene(1), pushed(HIKED, proposal), scene(3)], [DRESSED]);
+      expect(mended.wardrobeChanges?.["p-scene-002"]).toMatchObject([{ wardrobe: MOVED, origin: "story" }]);
+      expect(mendInferredUndress(recorded("story"), [scene(1), pushed(HIKED), scene(3)], [DRESSED]).wardrobeChanges).toEqual({});
+    });
+
+    it("still undresses her at the later card that says so", () => {
+      const mended = mendInferredUndress(recorded("story"), [scene(1), pushed(HIKED), scene(3), nude(4)], [DRESSED]);
+      expect(Object.keys(mended.wardrobeChanges ?? {})).toEqual(["p-scene-004"]);
+    });
+
+    it.each([
+      ["somebody typed it", recorded(), HIKED],
+      ["the card says it outright", recorded("story"), "She stands naked beside the black dress."],
+      ["the card says nothing of it", recorded("story"), "She slips into the bath."],
+      ["the dress came off", recorded("story"), "He pulls her black dress off, her bare buttocks against the brick."],
+    ])("leaves it where %s", (_name, before, action) => {
+      expect(mendInferredUndress(before, [scene(1), pushed(action, proposal)], [DRESSED])).toBe(before);
+    });
+  });
+});
 describe("the undressed-scene check and a partial outfit", () => {
   const topless = [
     scene(1, { actionDescription: "A man pinches each of TLBr3f's nipples; she stays topless." }),

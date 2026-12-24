@@ -23,6 +23,7 @@ import { normaliseNegative } from "@/lib/agents/negative-prompt";
 import { sceneWardrobeChangesSchema, type WardrobeChange } from "@/lib/schemas/wardrobe";
 import {
   continuousTakeWardrobeWarning,
+  mendInferredUndress,
   othersWardrobeSuffix,
   wardrobeChangeClause,
   wardrobeTimeline,
@@ -1391,6 +1392,16 @@ function passLabel(passes: readonly PromptPass[] | undefined, frames?: readonly 
   return passes[0] === "image" ? "image prompts" : "video prompts";
 }
 
+/** The project as its prompts are to be written from, with an outfit an earlier version misread put right. */
+async function recordToRewrite(id: string): Promise<ProjectRecord & { storyboard: NonNullable<ProjectRecord["storyboard"]> }> {
+  const record = await getProjectRecord(id);
+  const { storyboard } = record;
+  if (!storyboard) throw new ValidationError("Generate a storyboard before writing prompts");
+  const project = mendInferredUndress(record.project, storyboard.scenes, await resolveProjectCast(record.project));
+  if (project !== record.project) logEvent("project.updated", { id, change: "wardrobe_mended" });
+  return { ...record, project, storyboard };
+}
+
 /**
  * Rewrite the prompts of the scenes named, leaving their cards and every other
  * scene alone.
@@ -1413,8 +1424,7 @@ export async function regenerateScenesPrompts(
 ): Promise<ProjectRecord> {
   return trackAgentRun(id, "storyboard", "Image & Video Prompt Agents", async (tracked) => {
     const { onProgress } = tracked;
-    const record = await getProjectRecord(id);
-    if (!record.storyboard) throw new ValidationError("Generate a storyboard before writing prompts");
+    const record = await recordToRewrite(id);
     if (sceneIds.length === 0) throw new ValidationError("Pick at least one scene to rewrite");
     const targets = sceneIds.map((sceneId) => {
       const scene = record.storyboard!.scenes.find((s) => s.id === sceneId);
@@ -1560,8 +1570,7 @@ export async function regenerateAllScenePrompts(
 ): Promise<ProjectRecord> {
   return trackAgentRun(id, "storyboard", "Image & Video Prompt Agents", async (tracked) => {
     const { onProgress } = tracked;
-    const record = await getProjectRecord(id);
-    if (!record.storyboard) throw new ValidationError("Generate a storyboard before writing prompts");
+    const record = await recordToRewrite(id);
 
     const cast = await resolveProjectCast(record.project);
     // Carried through even though every scene is being rewritten: it is what

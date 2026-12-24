@@ -9,6 +9,7 @@ test("generate scene media, display it, and approve the attempt", async ({ page 
 
   await page.getByRole("button", { name: /generate storyboard/i }).click();
   await expect(page.getByTestId("scene-card")).toHaveCount(1);
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
 
   await page.getByRole("button", { name: /generate media/i }).click();
   await expect(page.getByTestId("scene-video-path")).toContainText(/\.wangp-mock/);

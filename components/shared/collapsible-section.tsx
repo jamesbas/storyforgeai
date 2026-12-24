@@ -2,6 +2,15 @@
 
 import type { ReactNode } from "react";
 
+/** Points at a closed heading and down from an open one. `className` says when it turns. */
+export function DisclosureArrow({ className }: { className: string }) {
+  return (
+    <svg viewBox="0 0 8 12" aria-hidden="true" className={`mt-1 h-3 w-2 shrink-0 fill-slate-400 transition-transform ${className}`}>
+      <path d="M0 0l8 6-8 6z" />
+    </svg>
+  );
+}
+
 /**
  * A settings block that starts closed.
  *
@@ -33,13 +42,7 @@ export function CollapsibleSection({
     >
       {/* Only phrasing and heading content is valid inside summary — no <div>/<p>. */}
       <summary className="grid cursor-pointer list-none grid-cols-[auto_1fr_auto] items-start gap-x-3 rounded-lg p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
-        <svg
-          viewBox="0 0 8 12"
-          aria-hidden="true"
-          className="mt-1 h-3 w-2 shrink-0 fill-slate-400 transition-transform group-open:rotate-90"
-        >
-          <path d="M0 0l8 6-8 6z" />
-        </svg>
+        <DisclosureArrow className="group-open:rotate-90" />
         <h2 className="font-semibold">{title}</h2>
         <span className="text-xs">{status}</span>
         {description ? (

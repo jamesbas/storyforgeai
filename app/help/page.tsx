@@ -1176,7 +1176,9 @@ export default function HelpPage() {
             when the story clearly calls for it; anything you set by hand takes precedence and a
             regeneration will not overwrite it. A proposal that only restates the outfit already
             worn — the same garments, no colour stated differently, no garment moved or removed — is
-            not recorded, so it cannot lift the rule that both frames wear the same clothes.
+            not recorded, so it cannot lift the rule that both frames wear the same clothes. If a card
+            says outright that your one library character is wearing nothing, StoryForge records that
+            for you. A card that only moves some of their clothing leaves the outfit on.
           </p>
           <p className={p}>
             <strong>Already changed</strong> is the safer setting: both frames show the new outfit
@@ -1618,7 +1620,9 @@ export default function HelpPage() {
           <h3 className={h3}>Storyboard Review</h3>
           <p className={p}>
             The heart of the app. Shows the project title, logline, synopsis, duration summary, and one
-            card per scene. Each scene card includes its objective, visual description, camera
+            card per scene. The cards start closed: press a scene&apos;s heading to open or close it, or
+            use <strong>Open all</strong> and <strong>Close all</strong>. A link or label that leads to a
+            scene opens it for you. Each scene card includes its objective, visual description, camera
             movement, and expandable prompts. From here you can generate/regenerate the storyboard,
             generate media per scene, approve attempts, and export. Header buttons jump to Variant
             Review, Agentic Canvas, and the Generation Console.
@@ -1669,7 +1673,7 @@ export default function HelpPage() {
 
           <h3 className={h3}>Seeing which scenes need you</h3>
           <p className={p}>
-            Under its title, each scene card has a label for anything worth a look on it. Press one to
+            Under its title, open or closed, each scene card has a label for anything worth a look on it. Press one to
             go to the part of the card that deals with it. <strong>Scenes worth a look</strong>, above
             the scenes, lists the same for the whole board.
           </p>

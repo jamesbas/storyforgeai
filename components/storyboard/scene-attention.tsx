@@ -1,5 +1,6 @@
 "use client";
 
+import { openSceneCard } from "@/components/storyboard/scene-card-open";
 import { promptNotes, stillWritten } from "@/lib/agents/prompt-notes";
 import { needsSettling, poseConflicts } from "@/lib/agents/pose-review";
 import { framesOutOfDate } from "@/lib/media/frame-staleness";
@@ -62,6 +63,7 @@ export function sceneAttention(record: ProjectRecord, scene: Scene, checks?: Che
 
 /** Open the part of the card a label is about, and bring it into view. */
 function reveal(sceneId: string, part: NonNullable<Attention["opens"]>) {
+  openSceneCard(sceneId);
   const target = document.querySelector<HTMLElement>(`#scene-${CSS.escape(sceneId)} [data-scene-part="${part}"]`);
   if (!target) return;
   const details = target instanceof HTMLDetailsElement ? target : target.querySelector("details");
