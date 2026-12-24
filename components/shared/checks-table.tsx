@@ -3,7 +3,7 @@ const ROWS = [
     check: "Physics checks",
     when: "While scene cards and prompts are written",
     looksAt: "The words",
-    finds: "Poses or contact a body could not manage. Can fix the obvious ones.",
+    finds: "Poses or contact a body could not manage. Fixes the plain ones and suggests fixes for the rest.",
   },
   {
     check: "Check keyframes",
@@ -24,7 +24,7 @@ const ROWS = [
 /** What each automatic check is for, side by side. Shared so Project settings and Help cannot disagree. */
 export function ChecksTable() {
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto" role="region" aria-label="What each check does" tabIndex={0}>
       <table className="w-full min-w-[34rem] text-left text-xs" data-testid="checks-table">
         <thead>
           <tr className="text-slate-400">

@@ -29,11 +29,17 @@ const REASON_TEXT: Record<string, string> = {
   short_collection: "the model returned too few items",
   // Covers a variant set with duplicate axes and a single prompt that failed
   // the acceptance gate, so it cannot say "set".
-  // Covers a variant set with duplicate axes and a single prompt that failed
-  // the acceptance gate, so it cannot say "set".
   invalid_set: "the model's answer failed a check",
   unknown: "the model returned nothing usable",
 };
+
+/** Whether the builder wrote some of it. Only the batched artifacts carry a count; a per-scene prompt is one call. */
+const partlyBuilt = (execution: ArtifactExecution): boolean =>
+  Boolean(execution.attempted && execution.attempted.fromLlm < execution.attempted.total);
+
+/** What there is to review in work of the model's that was kept, where it is written for a person to read. */
+export const reviewNote = (execution: ArtifactExecution | undefined): string | undefined =>
+  execution?.source === "hybrid" && execution.status === "degraded" ? execution.detail : undefined;
 
 export function describeExecution(execution: ArtifactExecution | undefined): string {
   if (!execution) return "No provenance (legacy project)";
@@ -43,13 +49,12 @@ export function describeExecution(execution: ArtifactExecution | undefined): str
       ? `Visual QC · ${frames} frame${frames === 1 ? "" : "s"}`
       : "Text-only QC";
   }
-  // Only the batched artifacts carry a count. A per-scene prompt is one call,
-  // so `attempted` is absent — and gating the whole branch on it dropped those
-  // through to "Deterministic", which said the model had written none of it.
+  // "Hybrid" covered two different things and named neither: some of it written by
+  // the builder, and all of it the model's with something tidied or to review.
   if (execution.source === "hybrid") {
-    return execution.attempted
-      ? `Hybrid · ${execution.attempted.fromLlm}/${execution.attempted.total} from the model`
-      : "Hybrid";
+    return partlyBuilt(execution)
+      ? `${execution.attempted!.fromLlm} of ${execution.attempted!.total} from the model, the rest from the built-in builder`
+      : execution.status === "degraded" ? "From the model" : "From the model, tidied by StoryForge";
   }
   if (execution.source === "llm") return `LLM${execution.model ? ` · ${execution.model}` : ""}`;
   if (execution.source === "unknown") return "Unknown source";
@@ -63,13 +68,14 @@ export function ExecutionBadge({
   execution: ArtifactExecution | undefined;
   className?: string;
 }) {
-  const tone = TONE[execution?.source ?? "unknown"] ?? TONE.unknown;
   const degraded = execution?.status === "degraded";
-  // Hybrid means the model's work was kept and something was repaired or
-  // flagged beside it, which "failed a check" read as a rejection.
+  const tidied = execution?.source === "hybrid" && !degraded && !partlyBuilt(execution);
+  const tone = TONE[tidied ? "llm" : execution?.source ?? "unknown"] ?? TONE.unknown;
+  // The model's work was kept and something beside it is worth a look, which
+  // "failed a check" read as a rejection.
   const reason = degraded
-    ? execution.source === "hybrid" && execution.fallbackReason === "invalid_set"
-      ? "kept, with a check flagged"
+    ? execution.source === "hybrid" && !partlyBuilt(execution)
+      ? "something to review"
       : REASON_TEXT[execution.fallbackReason ?? "unknown"]
     : undefined;
 

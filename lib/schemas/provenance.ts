@@ -67,6 +67,8 @@ export const artifactExecutionSchema = z.object({
   composerVersion: maybe(z.string()),
   /** Lint codes raised on the final prompt. Codes only, never prompt text. */
   lint: maybe(z.array(z.string())),
+  /** A fingerprint of the prompts as they were saved, to tell whether they have changed since. */
+  written: maybe(z.string()),
   fallbackReason: maybe(failureReasonSchema),
   /** Redacted and truncated free text. Never a prompt or a response body. */
   detail: maybe(z.string()),

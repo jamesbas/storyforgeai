@@ -2,12 +2,14 @@ import type { ReactNode } from "react";
 import { SceneLoraPanel } from "@/components/storyboard/scene-lora-panel";
 import { OpeningFramePanel } from "@/components/storyboard/opening-frame-panel";
 import { ScenePromptsPanel } from "@/components/storyboard/scene-prompts-panel";
+import type { PromptNote } from "@/lib/agents/prompt-notes";
 import { SceneFeedbackPanel } from "@/components/storyboard/scene-feedback-panel";
 import { SceneOrderControls } from "@/components/storyboard/scene-order-controls";
 import { SceneCardEditor } from "@/components/storyboard/scene-card-editor";
 import { SceneWardrobePanel } from "@/components/storyboard/scene-wardrobe-panel";
 import { SceneStatePanel } from "@/components/storyboard/scene-state-panel";
 import { ActiveRenderPanel, SavedRenderDetails } from "@/components/storyboard/render-details";
+import { SceneAttention, type Attention } from "@/components/storyboard/scene-attention";
 import type { LoraSelectionSet, SceneLoraOverride } from "@/lib/schemas/lora";
 import type { Character } from "@/lib/schemas/character";
 import type { WardrobeChange } from "@/lib/schemas/wardrobe";
@@ -86,6 +88,10 @@ type SceneCardProps = {
   orderNotice?: string;
   /** The builder wrote this card because the planning model's reply for it could not be used. */
   builderWritten?: boolean;
+  /** What on this scene is worth a look, said at the top rather than only where it is dealt with. */
+  attention?: readonly Attention[];
+  /** Forget what a picture was rendered with, by its file. */
+  onRemoveRenderDetails?: (file: string) => void;
   /** Pinned video family, so the prompts panel can say what generation adds. */
   videoFamily?: string;
   rendersVideo?: boolean;
@@ -101,6 +107,8 @@ type SceneCardProps = {
   supersededBy?: number;
   /** SPEC-004 record for this scene's image-prompt pass; owns source and version. */
   promptExecution?: ArtifactExecution;
+  /** What was found as this scene's prompts were written and could not be put right. */
+  promptNotes?: readonly PromptNote[];
   previewWarnings?: readonly string[];
   /** This scene's one-frame previews, for the settings they were rendered with. */
   preview?: ScenePreview;
@@ -213,6 +221,7 @@ export function SceneCard({
   onLoraSave,
   triggerWords,
   promptExecution,
+  promptNotes,
   previewWarnings,
   preview,
   activeRender,
@@ -257,6 +266,8 @@ export function SceneCard({
   canDelete = true,
   orderNotice,
   builderWritten = false,
+  attention = [],
+  onRemoveRenderDetails,
 }: SceneCardProps) {
   const playable = media.filter((m) => m.available && m.sceneId === scene.id);
   const previewRoles = new Set(playable.filter((m) => m.preview).map((m) => m.role));
@@ -300,6 +311,7 @@ export function SceneCard({
           {scene.trimAtEndSeconds ? ` (trim ${scene.trimAtEndSeconds}s)` : ""} · {scene.status}
         </span>
       </header>
+      <SceneAttention sceneId={scene.id} items={attention} />
 
       {projectId ? (
         <SceneOrderControls
@@ -412,6 +424,7 @@ export function SceneCard({
           videoFamily={videoFamily}
           busy={busy}
           execution={promptExecution}
+        notes={promptNotes}
           onSaved={onPromptsSaved}
         />
       ) : (
@@ -575,7 +588,13 @@ export function SceneCard({
             <div className="mt-3 space-y-2">
               {renders.map(({ label, details, swapped }) =>
                 details ? (
-                  <SavedRenderDetails key={label} label={label} details={details} swapped={swapped} />
+                  <SavedRenderDetails
+                    key={label}
+                    label={label}
+                    details={details}
+                    swapped={swapped}
+                    onRemove={onRemoveRenderDetails && details.file ? () => onRemoveRenderDetails(details.file!) : undefined}
+                  />
                 ) : null,
               )}
             </div>

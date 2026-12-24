@@ -700,6 +700,12 @@ export default function HelpPage() {
             frame shows the render underneath the swap. The step is read from WanGP about every 3
             seconds, so a fast render skips some.
           </p>
+          <p className={p}>
+            Only the pictures in use keep their details, so rendering again replaces them and a scene
+            never has more than four: its start and end frames, and a preview of each.{" "}
+            <strong>Remove these details</strong>, inside one, deletes it after asking. The picture
+            stays.
+          </p>
 
           <h3 className={h3}>Rearranging the running order (Storyboard screen)</h3>
           <p className={p}>
@@ -1661,6 +1667,45 @@ export default function HelpPage() {
             why it fixes the cards too.
           </p>
 
+          <h3 className={h3}>Seeing which scenes need you</h3>
+          <p className={p}>
+            Under its title, each scene card has a label for anything worth a look on it. Press one to
+            go to the part of the card that deals with it. <strong>Scenes worth a look</strong>, above
+            the scenes, lists the same for the whole board.
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li className={li}>
+              <strong>Written by the built-in builder</strong> — the planning model&apos;s answer could
+              not be used, so the card or its prompts are placeholder writing.
+            </li>
+            <li className={li}>
+              <strong>Prompt warnings</strong>, <strong>Physics to settle</strong> and{" "}
+              <strong>Keyframe problems</strong> — what the checks found and nobody has dealt with. The
+              prompt ones are written out in plain words under <strong>Prompts</strong>, and go when the
+              prompt is changed. None of them stops a render.
+            </li>
+            <li className={li}>
+              <strong>Keyframes older than their prompts</strong> — the words have changed since the
+              picture was made.
+            </li>
+          </ul>
+          <p className={p}>
+            Next to a plan or storyboard, <em>From the model · something to review</em> means the model
+            wrote all of it and a check has a note about it, shown underneath. <em>Tidied by
+            StoryForge</em> means the wording was put right for you. Only <em>the rest from the
+            built-in builder</em> means the model did not write all of it.
+          </p>
+
+          <h3 className={h3}>Seeing what StoryForge is doing</h3>
+          <p className={p}>
+            While a long job runs, a panel at the top of the page names it and shows the step and scene
+            it is on, how many are done and about how long is left. It stays in view as you scroll, and
+            is there again if you leave the page and come back. <strong>Stop</strong>, where there is
+            one, ends the job after its current step and keeps what it has done. Images have their own
+            panel, described under{" "}
+            <a href="#wangp" className="text-accent underline underline-offset-2">WanGP &amp; generation</a>.
+          </p>
+
           <p className={p}>
             Each scene card also carries two panels of its own. <strong>Prompts</strong> is editable —
             it holds the exact text sent to WanGP, so you can fix a phrase or add a LoRA trigger word
@@ -2577,20 +2622,36 @@ export default function HelpPage() {
             Cards are checked before any prompt is written from them, and the keyframe prompts once
             they are written. Where only a pose has to change — someone kneels, turns or steps closer,
             or a hand holds them up — StoryForge corrects the text, checks it again and carries on.
-            Untying someone, opening clothing, someone else doing it or a different outcome is your
-            decision: it waits under <strong>Physics</strong> on the scene and never stops a run.
-            One its readings disagreed on is only a note there, and may not be a problem at all.
-            Looking for corrections stops after a minute for every three scenes, so a long story is
-            not held up; anything it did not get to waits as well. Clothing that is described two ways
-            and a wrong number of people are left to the checks that already look for them.
-            Choose <em>only tell me</em> in the setting to have nothing changed for you.
+            Moving or untying someone, opening clothing, someone else doing it or a different outcome
+            is your decision: it waits under <strong>Physics</strong> on the scene, with a fix ready to
+            use, and never stops a run. One its readings disagreed on is only a note there, and may not
+            be a problem at all. Clothing that is described two ways and a wrong number of people are
+            left to the checks that already look for them.
+          </p>
+          <p className={p}>
+            The setting decides how much is done without asking. <em>Fix poses, ask me about the
+            rest</em> is the usual choice. <em>Fix everything it can</em> also moves, unties or
+            uncovers someone, as long as the same people still do the same thing. <em>Only tell
+            me</em> changes nothing.
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li className={li}>
               <strong>Physics check</strong> on the storyboard page checks the whole board, the rest of
               it, or the scenes you choose, at any time. <strong>Check this scene</strong> does one.
-              Checking changes nothing. <strong>Correct the obvious ones</strong> then makes the
-              pose-only corrections, in the card and its prompts together.
+              Checking changes nothing.
+            </li>
+            <li className={li}>
+              <strong>Fix … for me</strong> looks for a fix to each problem, about two minutes each. It makes the ones the setting allows, in the card and its prompts together, and
+              keeps the others as suggestions. Each is saved as it is made, so you can stop at any
+              point.
+            </li>
+            <li className={li}>
+              <strong>Use all suggested fixes</strong> makes the rest in one go. Each one says what it
+              changes. Untick a scene to leave it out.
+            </li>
+            <li className={li}>
+              Neither touches a keyframe. <strong>Re-render keyframes</strong> redraws the scenes whose
+              prompts have changed since their pictures were made.
             </li>
             <li className={li}>
               On a scene, <strong>Suggest ways to fix it</strong> offers up to three, each already

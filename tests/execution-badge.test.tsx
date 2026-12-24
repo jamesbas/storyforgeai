@@ -42,20 +42,21 @@ describe("the provenance badge", () => {
     expect(badge.textContent).not.toMatch(/could not|failed|wrong/i);
   });
 
-  it("says a kept-but-flagged hybrid was kept, rather than that it failed", () => {
+  it("says the model wrote what was kept, and that there is something to review", () => {
     render(
       <ExecutionBadge
         execution={execution({
           source: "hybrid",
           status: "degraded",
           fallbackReason: "invalid_set",
+          // Every card was the model's, which used to read "Hybrid · 18/18 from the model".
+          attempted: { total: 18, fromLlm: 18 },
         })}
       />,
     );
     const badge = screen.getByTestId("execution-badge");
-    expect(badge).toHaveTextContent("Hybrid");
-    expect(badge).toHaveTextContent("kept, with a check flagged");
-    expect(badge.textContent).not.toMatch(/failed/i);
+    expect(badge).toHaveTextContent("From the model· something to review");
+    expect(badge.textContent).not.toMatch(/failed|hybrid/i);
   });
 
   it("gives the reason when a run degraded", () => {
@@ -80,7 +81,7 @@ describe("the provenance badge", () => {
    * in fact written all of. Observed on a live project whose image prompts were
    * 13 llm and 24 hybrid, with not one deterministic among them.
    */
-  it("still says hybrid when there is no per-item count to show", () => {
+  it("still says the model wrote it when there is no per-item count to show", () => {
     render(
       <ExecutionBadge
         execution={execution({
@@ -92,14 +93,13 @@ describe("the provenance badge", () => {
       />,
     );
     const badge = screen.getByTestId("execution-badge");
-    expect(badge).toHaveTextContent("Hybrid");
+    expect(badge).toHaveTextContent("From the model");
     expect(badge).not.toHaveTextContent("Deterministic");
   });
 
-  it("describes a failed check without calling one prompt a set", () => {
-    expect(
-      describeExecution(execution({ source: "hybrid", status: "degraded" })),
-    ).toBe("Hybrid");
+  it("does not ask anybody to review a prompt StoryForge has already tidied", () => {
+    render(<ExecutionBadge execution={execution({ source: "hybrid", status: "ok" })} />);
+    expect(screen.getByTestId("execution-badge").textContent).toBe("From the model, tidied by StoryForge");
   });
 
   it("shows how much of a hybrid set came from the model", () => {
@@ -113,7 +113,7 @@ describe("the provenance badge", () => {
         })}
       />,
     );
-    expect(screen.getByTestId("execution-badge")).toHaveTextContent("Hybrid · 2/3 from the model");
+    expect(screen.getByTestId("execution-badge")).toHaveTextContent("2 of 3 from the model, the rest from the built-in builder");
   });
 
   it("distinguishes visual QC from text-only QC", () => {

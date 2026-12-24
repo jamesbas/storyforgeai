@@ -12,7 +12,7 @@ import { applyVariantToBrief } from "@/lib/agents/variant-set";
 import { foldWardrobeChanges, inferUndressChanges } from "@/lib/agents/wardrobe";
 import { ensureRequirementBinding } from "@/lib/agents/requirement-binding";
 import { ensureSceneStates } from "@/lib/agents/scene-state-agent";
-import { correctionLimitMs, settleCards } from "@/lib/agents/pose-settle";
+import { settleCards } from "@/lib/agents/pose-settle";
 import { resolveImageRenderTarget } from "@/lib/services/wangp-service";
 import type { AgentContext, OrchestratorDeps } from "@/lib/agents/types";
 import { logEvent } from "@/lib/telemetry";
@@ -79,11 +79,11 @@ export async function runStoryboardOrchestrator(
   // Every step below copies what a card says bodies do, so a pose nobody could
   // hold is put right before any of them reads it. A failure here costs the
   // check, never the storyboard.
-  if ((project.physicalFixes ?? "auto") === "auto") {
+  if (project.physicalFixes !== "flag") {
     try {
       const poses = await settleCards(project, ctx.sceneDrafts, provider, {
         onExecution: ctx.onExecution, correlationId: ctx.correlationId, onProgress: deps.onProgress,
-        limitMs: correctionLimitMs(ctx.sceneDrafts.length),
+        upTo: project.physicalFixes === "all" ? "small" : "none",
       });
       if (poses) {
         ctx.sceneDrafts = poses.scenes;

@@ -33,6 +33,7 @@ export type TelemetryEvent =
   | "agent.run"
   | "agent.run_started"
   | "agent.run_finished"
+  | "agent.run_stopping"
   | "agent.llm.failed"
   | "agent.fallback"
   | "prompt.composed"

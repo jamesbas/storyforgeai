@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { currentPoseReview, needsSettling, poseConflicts, promptPoseKey, type PoseProject } from "@/lib/agents/pose-review";
+import { currentPoseReview, needsSettling, poseConflicts, usableSuggestions, promptPoseKey, type PoseProject } from "@/lib/agents/pose-review";
 import type { PoseFix, PosePlace, PoseReviews } from "@/lib/schemas/pose-review";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 
 type Change = PoseFix["changes"][number];
-type Suggestion = { label: string; why?: string; changes: Change[] };
+type Suggestion = { label: string; why?: string; story?: string; changes: Change[] };
 type Asked = { where: PosePlace; problem: string; options: Suggestion[] };
 
 const PLACE: Record<PosePlace, string> = { card: "Scene card", start: "Start frame", end: "End frame" };
@@ -55,7 +55,9 @@ function Options({ options, sceneNumbers, sceneId, disabled, applying, onUse }: 
       {options.map((option) => (
         <li key={option.label} className="rounded border border-sky-400/30 bg-sky-400/5 p-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="text-[11px] text-sky-100">{option.label}</span>
+            <span className="text-[11px] text-sky-100">
+              {option.label}{option.story ? <span className="text-amber-200"> ({option.story})</span> : null}
+            </span>
             <button type="button" className={button} disabled={disabled} onClick={() => onUse(option)}>
               {applying ? "Changing…" : "Use this"}
             </button>
@@ -126,16 +128,17 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
       if (!options.length) setMessage("No way was found that passes the check. Say how you want it settled below, or edit the text by hand.");
     });
   };
-  const apply = (option: Suggestion) => {
-    if (!asked) return;
+  const apply = (option: Suggestion, about?: { where: PosePlace; why: string }) => {
+    const place = about ? { where: about.where, problem: about.why } : asked;
+    if (!place) return;
     void act<{ record: ProjectRecord; promptsLeft?: boolean }>("apply", {
-      action: "apply", where: asked.where, problem: asked.problem, label: option.label, changes: option.changes,
+      action: "apply", where: place.where, problem: place.problem, label: option.label, changes: option.changes,
     }, ({ record, promptsLeft }) => {
       setAsked(null);
       setWish("");
       setMessage(promptsLeft
         ? "Changed. The scene's other prompts could not be brought into line, so rewrite them before rendering."
-        : asked.where === "card" ? "Changed, and the scene's prompts with it." : "Changed.");
+        : `Changed${place.where === "card" ? ", and the scene's prompts with it" : ""}. Re-render the keyframes to see it.`);
       onSaved?.(record);
     });
   };
@@ -144,7 +147,7 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
   const undo = (fixId: string) =>
     void act<{ record: ProjectRecord }>("undo", { action: "undo", fixId }, ({ record }) => { setMessage("Put back as it was."); onSaved?.(record); });
   const check = () =>
-    void send<{ record: ProjectRecord; open: number }>("check", `/api/projects/${projectId}/physics`, { sceneIds: [scene.id] }, ({ record, open: left }) => {
+    void send<{ record: ProjectRecord; open: number }>("check", `/api/projects/${projectId}/physics`, { sceneIds: [scene.id], wait: true }, ({ record, open: left }) => {
       setMessage(left ? null : "Nothing here needs settling.");
       onSaved?.(record);
     });
@@ -154,7 +157,7 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
     ? <span className="text-amber-200">{open} to settle</span>
     : !checked ? <span className="text-slate-500">not checked</span> : <span className="text-green-300">nothing to settle</span>;
   return (
-    <details className="mt-3 rounded-md border border-white/10 bg-black/20" data-testid="physics-panel" open={open ? true : undefined}>
+    <details className="mt-3 rounded-md border border-white/10 bg-black/20" data-testid="physics-panel" data-scene-part="physics" open={open ? true : undefined}>
       <summary className="cursor-pointer px-3 py-2 text-xs text-slate-400 hover:text-slate-200">
         Physics: {summary}{notes ? <span className="text-slate-500"> · {notes} {notes === 1 ? "note" : "notes"}</span> : null}{made.length ? <span className="text-slate-500"> · {made.length} corrected</span> : null}
       </summary>
@@ -165,6 +168,7 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
 
         {conflicts.map((conflict) => {
           const mine = asked && asked.where === conflict.where && asked.problem === conflict.why ? asked : null;
+          const ready = usableSuggestions(scenes, conflict);
           return (
             <div key={`${conflict.where}:${conflict.why}`} data-testid={needsSettling(conflict) ? "physics-conflict" : "physics-note"}
               className={`rounded border p-2 ${needsSettling(conflict) ? "border-amber-400/30 bg-amber-400/5" : "border-white/10"}`}>
@@ -173,11 +177,12 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" className={button} disabled={off} onClick={() => suggest(conflict.where, conflict.why)}>
-                  {working === `suggest:${conflict.where}:${conflict.why}` ? "Finding ways…" : "Suggest ways to fix it"}
+                  {working === `suggest:${conflict.where}:${conflict.why}` ? "Finding ways…" : ready.length ? "Suggest other ways" : "Suggest ways to fix it"}
                 </button>
                 <button type="button" className={button} disabled={off} onClick={() => keep(conflict.where, conflict.why)}>Leave it as it is</button>
               </div>
-              {mine?.options.length ? <Options options={mine.options} {...choice} /> : null}
+              {mine?.options.length ? <Options options={mine.options} {...choice} />
+                : ready.length ? <Options options={ready} {...choice} onUse={(option) => apply(option, conflict)} /> : null}
             </div>
           );
         })}

@@ -233,12 +233,16 @@ export function SavedRenderDetails({
   label,
   details,
   swapped = false,
+  onRemove,
 }: {
   label: string;
   details: ImageRenderDetails;
   /** The frame shown is a face swap of this render. */
   swapped?: boolean;
+  onRemove?: () => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
+  const button = "rounded-md border border-white/15 px-2.5 py-1 text-[11px] text-slate-300 hover:border-accent";
   return (
     <details data-testid="saved-render-details" className="rounded-md border border-white/10 bg-black/20">
       <summary className="cursor-pointer break-words px-3 py-2 text-xs text-slate-400 hover:text-slate-200">
@@ -257,6 +261,17 @@ export function SavedRenderDetails({
           <p className="text-xs text-slate-500">These describe the frame as rendered, before its face swap.</p>
         ) : null}
         <RenderDetailsBody details={details} />
+        {onRemove ? (
+          confirming ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-2 text-xs text-amber-200" role="group" aria-label={`Remove ${label.toLowerCase()} render details`}>
+              <span>Remove these details for good? The picture stays.</span>
+              <button type="button" onClick={onRemove} className="rounded-md border border-red-500/40 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-500/10">Remove</button>
+              <button type="button" onClick={() => setConfirming(false)} className={button}>Keep</button>
+            </div>
+          ) : (
+            <button type="button" onClick={() => setConfirming(true)} className={button}>Remove these details</button>
+          )
+        ) : null}
       </div>
     </details>
   );

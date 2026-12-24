@@ -23,6 +23,18 @@ export type PosePlace = (typeof POSE_PLACES)[number];
 
 // Nothing here can fail: a record that does not parse vanishes from the project list.
 const text = z.string().catch("");
+const textChanges = z.array(z.object({ sceneId: text, field: text, before: text, after: text })).catch([]);
+
+/** A way to settle a problem that passed the check and needs somebody to agree to it. */
+export const poseSuggestionSchema = z.object({
+  label: text,
+  why: z.string().optional().catch(undefined),
+  /** What of the story it changes, in words, where it changes any. */
+  story: z.string().optional().catch(undefined),
+  changes: textChanges,
+});
+export type PoseSuggestion = z.output<typeof poseSuggestionSchema>;
+
 export const poseConflictSchema = z.object({
   code: z.enum(POSE_CODES).catch("pose_impossible"),
   where: z.enum(POSE_PLACES).catch("card"),
@@ -33,6 +45,8 @@ export const poseConflictSchema = z.object({
   sure: z.boolean().optional().catch(undefined),
   /** StoryForge looked for a plain correction and found none, so it does not look again. */
   tried: z.boolean().optional().catch(undefined),
+  /** Ways to settle it, found while looking for a plain one. */
+  options: z.array(poseSuggestionSchema).optional().catch(undefined),
   /** The writer meant it. Not reported again until the text changes. */
   kept: z.boolean().optional().catch(undefined),
 });
@@ -62,7 +76,7 @@ export const poseFixSchema = z.object({
   by: z.enum(["auto", "user"]).catch("user"),
   problem: text,
   label: text,
-  changes: z.array(z.object({ sceneId: text, field: text, before: text, after: text })).catch([]),
+  changes: textChanges,
   undone: z.boolean().optional().catch(undefined),
 });
 export type PoseFix = z.output<typeof poseFixSchema>;

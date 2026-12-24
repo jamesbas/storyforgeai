@@ -47,7 +47,7 @@ test("run core agents converges without a manual refresh", async ({ page }) => {
 
   await page.getByRole("link", { name: "Agentic canvas", exact: true }).click();
   await expect(page).toHaveURL(/\/agentic-canvas\//);
-  await expect(page.getByTestId("agent-card")).toHaveCount(8);
+  await expect(page.getByTestId("agent-card")).toHaveCount(9);
   await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
 
   // A marker that only survives if the page is never reloaded or navigated.
@@ -64,7 +64,8 @@ test("run core agents converges without a manual refresh", async ({ page }) => {
     "Run complete — 5 of 5 agents finished.",
     { timeout: 30000 },
   );
-  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(5);
+  // The five that ran, and the story arc the storyboard wrote on its way.
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(6);
   await expect(page.getByTestId("canvas-queue-running")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /run core agents/i })).toBeEnabled();
 

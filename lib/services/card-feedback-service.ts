@@ -326,7 +326,7 @@ export async function previewCardRewrite(projectId: string, raw: unknown): Promi
     throw new PrerequisiteError("Rewriting scene cards requires AI planning and a configured planning model. Configure the LLM connection first.");
   }
   if (getAgentRun(projectId)) throw new PrerequisiteError("A planning run is already in progress.");
-  return trackAgentRun(projectId, "storyboard", "Storyboard Agent (rewriting cards)", async () => {
+  return trackAgentRun(projectId, "storyboard", "Storyboard Agent (rewriting cards)", async ({ onProgress }) => {
     const record = await getProjectRecord(projectId);
     const storyboard = record.storyboard;
     if (!storyboard) throw new ValidationError("Generate a storyboard before rewriting scene cards.");
@@ -343,6 +343,7 @@ export async function previewCardRewrite(projectId: string, raw: unknown): Promi
     };
     const picked = new Set(request.sceneIds);
     const indexes = all.flatMap((scene, index) => (picked.has(scene.id) ? [index] : []));
+    onProgress({ phase: "Writing scene cards", detail: `${indexes.length} ${indexes.length === 1 ? "card" : "cards"}, up to three at a time` });
     const { cards, failed } = await rewriteSceneCards(
       {
         project: record.project,
@@ -366,7 +367,7 @@ export async function previewCardRewrite(projectId: string, raw: unknown): Promi
       const depth = record.project.dialogueDepth && record.project.dialogueDepth !== "auto" ? record.project.dialogueDepth : undefined;
       drafts = (await writeSceneDialogue(
         drafts,
-        { project: record.project, provider, cast, visualBible: storyboard.visualBible, plans },
+        { project: record.project, provider, cast, visualBible: storyboard.visualBible, plans, onProgress },
         { only: written, ...(depth ? { depth } : {}) },
       )).scenes;
     }

@@ -1724,18 +1724,32 @@ story slice or rendered frames — change. Status is computed server-side
   (`cardPoseKey`, `promptPoseKey`), and a card's key covers the cards it carries on from, so
   untying somebody makes the later cards due again. `pose-settle.ts` corrects a clash without
   asking only when it is `sure`, `changesOnlyPose` finds nothing released, uncovered or removed,
-  `storyKept` says twice that the story is unchanged, the new text passes the same review, and
-  it brings no new stored-prompt warning. `correctionLimitMs` bounds that search, and one that
-  found nothing is marked `tried` and not searched again until the text changes. A clash that is
+  `storyChanges` finds twice that the story is unchanged, the new text passes the same review, and
+  it brings no new stored-prompt warning. A correction fails that review only when two readings
+  find a fault in it (`standsUp`), the bar a clash is reported on. Each way found carries the
+  `consent` it needs: `none`, `small` (somebody moved, let go or uncovered) or `story`;
+  `physicalFixes: "all"` makes the `small` ones too (`mayMakeUnasked`). Ways that passed and were
+  not made are kept on the clash as `options`, which `usableSuggestions` offers while the text they
+  were made from still stands, and the clash is marked `tried` and not searched again until the text
+  changes. Every problem is saved as it is settled (`savingAsItGoes`). A clash that is
   not `sure` is a note (`needsSettling`): it is not counted, and Scene Check carries it as `info`.
   A prompt is read without its cast and wardrobe blocks (`framePromptBody`), which no correction
   may edit, and clothing or headcount contradictions are left to the prompt gate.
   Cards are settled before prompts are written from
   them; prompts are settled after the storyboard is saved, so a failure costs the check and
   not the writing. `project.physicalFixes: "flag"` reviews and corrects nothing. By hand,
-  `POST /physics` checks scenes or corrects what is plain, and `POST /physics/{sceneId}`
-  suggests, applies, keeps or undoes one. Saving drops a correction whose original text has
+  `POST /physics` checks scenes, corrects what is plain (`fix`) or uses the kept suggestions
+  (`accept`); it answers 202 and runs on unless asked to `wait`. `POST /physics/{sceneId}`
+  suggests, applies, keeps or undoes one. No correction renders a keyframe: `framesOutOfDate`
+  compares the prompt each picture was rendered from (`ImageRenderDetails.written`) with the prompt
+  now, and the storyboard page offers those scenes for a re-render. Saving drops a correction whose original text has
   been edited meanwhile.
+- **Following a run.** `trackAgentRun` hands its task `onProgress` and `shouldStop`; what it
+  reports (`phase`, `sceneNumber`, `done` of `total` finished, `detail`, `saved`) is on
+  `GET agent-run`, with how the last `runInBackground` job ended and any one-scene render.
+  `DELETE agent-run` asks a run that `canStop` to finish early. `useAgentRun` reloads the project
+  when a run ends, when `saved` moves, and when a one-scene render ends, so a page reloaded
+  meanwhile still gets the result. A render saves onto the record as it is when it finishes.
 - **Keyframes against the state.** For a keyframe check `input.state` holds only
   `stateFacts` sentences, uncapped and without a carried start frame, sent as
   `expected.<frame>.held` with `KEYFRAME_STATE_DIRECTIVE`. `restsOnState` then drops a
@@ -2322,7 +2336,7 @@ flowchart LR
         a9["POST generate-audio-plan · POST generate-animatic"]
         a10["PATCH plans/:agentKey"]
         a11["GET · POST · DELETE canvas-run"]
-        a12["GET agent-run"]
+        a12["GET · DELETE agent-run"]
     end
     subgraph scene["Scene authoring — /api/projects/:projectId"]
         s1["PATCH scenes/:sceneId/card"]

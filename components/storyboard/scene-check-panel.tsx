@@ -366,7 +366,7 @@ export function SceneCheckPanel({
   const checked = SCENE_CHECK_DEPTHS.filter((option) => checks?.[option]);
 
   return (
-    <details className="mt-3 rounded-md border border-white/10 bg-black/20" open={hasIssues || undefined} data-testid="scene-check-panel">
+    <details className="mt-3 rounded-md border border-white/10 bg-black/20" open={hasIssues || undefined} data-testid="scene-check-panel" data-scene-part="check">
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-xs text-slate-300">
         <span>Scene check</span>
         {status ? (

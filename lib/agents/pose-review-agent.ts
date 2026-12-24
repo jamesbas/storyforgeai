@@ -288,16 +288,16 @@ export async function ensurePoseReviews(
   const promptRuns = chunks(texts, POSE_BATCH);
   const total = cardRuns.length + promptRuns.length;
   let done = 0;
-  const next = () => {
+  const next = (what: string) => {
     if (options.shouldStop?.()) return false;
-    options.onProgress?.({ phase: "Checking what bodies can do", done, total });
+    options.onProgress?.({ phase: "Checking poses", done, total, detail: `Reading ${what}, at least twice` });
     done += 1;
     return true;
   };
 
   for (const run of cardRuns) {
-    if (!next()) break;
     const [first, last] = [run[0]!, run.at(-1)!];
+    if (!next(first === last ? `scene card ${first + 1}` : `scene cards ${first + 1}–${last + 1}`)) break;
     const from = readFrom(project, scenes, first);
     const agreed = await agreedHits(() => readCards(caller, project, scenes, from, first, last + 1));
     if (!agreed) continue;
@@ -311,7 +311,7 @@ export async function ensurePoseReviews(
 
   const found = new Map<string, Omit<PoseConflict, "where">[]>();
   for (const batch of promptRuns) {
-    if (!next()) break;
+    if (!next(`${batch.length} keyframe ${batch.length === 1 ? "prompt" : "prompts"}`)) break;
     const agreed = await agreedHits(() => readPrompts(caller, batch));
     if (!agreed) continue;
     batch.forEach((text, i) => {

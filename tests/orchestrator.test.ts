@@ -90,11 +90,11 @@ describe("storyboard orchestrator (integration with in-memory repo)", () => {
       "Setting the look",
       "Drafting the scenes",
     ]);
-    // One report per scene, in order, so the count only ever moves forward.
+    // One report per scene as it starts, saying how many are finished, so the count only ever moves forward.
     expect(scenePasses).toEqual([
+      { done: 0, total: 3 },
       { done: 1, total: 3 },
       { done: 2, total: 3 },
-      { done: 3, total: 3 },
     ]);
   });
 

@@ -1,3 +1,4 @@
+import { promptsKey } from "@/lib/agents/prompt-notes";
 import { beforeEach, describe, expect, it } from "vitest";
 import { attachScenePrompts } from "@/lib/agents/prompt-agents";
 import { buildCreativeBrief, buildSceneDrafts, buildStoryPlan, buildVisualBible } from "@/lib/agents/mock-agents";
@@ -166,6 +167,8 @@ describe("authoring carried-frame edits", () => {
     expect(scenes[1]!.prompts.endFrameEditPrompt).toMatch(/^Edit the supplied reference frame/);
     expect(executions.find((execution) => execution.artifact === `${scenes[1]!.id}.image_prompt`)).toMatchObject({
       source: "hybrid", fallbackReason: "invalid_set",
+      // Of the prompts as saved, so what is said of them is dropped once they change.
+      written: promptsKey("image", scenes[1]!.prompts),
     });
   });
 

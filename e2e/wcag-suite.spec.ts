@@ -16,7 +16,7 @@ const PHONE = { width: 390, height: 844 };
 async function scan(page: Page, label: string) {
   const result = await new AxeBuilder({ page }).withTags(WCAG).analyze();
   const summary = result.violations.map(
-    (v) => `${v.id} (${v.impact}) x${v.nodes.length}: ${v.help}`,
+    (v) => `${v.id} (${v.impact}) x${v.nodes.length}: ${v.help} — ${v.nodes.map((node) => node.target.join(" ")).join(", ")}`,
   );
   expect(summary, `axe violations on ${label}`).toEqual([]);
 }

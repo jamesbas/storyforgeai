@@ -5,6 +5,7 @@ import type { Scene } from "@/lib/schemas/storyboard";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import type { ArtifactExecution } from "@/lib/schemas/provenance";
 import { ExecutionBadge } from "@/components/shared/execution-badge";
+import { promptWarningText, type PromptNote } from "@/lib/agents/prompt-notes";
 import { DialogueSyncPanel } from "@/components/storyboard/dialogue-sync-panel";
 import { dedupeSentences, hasPunctuationArtifact, lintDialogue } from "@/lib/agents/media-prompt-spec";
 import { missingDialogue, opensWithFraming, echoesInstructions, mixesStandingAndSeated } from "@/lib/agents/media-prompt-normalise";
@@ -97,6 +98,7 @@ export function ScenePromptsPanel({
   videoFamily,
   busy = false,
   execution,
+  notes = [],
   onSaved,
 }: {
   scene: Scene;
@@ -108,6 +110,8 @@ export function ScenePromptsPanel({
   busy?: boolean;
   /** SPEC-004 record for this scene's prompt pass; owns source and version. */
   execution?: ArtifactExecution;
+  /** What was found as the prompts were written and could not be put right. */
+  notes?: readonly PromptNote[];
   onSaved?: (record: ProjectRecord) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(scene));
@@ -213,9 +217,13 @@ export function ScenePromptsPanel({
   };
 
   const disabled = busy || saving || rewriting;
+  const faults = [
+    ...(scene.prompts.promptWarnings ?? []).map((warning) => ({ code: warning, text: promptWarningText(warning) })),
+    ...notes,
+  ];
 
   return (
-    <details className="mt-3 text-sm">
+    <details className="mt-3 text-sm" data-scene-part="prompts">
       <summary className="cursor-pointer text-slate-300">
         Prompts
         <span className="ml-2 text-[11px] text-slate-500">
@@ -226,17 +234,19 @@ export function ScenePromptsPanel({
 
       {execution ? (
         <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-          <ExecutionBadge execution={execution} />
+          <ExecutionBadge execution={execution.source === "hybrid" && !faults.length ? { ...execution, status: "ok" } : execution} />
           {execution.composerVersion ? <span>Composer {execution.composerVersion}</span> : null}
           {execution.promptVersion ? <span>Prompt {execution.promptVersion}</span> : null}
         </p>
       ) : null}
 
       <div className="mt-2 space-y-3">
-        {scene.prompts.promptWarnings?.length ? (
+        {faults.length ? (
           <div className="rounded border border-amber-500/30 p-2 text-xs text-amber-200" role="status">
-            Prompt contract warnings (generation remains allowed):
-            <ul>{scene.prompts.promptWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+            Worth a look before you render. Nothing here stops a render:
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {faults.map(({ code, text }) => <li key={code} title={code}>{text}</li>)}
+            </ul>
           </div>
         ) : null}
         {FIELDS.filter((field) => field.key !== "endFrameEditPrompt" ||
@@ -246,7 +256,7 @@ export function ScenePromptsPanel({
           const pending = isNegative
             ? []
             : words.filter((w) => !new RegExp(`\\b${escapeRegExp(w)}\\b`, "i").test(draft[field.key]));
-          const notes = lintField(field.key, draft[field.key], scene);
+          const lint = lintField(field.key, draft[field.key], scene);
           // Placed against the field it describes: reference mode reshapes the
           // clip prompt and nothing else, so a note at the top of the panel
           // reads as though it applied to the keyframes too.
@@ -286,9 +296,9 @@ export function ScenePromptsPanel({
                   }
                   className="w-full rounded-md border border-white/10 bg-canvas px-3 py-2 text-sm leading-relaxed outline-none focus:border-accent disabled:opacity-60"
                 />
-                {notes.length ? (
+                {lint.length ? (
                   <ul data-testid="prompt-lint" className="space-y-0.5">
-                    {notes.map((note) => (
+                    {lint.map((note) => (
                       <li key={note} className="text-[10px] text-amber-300/90">
                         Warning: {note}
                       </li>

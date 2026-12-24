@@ -9,6 +9,7 @@ import { getProjectRecord } from "@/lib/services/project-service";
 import { buildImageManifest, buildVideoManifest, imageModelEditsSourceFrames, runToCompletion } from "@/lib/services/wangp-service";
 import type { CastReference, FrameOptions, VideoFrameOptions } from "@/lib/services/wangp-service";
 import type { WangpGenerationSettings } from "@/lib/schemas/wangp";
+import { textKey } from "@/lib/media/frame-staleness";
 import type { SeamBreak } from "@/lib/media/seam";
 import { resolveSceneLoras } from "@/lib/services/lora-service";
 import { faceSwapSubjects, swapFace } from "@/lib/services/face-swap-service";
@@ -851,7 +852,12 @@ async function renderKeyframe(
 
   return {
     id: manifest.id, promptWarnings: manifest.promptWarnings,
-    details: manifest.details && { ...manifest.details, file: rendered, seconds: live?.seconds() },
+    details: manifest.details && {
+      ...manifest.details,
+      written: textKey(purpose === "start_frame" ? scene.prompts.startFramePrompt : scene.prompts.endFramePrompt),
+      file: rendered,
+      seconds: live?.seconds(),
+    },
     ...(await swapFrame(record, scene, purpose, rendered, prompt, swapSubjects)),
   };
 }
@@ -907,13 +913,15 @@ export async function generateSceneKeyframe(
   const result = await renderKeyframe(seeded, scene, purpose, prompt, castRefs, extraRefs, swapSubjects);
   if (!result.path) throw new ValidationError(`WanGP returned no image for the ${purpose}.`);
 
-  const previous = seeded.previews?.[sceneId];
+  // The render took minutes. Whatever was edited meanwhile is in the record as it is now, not in the one it began from.
+  const latest = await getProjectRecord(projectId);
+  const previous = latest.previews?.[sceneId];
   const startFramePath = purpose === "start_frame" ? result.path : previous?.startFramePath;
   const endFramePath = purpose === "end_frame" ? result.path : previous?.endFramePath;
   const updated: ProjectRecord = {
-    ...seeded,
+    ...latest,
     previews: {
-      ...(seeded.previews ?? {}),
+      ...(latest.previews ?? {}),
       [sceneId]: {
         ...previous,
         startFramePath,
@@ -930,9 +938,9 @@ export async function generateSceneKeyframe(
         ),
       },
     },
-    project: { ...seeded.project, updatedAt: new Date().toISOString() },
+    project: { ...latest.project, updatedAt: new Date().toISOString() },
     history: [
-      ...(record.history ?? []),
+      ...(latest.history ?? []),
       {
         at: new Date().toISOString(),
         action: "scene.keyframe_preview",
@@ -943,6 +951,28 @@ export async function generateSceneKeyframe(
 
   await repository.update(projectId, updated);
   logEvent("scene.keyframe_preview", { projectId, sceneId, purpose });
+  return updated;
+}
+
+/**
+ * Forget what one of a scene's pictures was rendered with: the entry goes from
+ * every attempt and preview that has it, and the picture and its prompt stay.
+ */
+export async function removeRenderDetails(projectId: string, sceneId: string, file: string): Promise<ProjectRecord> {
+  const record = await getProjectRecord(projectId);
+  findScene(record, sceneId);
+  const without = <T extends { frameRenders?: ImageRenderDetails[] }>(holder: T): T => {
+    const frameRenders = holder.frameRenders?.filter((entry) => entry.file !== file);
+    return { ...holder, frameRenders: frameRenders?.length ? frameRenders : undefined };
+  };
+  const preview = record.previews?.[sceneId];
+  const updated: ProjectRecord = {
+    ...record,
+    ...(record.attempts?.[sceneId] ? { attempts: { ...record.attempts, [sceneId]: record.attempts[sceneId]!.map(without) } } : {}),
+    ...(preview ? { previews: { ...record.previews, [sceneId]: without(preview) } } : {}),
+    project: { ...record.project, updatedAt: new Date().toISOString() },
+  };
+  await repository.update(projectId, updated);
   return updated;
 }
 
@@ -2075,7 +2105,7 @@ async function bankKeyframes(
     approved: false,
     createdAt: new Date().toISOString(),
   };
-  await persistAttempt(projectId, scene, attempt, existing, record);
+  await persistAttempt(projectId, scene, attempt);
   return attempt.id;
 }
 
@@ -2282,13 +2312,14 @@ async function completeAttempt(
       ),
       promptWarnings: [...(banked.promptWarnings ?? []), ...(args.promptWarnings ?? [])],
     };
+    const latest = await getProjectRecord(projectId);
     const updated: ProjectRecord = {
-      ...record,
+      ...latest,
       attempts: {
-        ...(record.attempts ?? {}),
-        [scene.id]: existing.map((a) => (a.id === banked.id ? completed : a)),
+        ...(latest.attempts ?? {}),
+        [scene.id]: (latest.attempts?.[scene.id] ?? []).map((a) => (a.id === banked.id ? completed : a)),
       },
-      project: { ...record.project, status: "generating", updatedAt: new Date().toISOString() },
+      project: { ...latest.project, status: "generating", updatedAt: new Date().toISOString() },
     };
     await repository.update(projectId, updated);
     return completed;
@@ -2309,7 +2340,7 @@ async function completeAttempt(
     approved: false,
     createdAt: new Date().toISOString(),
   };
-  await persistAttempt(projectId, scene, attempt, existing, record);
+  await persistAttempt(projectId, scene, attempt);
   return attempt;
 }
 
@@ -2333,7 +2364,7 @@ async function persistThenScore(
   record: ProjectRecord,
   expectVideo: boolean,
 ): Promise<ProjectRecord> {
-  await persistAttempt(projectId, scene, attempt, existing, record);
+  await persistAttempt(projectId, scene, attempt);
   if (!record.project.qcEnabled) return markGenerated(projectId, scene.id);
   return scoreAttempt(projectId, scene, attempt, expectVideo);
 }
@@ -2366,18 +2397,18 @@ async function persistAttempt(
   projectId: string,
   scene: Scene,
   attempt: SceneAttempt,
-  existing: SceneAttempt[],
-  record: ProjectRecord,
 ): Promise<ProjectRecord> {
+  // As it is now: anything edited while this rendered is there and not in the record it began from.
+  const latest = await getProjectRecord(projectId);
   const staged: ProjectRecord = {
-    ...record,
+    ...latest,
     attempts: {
-      ...(record.attempts ?? {}),
-      [scene.id]: [...supersedeApprovals(existing), attempt],
+      ...(latest.attempts ?? {}),
+      [scene.id]: [...supersedeApprovals(latest.attempts?.[scene.id] ?? []), attempt],
     },
-    project: { ...record.project, status: "generating", updatedAt: new Date().toISOString() },
+    project: { ...latest.project, status: "generating", updatedAt: new Date().toISOString() },
     history: [
-      ...(record.history ?? []),
+      ...(latest.history ?? []),
       {
         at: new Date().toISOString(),
         action: "scene.generated",

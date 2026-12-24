@@ -548,7 +548,7 @@ export async function storyboardAgent(
           : []),
         ...(retries ? [`${retries} batch${retries === 1 ? "" : "es"} needed a second request`] : []),
         ...(vagueWardrobe.length
-          ? [`Wardrobe in scenes ${vagueWardrobe.join(", ")} moves clothing without saying what is bare; review the costume change.`]
+          ? [`All ${wanted - builderFilled} cards the model wrote were kept. To review: the costume change in ${vagueWardrobe.length === 1 ? "scene" : "scenes"} ${sceneList(vagueWardrobe)} moves clothing without saying what then shows.`]
           : []),
       ].join("; ") || undefined,
       attempted: { total: wanted, fromLlm },

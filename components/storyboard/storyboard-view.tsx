@@ -18,7 +18,11 @@ import { keyframeCheckMode } from "@/lib/schemas/scene-check";
 import { physicalChecksOn } from "@/lib/agents/scene-state";
 import { useSceneChecks } from "@/components/storyboard/use-scene-checks";
 import { PhysicsPanel } from "@/components/storyboard/physics-panel";
-import { PhysicsTools } from "@/components/storyboard/physics-tools";
+import { PHYSICS_JOBS, PhysicsTools } from "@/components/storyboard/physics-tools";
+import { promptNotes } from "@/lib/agents/prompt-notes";
+import { BoardAttention, sceneAttention } from "@/components/storyboard/scene-attention";
+import { CheckProgress } from "@/components/storyboard/check-progress";
+import { WorkProgress } from "@/components/shared/work-progress";
 import { BulkPromptTools } from "@/components/storyboard/bulk-prompt-tools";
 import { SelectedScenePromptTools } from "@/components/storyboard/selected-scene-prompt-tools";
 import { LlmThroughputMeter } from "@/components/shared/llm-throughput-meter";
@@ -86,6 +90,14 @@ type PendingDelete = {
 };
 
 type QueueSnapshot = { entries: SceneQueueEntry[]; active: boolean; phase?: PhaseProgress };
+
+/** Every picture and clip the record points at, so a change to any of them can be seen. */
+function mediaFiles(record: ProjectRecord | null): string {
+  if (!record) return "";
+  const attempts = Object.values(record.attempts ?? {}).flatMap((list) => list.flatMap((a) => [a.startImagePath, a.endImagePath, a.videoPath]));
+  const previews = Object.values(record.previews ?? {}).flatMap((p) => [p.startFramePath, p.endFramePath, p.updatedAt]);
+  return [...attempts, ...previews].filter(Boolean).join("|");
+}
 
 export function StoryboardView({ projectId }: { projectId: string }) {
   const [record, setRecord] = useState<ProjectRecord | null>(null);
@@ -192,6 +204,14 @@ export function StoryboardView({ projectId }: { projectId: string }) {
     }
   }, [projectId]);
 
+  // The pictures are listed apart from the record. Whatever put a new one on it —
+  // this page, another tab, a render that outlived a reload — its files changed.
+  const pictures = mediaFiles(record);
+  const loadPictures = useCallback(async () => {
+    if (pictures) await loadMedia().catch(() => undefined);
+  }, [pictures, loadMedia]);
+  useLoadEffect(loadPictures);
+
   const load = useCallback(
     async (isCurrent: () => boolean = () => true) => {
       setError(null);
@@ -220,11 +240,13 @@ export function StoryboardView({ projectId }: { projectId: string }) {
    * page and coming back showed an idle screen with the button unlocked, which
    * invited a second run onto the model already writing the first.
    */
-  const { agentKey: remoteAgent, agentName: remoteAgentName } = useAgentRun(
+  const { agentKey: remoteAgent, run: remoteRun, last: lastRun, render: remoteRender, follow } = useAgentRun(
     projectId,
     () => void load(),
   );
   const generating = busy || remoteAgent === "storyboard";
+  // A job on the server saves as it goes, and would lose to a rewrite or a render begun beside it.
+  const working = promptToolsBusy || Boolean(remoteAgent);
 
   /**
    * Surface what the backend actually said.
@@ -753,7 +775,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
 
   useLoadEffect(loadQueue);
 
-  const activeRender = useActiveRender(projectId, Boolean(queue?.active) || sceneBusy !== null);
+  const activeRender = useActiveRender(projectId, Boolean(queue?.active) || sceneBusy !== null || remoteRender !== null);
 
   /**
    * On-demand scene checks. Re-read whenever the project changes, because an
@@ -963,6 +985,21 @@ export function StoryboardView({ projectId }: { projectId: string }) {
       }
     },
     [projectId, loadMedia, failureMessage],
+  );
+
+  /** Forget what one picture was rendered with. The picture stays. */
+  const removeRenderDetails = useCallback(
+    async (sceneId: string, file: string) => {
+      setError(null);
+      try {
+        const res = await fetch(`/api/projects/${projectId}/scenes/${sceneId}/render-details?file=${encodeURIComponent(file)}`, { method: "DELETE" });
+        if (!res.ok) throw new Error(await failureMessage(res, "Failed to remove the render details"));
+        setRecord((await res.json()) as ProjectRecord);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to remove the render details");
+      }
+    },
+    [projectId, failureMessage],
   );
 
   /** Previews are a scratch pad; this is how they get cleared away. */
@@ -1440,7 +1477,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
           <button
             type="button"
             data-testid="rewrite-video-prompts"
-            disabled={busy || rewritingAll || plansStale}
+            disabled={busy || rewritingAll || working || plansStale}
             onClick={() => void rewriteVideoPrompts()}
             className="mt-3 rounded-md bg-accent-solid px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >
@@ -1478,7 +1515,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
           <button
             type="button"
             data-testid="rewrite-keyframe-prompts"
-            disabled={busy || rewritingAll || plansStale}
+            disabled={busy || rewritingAll || working || plansStale}
             onClick={() => void rewritePrompts(imageFit.staleSceneIds, ["image"])}
             className="mt-3 rounded-md bg-accent-solid px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >
@@ -1492,17 +1529,13 @@ export function StoryboardView({ projectId }: { projectId: string }) {
         </section>
       ) : null}
 
-      {remoteAgent && !busy ? (
-        <p
-          data-testid="storyboard-remote-run"
-          className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-sky-200/90"
-        >
-          {remoteAgentName ?? "An agent"} is running on the server — started before you last left
-          this page, or from somewhere else. A full storyboard is one call per batch of scene cards
-          plus two per scene for the prompts, so it takes a while. The buttons stay locked until it
-          finishes, and this page updates itself when it does.
-        </p>
-      ) : null}
+      {remoteRun ? (
+        <WorkProgress
+          projectId={projectId}
+          run={remoteRun}
+          note={PHYSICS_JOBS.slice(1).includes(remoteRun.agentName) ? "This changes scene cards and prompts, not keyframes. You can leave this page." : "You can leave this page; it carries on."}
+        />
+      ) : <CheckProgress checks={sceneChecks} />}
 
       {confirmRegenerate ? (
         <section
@@ -1887,14 +1920,14 @@ export function StoryboardView({ projectId }: { projectId: string }) {
               <div className="flex gap-2">
                 <button
                   onClick={() => void generateAll(false)}
-                  disabled={queueBusy || queue?.active || promptToolsBusy || !stages.keyframes}
+                  disabled={queueBusy || queue?.active || working || !stages.keyframes}
                   className="rounded-md bg-accent-solid px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                 >
                   {queue?.active ? "Generating…" : "Generate all media"}
                 </button>
                 <button
                   onClick={() => void generateAll(true)}
-                  disabled={queueBusy || queue?.active || promptToolsBusy || !stages.keyframes}
+                  disabled={queueBusy || queue?.active || working || !stages.keyframes}
                   className="rounded-md border border-white/10 px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
                 >
                   Regenerate all
@@ -1902,7 +1935,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                 {stages.video ? (
                   <button
                     onClick={() => void regenerateVideo([])}
-                    disabled={queueBusy || queue?.active || promptToolsBusy}
+                    disabled={queueBusy || queue?.active || working}
                     title="Rebuild every clip from the keyframes already rendered. The frames are not touched."
                     className="rounded-md border border-white/10 px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
                   >
@@ -1913,7 +1946,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                     projects too, where it is simply "do it again". */}
                 <button
                   onClick={() => void regenerateKeyframes([])}
-                  disabled={queueBusy || queue?.active || promptToolsBusy || !stages.keyframes}
+                  disabled={queueBusy || queue?.active || working || !stages.keyframes}
                   title="Re-render every scene's keyframes from its image prompts, and stop there. The clips are left alone."
                   className="rounded-md border border-white/10 px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
                 >
@@ -1925,7 +1958,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                     cannot be found when nothing is. */}
                 <button
                   onClick={() => void rewriteAllPrompts()}
-                  disabled={busy || rewritingAll || promptToolsBusy || queue?.active}
+                  disabled={busy || rewritingAll || working || queue?.active}
                   title="Re-run the two prompt agents over every scene card, against the models pinned now. Scene cards, the story and the shot list are untouched; prompt wording you typed by hand is replaced."
                   className="rounded-md border border-white/10 px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
                 >
@@ -1935,7 +1968,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                     it is half the model calls. */}
                 <button
                   onClick={() => void rewriteVideoPrompts()}
-                  disabled={busy || rewritingAll || promptToolsBusy || queue?.active}
+                  disabled={busy || rewritingAll || working || queue?.active}
                   title="Re-run only the video prompt agent over every scene card, against the video model pinned now. The start and end frame prompts are left as they are."
                   className="rounded-md border border-white/10 px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
                 >
@@ -1945,7 +1978,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                 <button
                   onClick={() => void rewriteImagePrompts()}
                   data-testid="rewrite-image-prompts"
-                  disabled={busy || rewritingAll || promptToolsBusy || queue?.active}
+                  disabled={busy || rewritingAll || working || queue?.active}
                   title="Re-run only the image prompt agent over every scene card, against the image model pinned now. The clip prompts are left as they are."
                   className="rounded-md border border-white/10 px-4 py-2 text-sm hover:border-accent disabled:opacity-50"
                 >
@@ -2007,13 +2040,17 @@ export function StoryboardView({ projectId }: { projectId: string }) {
               />
             ) : null}
 
+            <BoardAttention record={record} checks={sceneChecks.data?.status} />
+
             {storyboard.scenes.length > 0 && physicalChecksOn(record.project) ? (
               <PhysicsTools
                 projectId={projectId}
                 record={record}
+                run={remoteRun}
+                last={lastRun}
+                onStarted={follow}
+                onRenderKeyframes={stages.keyframes ? (ids) => void regenerateKeyframes(ids) : undefined}
                 disabled={busy || rewritingAll || promptToolsBusy || Boolean(remoteAgent) || Boolean(queue?.active) || queueBusy || Boolean(sceneBusy) || Boolean(sceneChecks.data?.progress.active)}
-                onSaved={setRecord}
-                onBusyChange={setPromptToolsBusy}
               />
             ) : null}
 
@@ -2059,7 +2096,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                           ? regenerateVideo(videoPicks)
                           : sceneChecks.run(videoPicks, checkFirst, "video"))
                       }
-                      disabled={queueBusy || queue?.active || promptToolsBusy || videoPicks.length === 0}
+                      disabled={queueBusy || queue?.active || working || videoPicks.length === 0}
                       className="rounded-md border border-white/10 px-3 py-1.5 text-xs hover:border-accent disabled:opacity-50"
                     >
                       {checkFirst === "off" ? "Regenerate" : "Check, then regenerate"} {videoPicks.length} clip{videoPicks.length === 1 ? "" : "s"}
@@ -2149,7 +2186,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                           : sceneChecks.run(keyframePicks, checkFirst, "keyframes"))
                       }
                       data-testid="regenerate-selected-keyframes"
-                      disabled={queueBusy || queue?.active || promptToolsBusy || keyframePicks.length === 0}
+                      disabled={queueBusy || queue?.active || working || keyframePicks.length === 0}
                       className="rounded-md border border-white/10 px-3 py-1.5 text-xs hover:border-accent disabled:opacity-50"
                     >
                       {checkFirst === "off" ? "Regenerate" : "Check, then regenerate"} {keyframePicks.length} scene
@@ -2292,7 +2329,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                   attempt={latest}
                   supersededBy={superseded}
                   media={media}
-                  busy={sceneBusy === scene.id || promptToolsBusy}
+                  busy={sceneBusy === scene.id || working}
                   onGenerate={stages.keyframes ? () => generateSceneMedia(scene.id) : undefined}
                   onApprove={latest ? () => approveScene(scene.id, latest.id) : undefined}
                   projectId={projectId}
@@ -2307,6 +2344,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                   rendersVideo={stages.video}
                   onFeedbackBusyChange={setPromptToolsBusy}
                   promptExecution={latestExecution(record.executions, `${scene.id}.image_prompt`)}
+                  promptNotes={promptNotes(record.executions, scene)}
                   previewWarnings={record.previews?.[scene.id]?.promptWarnings}
                   preview={record.previews?.[scene.id]}
                   activeRender={activeRender?.sceneId === scene.id ? activeRender : undefined}
@@ -2326,6 +2364,8 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                   canDelete={storyboard.scenes.length > 1}
                   orderNotice={orderNotices[scene.id]}
                   builderWritten={builderSceneIds.has(scene.id)}
+                  attention={sceneAttention(record, scene, sceneChecks.data?.status)}
+                  onRemoveRenderDetails={(file) => void removeRenderDetails(scene.id, file)}
                   cast={cast}
                   wardrobeChanges={record.project.wardrobeChanges?.[scene.id]}
                   tracksState={physicalChecksOn(record.project)}
@@ -2411,7 +2451,7 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                           (candidate.state === "pending" || candidate.state === "running"));
                         return entry ? { depth: entry.depth, state: entry.state as "pending" | "running" } : undefined;
                       })()}
-                      busy={sceneBusy === scene.id || promptToolsBusy || sceneChecks.data?.fixRun?.state === "fixing"}
+                      busy={sceneBusy === scene.id || working || sceneChecks.data?.fixRun?.state === "fixing"}
                       physical={record.project.physicalChecks !== "on" ? "off" : physicalChecksOn(record.project) ? "on" : "style"}
                       onRun={(depth) => void sceneChecks.run([scene.id], depth)}
                       onAccept={(depth, findingId, accepted) =>

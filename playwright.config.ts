@@ -37,6 +37,7 @@ export default defineConfig({
         STORYFORGE_PERSISTENCE: "memory",
         AI_PLANNING_ENABLED: "false",
         WANGP_MCP_ENABLED: "false",
+        WANGP_LLM_ENABLED: "false",
         FFMPEG_ENABLED: "false",
         DEEPY_ASSIST_ENABLED: "false",
         // Its own build directory. Sharing `.next` with a running `next start`
@@ -60,6 +61,7 @@ export default defineConfig({
         OPENAI_API_KEY: "not-a-real-key",
         OPENAI_MODEL: "unreachable-model",
         WANGP_MCP_ENABLED: "false",
+        WANGP_LLM_ENABLED: "false",
         FFMPEG_ENABLED: "false",
         DEEPY_ASSIST_ENABLED: "false",
         NEXT_DIST_DIR: ".next-e2e-degraded",

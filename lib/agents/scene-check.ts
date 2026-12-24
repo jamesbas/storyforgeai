@@ -1,3 +1,4 @@
+import { RULE_EXPLANATION } from "@/lib/agents/prompt-notes";
 import { executeArtifact, providerCall, type ExecutionCollector } from "@/lib/agents/provenance";
 import type { PlanningProvider } from "@/lib/agents/llm/provider";
 import { neighboursOf, peopleInScene, type NeighbourScene, type ReviewPerson } from "@/lib/agents/review-context";
@@ -399,32 +400,6 @@ const RULE_CATEGORY: Record<string, SceneFinding["category"]> = {
   state_missing_in_prompt: "continuity",
   prompt_too_long: "model_contract",
   prompt_long_with_references: "model_contract",
-};
-
-const RULE_EXPLANATION: Record<string, string> = {
-  identity_missing:
-    "This frame names someone whose description states a skin tone or ethnicity, and the prompt does not say it. An image model fills an unstated skin tone with its own default.",
-  action_dropped: "The card's physical action is not described in this prompt.",
-  participant_missing: "Someone the card puts in this frame is not named in the prompt.",
-  person_undescribed:
-    "Someone this frame shows is named or counted, but nothing in the prompt says who they are, where they stand or what they are doing. The image model invents them, so a pose or a restraint the card gives them can disappear. Add a sentence about them.",
-  participant_unexpected: "The prompt puts someone in this frame whom the card leaves out of it.",
-  wardrobe_state_conflict: "The prompt's clothing contradicts this frame's wardrobe.",
-  pose_conflict: "The prompt gives one person two incompatible body positions in the same instant.",
-  limb_conflict: "The prompt gives one limb two incompatible states in the same instant.",
-  headcount_mismatch: "The number of people stated does not match the people the card puts in this frame.",
-  motion_in_still: "A still-frame prompt describes movement over time, which a single image cannot show.",
-  framing_too_tight: "The shot size is too tight to hold everyone the prompt puts in it.",
-  requirement_dropped:
-    "This frame leaves out or contradicts an approved requirement it shows: the vehicle by its make or model, the place, or who sits where.",
-  prompt_too_long:
-    "This prompt is longer than the image model reads. Krea 2, FLUX.2, FLUX.1, Z-Image and Ming read about 370 words, Qwen-Image about 740, and drop the rest without a warning, and the end is where the headcount and the appended cast and wardrobe lines sit. Shorten the written part.",
-  prompt_long_with_references:
-    "This prompt is longer than Krea 2 reads on its own, about 370 words. With reference photographs attached Krea reads past that point, but follows the extra text only weakly, and the end is where the headcount and the appended cast and wardrobe lines sit. Shorten the written part to have all of it followed.",
-  state_missing_in_prompt:
-    "The cards hold someone in place, or give them an object, at this moment, and the prompt does not say so, so the image model decides for itself. If the cards were read wrongly, correct the scene's Physical state.",
-  seat_named_by_side:
-    "A seat is named by its side, such as 'the right-hand seat'. An image model reads that as the side of the picture, which turns with the camera; name it by role.",
 };
 
 const STATE_CATEGORY: Record<StateGateCode, SceneFinding["category"]> = {

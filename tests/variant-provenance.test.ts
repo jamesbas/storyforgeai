@@ -147,7 +147,7 @@ describe("how a variant set says where it came from", () => {
       fallbackReason: "invalid_set",
       attempted: { total: 3, fromLlm: 1 },
     });
-    expect(describeExecution(execution)).toBe("Hybrid · 1/3 from the model");
+    expect(describeExecution(execution)).toBe("1 of 3 from the model, the rest from the built-in builder");
   });
 
   it("counts exactly how many directions survived a repair", async () => {

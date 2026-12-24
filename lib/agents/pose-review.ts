@@ -1,6 +1,6 @@
 import { physicalChecksOn } from "@/lib/agents/scene-state";
 import { isNewShotTransition } from "@/lib/media/seam";
-import type { PoseConflict, PoseReview, PoseReviews } from "@/lib/schemas/pose-review";
+import type { PoseConflict, PoseReview, PoseReviews, PoseSuggestion } from "@/lib/schemas/pose-review";
 import type { Project } from "@/lib/schemas/project";
 import type { SceneDraft, ScenePrompts } from "@/lib/schemas/storyboard";
 import { DEFAULT_SCENE_CONTINUITY } from "@/lib/types";
@@ -100,5 +100,21 @@ export function poseConflicts(
 /** One the writer has to settle, rather than one that may not be a problem at all. */
 export const needsSettling = (conflict: PoseConflict): boolean => conflict.sure !== false;
 
-/** One StoryForge may still be able to correct without asking. */
-export const mayBePlain = (conflict: PoseConflict): boolean => Boolean(conflict.sure) && !conflict.tried;
+/**
+ * One StoryForge may still be able to correct without asking. A search made
+ * before suggestions were kept threw away what it found, so it is made again.
+ */
+export const mayBePlain = (conflict: PoseConflict): boolean => Boolean(conflict.sure) && !(conflict.tried && conflict.options);
+
+/** The suggestions kept for a problem that still fit the text they were made from. */
+export function usableSuggestions(
+  scenes: readonly (PoseScene & { visualDescription?: string })[],
+  conflict: PoseConflict,
+): PoseSuggestion[] {
+  const now = (sceneId: string, field: string): unknown => {
+    const scene = scenes.find((candidate) => candidate.id === sceneId);
+    const all = { ...scene, ...scene?.prompts } as Record<string, unknown>;
+    return all[field];
+  };
+  return (conflict.options ?? []).filter(({ changes }) => changes.length && changes.every((change) => now(change.sceneId, change.field) === change.before));
+}

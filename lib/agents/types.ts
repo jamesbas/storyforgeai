@@ -66,6 +66,12 @@ export type AgentProgress = {
   /** Position within a repeated step, when the phase has one. */
   done?: number;
   total?: number;
+  /** The scene being worked on. */
+  sceneNumber?: number;
+  /** What is being done to it, where one step is several. */
+  detail?: string;
+  /** Goes up each time something is saved, so a screen knows to look again. */
+  saved?: number;
 };
 
 export type ProgressReporter = (progress: AgentProgress) => void;

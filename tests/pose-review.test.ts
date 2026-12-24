@@ -147,22 +147,67 @@ describe("correcting poses", () => {
       pose_cards: (payload) => ({
         conflicts: JSON.stringify(payload).includes("leans") ? [{ ...conflict(2), statements: ["Carl leans a little beside her", "Nina kisses him on the mouth"] }] : [],
       }),
+      pose_story: () => KEPT,
     });
     const options = await cardPoseOptions(poseCaller(model.provider), project, board, 1, "Too far apart.");
-    expect(options).toMatchObject([{ label: "He kneels", obvious: true, changes: [{ index: 1, field: "actionDescription", after: "Carl kneels beside her. Nina kisses him on the mouth." }] }]);
+    expect(options).toMatchObject([{ label: "He kneels", consent: "none", changes: [{ index: 1, field: "actionDescription", after: "Carl kneels beside her. Nina kisses him on the mouth." }] }]);
     expect(model.calls.filter((call) => call.agent === "pose_card_fix")[1]!.payload!.failed).toMatchObject([{ label: "He leans" }]);
   });
 
-  it("never changes an earlier card, and passes over a way that needs asking when it may not ask", async () => {
-    const ask = async (answer: unknown, onlyObvious: boolean) => {
-      const model = recordingProvider({ pose_card_fix: () => answer, pose_cards: () => none, pose_story: () => KEPT });
-      return cardPoseOptions(poseCaller(model.provider), project, board, 1, "Too far apart.", { onlyObvious });
+  it("never changes an earlier card", async () => {
+    const model = recordingProvider({
+      pose_card_fix: () => ({ options: [{ label: "Untied sooner", why: "", kind: "opened", edits: [{ number: 1, field: "action", find: TIED, replace: "Nina stands." }, ...edits("Carl waits beside her.")] }] }),
+      pose_cards: () => none, pose_story: () => KEPT,
+    });
+    expect(await cardPoseOptions(poseCaller(model.provider), project, board, 1, "Too far apart.")).toEqual([]);
+  });
+
+  it.each([
+    ["only a pose changes", "pose", "Carl kneels beside her.", {}, "none", undefined],
+    ["somebody is moved", "pose", "Carl kneels in front of the pole.", { place: true }, "small", "moves somebody"],
+    ["something is opened, whatever the model calls it", "pose", "Carl unbuckles his brace and bends to her.", {}, "small", "unties, opens or moves something"],
+    ["something is opened and somebody else acts", "opened", "Carl unbuckles his brace and waits for her.", { covered: true, who: true }, "story", "opens or moves clothing or a cover, changes who does it"],
+    ["the act is called off", "pose", "Carl leans down and stops short of her.", {}, "story", "changes who is there or what happens"],
+    ["the model says it is something else", "other", "Carl kneels beside her.", {}, "story", "changes who does it, the camera or what happens"],
+  ])("says what agreement a way needs when %s", async (_name, kind, replace, story, consent, says) => {
+    const model = recordingProvider({ pose_card_fix: () => ({ options: [option("One way", replace, kind)] }), pose_cards: () => none, pose_story: () => ({ ...KEPT, ...story }) });
+    const [found] = await cardPoseOptions(poseCaller(model.provider), project, board, 1, "Too far apart.", { upTo: "none" });
+    expect(found).toMatchObject({ consent });
+    expect(found!.story).toBe(says);
+  });
+
+  it("still looks at a way that unties somebody where that may be made, after one that changes the story", async () => {
+    const model = recordingProvider({
+      pose_card_fix: () => ({ options: [option("He leaves", "Carl kneels, then walks off."), option("He unbuckles his brace", "Carl unbuckles his brace and bends to her.", "opened")] }),
+      pose_cards: () => none, pose_story: (payload) => ({ ...KEPT, outcome: JSON.stringify(payload).includes("walks off") }),
+    });
+    const found = await cardPoseOptions(poseCaller(model.provider), project, board, 1, "Too far apart.", { upTo: "small" });
+    expect(found.map(({ label, consent }) => [label, consent])).toEqual([["He leaves", "story"], ["He unbuckles his brace", "small"]]);
+  });
+
+  it("refuses a way only when a second reading finds a fault in it too", async () => {
+    const fault = { conflicts: [{ ...conflict(2), statements: ["Carl kneels beside her", "Nina kisses him on the mouth"] }] };
+    const search = async (...readings: unknown[]) => {
+      const model = recordingProvider({ pose_card_fix: () => ({ options: [option("He kneels", "Carl kneels beside her.")] }), pose_cards: turns(...readings), pose_story: () => KEPT });
+      return cardPoseOptions(poseCaller(model.provider), project, board, 1, "Too far apart.", { upTo: "none" });
     };
-    const earlier = { label: "Untied sooner", why: "", kind: "opened", edits: [{ number: 1, field: "action", find: TIED, replace: "Nina stands." }, ...edits("Carl waits beside her.")] };
-    expect(await ask({ options: [earlier] }, false)).toEqual([]);
-    const opened = { options: [option("He unbuckles his brace", "Carl unbuckles his brace and bends to her.", "opened")] };
-    expect(await ask(opened, true)).toEqual([]);
-    expect(await ask(opened, false)).toMatchObject([{ obvious: false }]);
+    expect(await search(fault, none)).toHaveLength(1);
+    expect(await search(fault)).toHaveLength(0);
+    expect(await search("no")).toHaveLength(0);
+  });
+
+  it.each([
+    ["the contact is still to come", "Carl kneels beside her, their faces level but not touching.", "none", undefined],
+    ["its wording goes and nothing touches", "Carl kneels beside her, his face level with hers.", "none", undefined],
+    ["the start already shows the contact", "Carl kneels beside her, his lips on hers.", "story", "makes the contact sooner"],
+    ["the camera is turned", "Carl kneels beside her, their faces level but not touching.", "story", "moves the camera"],
+  ])("asks about a prompt correction the model calls a pose only where it is more: %s", async (_name, replace, consent, says) => {
+    const [framing, pose] = ["Medium shot, eye level, profile from the left.", "Carl stands beside her, their faces close but not touching."];
+    const edits = [{ find: pose, replace }, ...(says === "moves the camera" ? [{ find: framing, replace: "Medium shot, eye level, from the right." }] : [])];
+    const model = recordingProvider({ pose_prompt_fix: () => ({ options: [{ label: "One way", kind: "pose", edits }] }), pose_story: () => KEPT, pose_prompts: () => none });
+    const [found] = await promptPoseOptions(poseCaller(model.provider), `${framing} ${pose}`, "Too far apart.", { frame: "start", card: KISS }, ["Carl"], { upTo: "small" });
+    expect(found).toMatchObject({ consent });
+    expect(found!.story).toBe(says);
   });
 
   it("does not hold a prompt correction to a fault it never touched", async () => {
@@ -172,8 +217,8 @@ describe("correcting poses", () => {
       pose_story: () => KEPT,
       pose_prompts: () => ({ conflicts: [{ number: 1, kind: "impossible", statements: ["A flag hangs in still air, straight out"], why: "No wind." }, { number: 1, kind: "impossible", statements: ["A flag hangs", "straight out"], why: "No wind." }] }),
     });
-    const options = await promptPoseOptions(poseCaller(model.provider), prompt, "Too far apart.", { frame: "end", card: KISS }, ["Carl"], { onlyObvious: true });
-    expect(model.calls[0]!.payload).toMatchObject({ card: KISS, frame: "end" });
+    const options = await promptPoseOptions(poseCaller(model.provider), prompt, "Too far apart.", { frame: "end", card: KISS, opening: "Wide shot. Carl is nearer the camera." }, ["Carl"], { upTo: "none" });
+    expect(model.calls[0]!.payload).toMatchObject({ card: KISS, frame: "end", opening: "Wide shot. Carl is nearer the camera." });
     expect(options)
       .toMatchObject([{ label: "He kneels", after: expect.stringContaining("A flag hangs in still air, straight out. Carl kneels") }]);
   });

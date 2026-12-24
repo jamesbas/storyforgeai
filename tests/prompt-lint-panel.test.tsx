@@ -50,8 +50,8 @@ describe("prompt lint in the panel", () => {
   it("shows stored semantic warnings without disabling generation or editing", () => {
     render(<ScenePromptsPanel scene={scene({ promptWarnings: ["end: participant_unexpected"] })} projectId="p1" />);
     open();
-    expect(screen.getByText("end: participant_unexpected")).toBeVisible();
-    expect(screen.getByText(/generation remains allowed/)).toBeVisible();
+    expect(screen.getByText("End frame: The prompt puts someone in this frame whom the card leaves out of it.")).toBeVisible();
+    expect(screen.getByText(/Nothing here stops a render/)).toBeVisible();
     expect(screen.getByRole("textbox", { name: /^End frame$/ })).toBeEnabled();
   });
   it("shows an editable carried-frame prompt without enforcing creation framing on it", () => {

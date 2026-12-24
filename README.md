@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.62** | 2026-12-24 | **You can see what needs you and what StoryForge is doing, and more physics problems are fixed for you.** **Physics:** **Correct the obvious ones** could run for most of an hour without saying what it was doing, saved nothing until the end, and threw away good fixes. It is now three steps in one place. **Fix … for me** makes every fix that only changes a pose, saves each one as it is made, and keeps any other as a suggestion that says what it changes. **Use all suggested fixes** makes those in one go. **Re-render keyframes** redraws just the scenes whose prompts have changed. The first two never touch a keyframe. A new choice in the setting, *Fix everything it can*, also makes fixes that move someone, untie them or open a coat, as long as the same people still do the same thing. The time limit is gone, and problems an earlier version gave up on are looked at again. **Progress:** a panel that stays in view names the step and the scene, how many are done and about how long is left, for physics, storyboards, prompt rewrites, scene checks and fixes. Physics jobs, checks and fixes have a **Stop** button that keeps what is done. **What needs you:** each scene card has labels at the top for anything worth a look, and **Scenes worth a look** lists them for the whole board. Prompt problems are explained in plain words in place of codes, or of the word "Hybrid", which even appeared when the model had written everything. **Keyframes:** a preview that finished after the page was reloaded did not appear until something else did; it now shows by itself. Text edited while a picture was rendering is no longer undone when the picture is saved. Each picture's render details can be removed, after a confirmation; the picture stays. |
 | **3.61** | 2026-12-24 | **You can give each extra person in a keyframe up to 150 more words.** **Extra image words per additional person**, under Settings, Prompt length limits, stopped at 80, which was set when most image models read only about 350 words. MiniMax H3 Image, FLUX 3 and Qwen Image 2.1 read much longer prompts, and scenes with several people were being shortened to fit. The other limits still apply: **Image words, never more than** caps the total, and Krea 2 and the other short-context models stay at 350 words unless you change theirs. Saved settings are not changed. |
 | **3.60** | 2026-12-24 | **Fewer scenes are left to the built-in builder, and physics checks finish sooner and ask you less.** On the WanGP engine, a scene card or prompt was sometimes written by the builder because "the model's answer was not valid JSON". When a thinking allowance runs out, WanGP tells the model to output "only the finished prompt", and about 1 answer in 15 then came back as a bare prompt or as more thinking. StoryForge now asks for the right format at that point, picks the finished answer out of one that thinks aloud first, and asks once more with thinking off if there is still nothing it can use. In 96 test calls none was lost. WanGP itself is not changed. **Physics checks** could spend most of an hour on a long storyboard. Looking for corrections now stops after a minute for every three scenes, for the cards and again for the prompts, and one it could not find is not searched for again; **Correct the obvious ones** carries on with the rest. Clothing described two ways and a wrong number of people are no longer reported as physics, because other checks cover them. A problem its readings disagreed on is now a quiet note rather than something to settle. The setting gives a more honest time, 3 to 7 minutes for every six scenes, and the warning about builder-written cards no longer blames long storyboards. |
 | **3.59** | 2026-12-23 | **Project Settings explains what each check is for.** Physics checks, Check keyframes and the QC agent sound alike, and nothing said how they differ. The **Scene check** card now opens with a table: when each one runs, what it looks at and what it finds. The same table is in Help. The **QC agent** has moved up among the other checks, in the order they happen, and says what it does: it grades each finished scene against its card, marks one that fails *Needs review*, and renders nothing again. It used to tell everyone who turned it on to set `OPENAI_VISION_MODEL`, even where images were already being read, as they are with the WanGP engine. The card now names the model that looks at images, and warns you only when there is none. No check has changed what it does. |
 | **3.58** | 2026-12-23 | **Project Settings is shorter to look through, and tells you when a change is saved.** Everything on the page used to be open at once, and *Saved* appeared in one place only, at the foot of Generation models, so a change made anywhere else looked as if it had not been recorded. Every section is now a card that opens and closes, and all of them start closed. The long Generation models section is split: image and clip size, clip length and steps have a card of their own, and so does Scene check. Dialogue depth and copying dialogue back from the video prompts are together under **Dialogue**. Each time a setting is saved, a **Saved** message naming the card shows at the bottom of the window for a few seconds, and the card keeps a *Saved* mark in its heading until you change something else. If a save fails, the message says so, gives the reason and stays. Story climax, LoRAs and Starting wardrobe are saved with a button, and now say *Not saved yet* until you press it. Changing another setting no longer clears LoRAs you had picked but not saved. No setting has changed its meaning or its value. |
-| **3.57** | 2026-12-23 | **StoryForge notices poses a body could not hold, and corrects the plain ones itself.** An image model never refuses an impossible pose. Asked for a kiss between someone seated and someone standing straight, or for a hand in two places at once, it draws a gap, a floating object or an extra arm. With **Physics checks** on, scene cards are now checked before any prompt is written from them, and keyframe prompts once they are written: what holds each person, what they can reach, whether joints and space allow it, what is shut in the way, what carries the weight, and what the camera can see. Two readings have to agree. Where only a pose has to change, StoryForge corrects the text, checks it again and carries on. Untying someone, opening clothing, a different outcome or anything it is less sure of waits under **Physics** on the scene with suggestions, and never stops a run. Every correction is listed on its scene with what it replaced and an **Undo**. **Physics check** on the storyboard page checks any scenes at any time and replaces **Read all cards**; it changes nothing until you press **Correct the obvious ones**. On a scene you can use a suggestion, or say what you want in your own words, such as "have him kneel instead", for the card or either frame. Text you edited yourself is never changed unless you ask. The Storyboard Artist is also told to check each action against what holds or blocks the person doing it, in every project with a realistic style. Checking adds about two minutes for every six scenes on the local model, and each correction one to two minutes more. It is not always right, most often in long prompts with several people touching, and a correct prompt can still be drawn wrongly, so look at the frame too. The setting is on for new projects and off for older ones; choose *only tell me* to have nothing changed for you. The Scene check section of Project settings is rewritten to match: the checks are in the order they happen, each says what the option you chose does and what it costs in time, and the usual choices are marked *recommended*. For a storyboard you already have, turn it on, press **Physics check**, then render the changed scenes again. |
 
 ---
 
@@ -1490,20 +1490,30 @@ they are written. Two readings have to agree and quote the words that clash.
 - **Corrected for you:** where only a pose has to change (someone kneels, turns or steps
   closer, or a hand holds them up). The new text is checked again, and the correction is
   listed under **Physics** on the scene with what it replaced and an **Undo**.
-- **Left for you:** untying someone, opening clothing, someone else doing it, or a different
-  outcome. It waits on the scene with suggestions, and never stops a run. So does anything
-  not reached in the time allowed: a minute for every three scenes, at least two, for the
-  cards and again for the prompts.
+- **Left for you, with a fix ready to use:** moving or untying someone, opening clothing,
+  someone else doing it, or a different outcome. It never stops a run. Each suggestion has
+  passed the same check and says what it changes.
 - **Only noted:** what the first two readings disagreed on. It may not be a problem.
 - **Never changed for you:** text you edited yourself. It is checked and reported.
 
 **Physics check** on the storyboard page checks everything, the rest, or the scenes you
-choose, at any time, and changes nothing. **Correct the obvious ones** then makes the
-pose-only corrections in the card and its prompts together. On a scene, **Suggest ways to
-fix it** offers up to three that already pass the check, or you can say what you want in your
-own words ("have him kneel instead"). To have nothing changed automatically, choose *only
-tell me* in the setting. It is not always right, most often in long prompts with several
-people touching, and a correct prompt can still be drawn wrongly, so look at the frame too.
+choose, at any time, and changes nothing. Then, in the same place:
+
+1. **Fix … for me** looks for a fix to each problem, about two minutes each. It makes
+   the ones that only change a pose, in the card and its prompts together, and keeps the
+   others as suggestions. Every fix is saved as it is made, so you can stop at any point.
+2. **Use all suggested fixes** makes the rest in one go. Untick any scene you want to leave.
+3. **Re-render keyframes** redraws the scenes whose prompts have changed since their pictures
+   were made. The two steps before it never touch a keyframe.
+
+On a scene, **Suggest ways to fix it** offers up to three, or you can say what you want in
+your own words ("have him kneel instead").
+
+The setting decides how much is done without asking. *Fix poses, ask me about the rest* is
+the usual choice. *Fix everything it can* also moves, unties or uncovers someone, as long as
+the same people still do the same thing. *Only tell me* changes nothing. It is not always
+right, most often in long prompts with several people touching, and a correct prompt can still
+be drawn wrongly, so look at the frame too.
 
 The same setting keeps track of who is held and by what, who has each object and where the
 hands are, carried from scene to scene: a scene that continues from the last one opens where
@@ -1531,6 +1541,14 @@ findings *physical*.
 Correct a reading on the scene card's **Physical state** row, or press **Read the card
 again**. Whatever a card does not say stays *unstated* and is never checked. Animated,
 fantasy and surreal styles are not tracked.
+
+**Seeing what needs you, and what is running.** Each scene card opens with labels for whatever
+is worth a look on it: prompts or a card written by the built-in builder, prompt warnings,
+physics to settle, keyframe problems, and keyframes older than their prompts. Press one to go
+to it. **Scenes worth a look**, above the scenes, lists the same for the whole board. While
+a long job runs, a panel at the top of the page says which step and scene it is on, how many
+are done and about how long is left, and stays in view as you scroll. **Stop** ends a physics
+job after its current step and keeps what it has done.
 
 **Keyframes are checked after they render.** With **Check keyframes after they render**
 on (Project → Settings → Scene check), the check runs once a run's keyframes exist, never

@@ -1,12 +1,14 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createProject, generateStoryboard, getProjectRecord } from "@/lib/services/project-service";
+import { framesOutOfDate } from "@/lib/media/frame-staleness";
+import { createProject, generateStoryboard, getProjectRecord, updateScenePrompts } from "@/lib/services/project-service";
 import { enqueueKeyframeRerun, resetSceneQueue, waitForQueue } from "@/lib/services/scene-queue";
 import {
   adoptScenePreview,
   generateSceneKeyframe,
   importAttemptFrame,
   regenerateSceneKeyframes,
+  removeRenderDetails,
 } from "@/lib/services/media-service";
 import { getActiveRender, type ActiveRender } from "@/lib/services/active-render";
 import { measurePrompt } from "@/lib/services/render-details";
@@ -106,6 +108,47 @@ describe("a keyframe's render details", () => {
       prompt: settings.prompt, size: settings.resolution, steps: settings.num_inference_steps, seed: settings.seed,
     })));
     expect(start.prompt).not.toBe(end.prompt);
+  });
+
+  it("can be forgotten for one picture, which stays with the other's details", async () => {
+    const sceneId = sceneIds[0]!;
+    await regenerateSceneKeyframes(projectId, sceneId);
+    const before = await latest(sceneId);
+    const start = renderDetailsFor(before.frameRenders, before.startImagePath)!;
+    await removeRenderDetails(projectId, sceneId, start.file!);
+    const after = await latest(sceneId);
+    expect(after.frameRenders).toEqual(before.frameRenders!.filter((entry) => entry !== start));
+    expect({ ...after, frameRenders: undefined }).toEqual({ ...before, frameRenders: undefined });
+    await expect(removeRenderDetails(projectId, "nowhere", start.file!)).rejects.toThrow();
+  });
+
+  it("knows a keyframe is older than its prompt once the prompt changes, and again once it does not", async () => {
+    const sceneId = sceneIds[0]!;
+    await regenerateSceneKeyframes(projectId, sceneId);
+    const stale = async () => { const record = await getProjectRecord(projectId); return framesOutOfDate(record, record.storyboard!.scenes[0]!); };
+    expect(await stale()).toEqual([]);
+    const was = (await getProjectRecord(projectId)).storyboard!.scenes[0]!.prompts.endFramePrompt;
+    await updateScenePrompts(projectId, sceneId, { endFramePrompt: `${was} The rain has stopped.` });
+    expect(await stale()).toEqual(["end"]);
+    await updateScenePrompts(projectId, sceneId, { endFramePrompt: was });
+    expect(await stale()).toEqual([]);
+  });
+
+  it.each(["preview", "keyframes"])("does not undo what was edited while a %s rendered", async (kind) => {
+    const [sceneId, other] = sceneIds as [string, string];
+    const send = client.generate.bind(client);
+    let edited = false;
+    client.generate = async (settings) => {
+      if (!edited) {
+        edited = true;
+        await updateScenePrompts(projectId, other, { endFramePrompt: "Wide shot. She waves from the roof." });
+      }
+      return send(settings);
+    };
+    await (kind === "preview" ? generateSceneKeyframe(projectId, sceneId, "start_frame") : regenerateSceneKeyframes(projectId, sceneId));
+    const record = await getProjectRecord(projectId);
+    expect(record.storyboard!.scenes[1]!.prompts.endFramePrompt).toBe("Wide shot. She waves from the roof.");
+    expect(kind === "preview" ? record.previews![sceneId]!.startFramePath : record.attempts![sceneId]).toBeTruthy();
   });
 
   it("follows a kept preview, and is dropped with a frame that is imported over", async () => {

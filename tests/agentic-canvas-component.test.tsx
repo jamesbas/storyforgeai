@@ -144,7 +144,7 @@ describe("VariantReview component", () => {
 
     render(<VariantReview projectId="p1" />);
     await waitFor(() =>
-      expect(screen.getByTestId("execution-badge")).toHaveTextContent("Hybrid · 1/3 from the model"),
+      expect(screen.getByTestId("execution-badge")).toHaveTextContent("1 of 3 from the model, the rest from the built-in builder"),
     );
     expect(screen.getByTestId("variant-provenance")).toHaveTextContent(/repeated an axis/i);
   });
@@ -698,7 +698,7 @@ describe("AgenticCanvas queue reconciliation", () => {
       agentKey: "storyboard",
       agentName: "Storyboard Artist",
       state: "running",
-      progress: { phase: "Writing prompts", done: 2, total: 3 },
+      progress: { phase: "Writing prompts", done: 1, total: 3, sceneNumber: 2 },
     };
     server({
       record: plannedRecord,
@@ -716,10 +716,10 @@ describe("AgenticCanvas queue reconciliation", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("canvas-run-status")).toHaveTextContent(
-        "Running Storyboard Artist — Writing prompts, scene 2 of 3. 4 of 5 done.",
+        "Running Storyboard Artist — Writing prompts, scene 2 (1 of 3 done). 4 of 5 done.",
       ),
     );
-    expect(screen.getByTestId("agent-progress")).toHaveTextContent("Writing prompts, scene 2 of 3");
+    expect(screen.getByTestId("agent-progress")).toHaveTextContent("Writing prompts, scene 2 (1 of 3 done)");
     // "Running 5 of 5" read as though all five had finished.
     expect(screen.getByRole("button", { name: /running step 5 of 5/i })).toBeInTheDocument();
   });

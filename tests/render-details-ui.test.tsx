@@ -76,6 +76,23 @@ describe("a finished frame's details on the scene card", () => {
     prompts: { startFramePrompt: "s", endFramePrompt: "e", videoPromptSegment: "v", videoNegativePrompt: "", imageNegativePrompt: "" },
   } as unknown as Scene;
 
+  it("are removed only once that is confirmed, for the picture they belong to", async () => {
+    const attempt = {
+      id: "a1", sceneId: "s5", attemptNumber: 1, endImagePath: "/out/end-render.png",
+      settingsIds: [], approved: false, createdAt: "", frameRenders: [details],
+    } as SceneAttempt;
+    const onRemove = vi.fn();
+    render(<SceneCard scene={scene} attempt={attempt} onRemoveRenderDetails={onRemove} />);
+    await userEvent.click(screen.getByText(/End frame render details/));
+    await userEvent.click(screen.getByRole("button", { name: "Remove these details" }));
+    expect(screen.getByRole("group", { name: /remove end frame render details/i })).toHaveTextContent("The picture stays.");
+    await userEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(onRemove).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Remove these details" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(onRemove).toHaveBeenCalledExactlyOnceWith("/out/end-render.png");
+  });
+
   it("finds a swapped frame's render by its original, and shows none for a frame without one", async () => {
     const attempt = {
       id: "a1", sceneId: "s5", attemptNumber: 1, startImagePath: "/out/carried.png",

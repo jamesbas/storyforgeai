@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { PlanPanel } from "@/components/agentic-canvas/plan-panel";
 import { useAgentRun } from "@/components/shared/use-agent-run";
+import { WorkProgress } from "@/components/shared/work-progress";
 import { AsyncStatus } from "@/components/shared/async-status";
 import { RunError } from "@/components/shared/run-error";
 import { useLoadEffect } from "@/components/shared/use-load-effect";
-import { ExecutionBadge } from "@/components/shared/execution-badge";
+import { ExecutionBadge, reviewNote } from "@/components/shared/execution-badge";
 import { LlmThroughputMeter } from "@/components/shared/llm-throughput-meter";
 import { latestExecution } from "@/lib/schemas/provenance";
 import { planOn, planSpecFor } from "@/lib/agents/plan-fields";
@@ -51,9 +52,10 @@ function terminalSignature(queue: CanvasQueue): string {
 function progressLabel(entry: CanvasRunEntry | undefined): string | null {
   const progress = entry?.progress;
   if (!progress) return null;
-  return progress.total
-    ? `${progress.phase}, scene ${progress.done ?? 1} of ${progress.total}`
-    : progress.phase;
+  if (!progress.total) return progress.phase;
+  return progress.sceneNumber
+    ? `${progress.phase}, scene ${progress.sceneNumber} (${progress.done ?? 0} of ${progress.total} done)`
+    : `${progress.phase}, ${progress.done ?? 0} of ${progress.total} done`;
 }
 
 /** Artifacts written against the arc, and so invalidated by replacing it. */
@@ -229,7 +231,7 @@ export function AgenticCanvas({
   useLoadEffect(load);
 
   // A run started here, or before a navigation, or in another tab.
-  const { agentKey: remoteKey, agentName: remoteName } = useAgentRun(projectId, () => void load());
+  const { agentKey: remoteKey, agentName: remoteName, run: remoteRun } = useAgentRun(projectId, () => void load());
 
   const seenTerminalRef = useRef<string | null>(null);
   const wasActiveRef = useRef(false);
@@ -545,12 +547,14 @@ export function AgenticCanvas({
         </p>
       ) : null}
 
+      {remoteRun ? <WorkProgress projectId={projectId} run={remoteRun} /> : null}
+
       {remoteKey && !busyKey && !runningAll ? (
         <p
           data-testid="canvas-remote-run"
           className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200/90"
         >
-          {AGENTS.find((a) => a.key === remoteKey)?.name ?? remoteName ?? "An agent"} is still running on the
+          {remoteName ?? AGENTS.find((a) => a.key === remoteKey)?.name ?? "An agent"} is still running on the
           server. It was started elsewhere or before you last left this page — the buttons stay
           locked until it finishes, and the results appear here on their own.
         </p>
@@ -660,9 +664,14 @@ export function AgenticCanvas({
                 </p>
               ) : null}
               {status === "ready" && agent.artifactKey ? (
-                <p className="mt-2">
+                <div className="mt-2 space-y-1">
                   <ExecutionBadge execution={latestExecution(record.executions, agent.artifactKey)} />
-                </p>
+                  {agent.key === "storyboard" && reviewNote(latestExecution(record.executions, agent.artifactKey)) ? (
+                    <p className="text-xs text-amber-200" data-testid="agent-review-note">
+                      {reviewNote(latestExecution(record.executions, agent.artifactKey))}
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <button

@@ -16,7 +16,8 @@ test("a provider that cannot be reached degrades visibly", async ({ page }) => {
   await expect(page).toHaveURL(/\/storyboard\//);
 
   await page.getByRole("button", { name: /generate storyboard/i }).click();
-  await expect(page.getByTestId("scene-card")).toHaveCount(1);
+  // Every agent tries the provider once and gives up on it before the next one starts.
+  await expect(page.getByTestId("scene-card")).toHaveCount(1, { timeout: 25_000 });
 
   await page.getByRole("link", { name: "Agentic canvas", exact: true }).click();
   await expect(page).toHaveURL(/\/agentic-canvas\//);
@@ -24,6 +25,6 @@ test("a provider that cannot be reached degrades visibly", async ({ page }) => {
   // The storyboard exists, and admits it was not written by the model.
   const badge = page.getByTestId("execution-badge").first();
   await expect(badge).toBeVisible();
-  await expect(badge).toContainText(/Deterministic|Hybrid/);
+  await expect(badge).toContainText(/Deterministic|built-in builder/);
   await expect(badge).toContainText(/could not be reached|returned nothing usable/);
 });

@@ -88,7 +88,7 @@ type SettingsPatch = {
   checkFirst?: "off" | "quick" | "deep";
   keyframeCheck?: KeyframeCheckMode;
   physicalChecks?: "on" | "off";
-  physicalFixes?: "auto" | "flag";
+  physicalFixes?: "auto" | "all" | "flag";
   characterWardrobe?: Record<string, string>;
   useCharacterReferenceImages?: boolean;
   videoCharacterReferences?: boolean;
@@ -184,7 +184,10 @@ const CHECK_SELECT = "mt-1 block max-w-full rounded-md border border-white/10 bg
 const PHYSICS_HINT = {
   auto:
     "Looks for poses a body could not hold. If only a pose has to change, StoryForge fixes it and carries on. " +
-    "Anything that would change your story, such as untying someone or opening clothing, waits on the scene for you.",
+    "Anything that would change your story, such as untying someone or opening clothing, waits for you with a fix ready to use.",
+  all:
+    "Also makes fixes that move somebody, untie them or open clothing, as long as the same people still do the same thing. " +
+    "A fix that changes who does it or what happens still waits for you. Every fix can be undone.",
   flag: "Looks for poses a body could not hold and lists them on the scene, with suggestions. Nothing is changed for you.",
   off: "Impossible poses are not looked for unless you turn this on.",
 } as const;
@@ -1194,7 +1197,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             when="While scene cards and prompts are written"
             hint={PHYSICS_HINT[physicsChoice]}
             time={physicsChoice === "off" ? undefined
-              : physicsChoice === "auto" ? "Adds 3 to 7 minutes for every six scenes: about 3 to read them, and the rest only when there is something to fix." : "Adds about 3 minutes for every six scenes."}
+              : physicsChoice === "flag" ? "Adds about 3 minutes for every six scenes."
+              : "Adds about 3 minutes for every six scenes, plus about two minutes for each problem it finds."}
           >
             <select
               value={physicsChoice}
@@ -1203,10 +1207,11 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
               data-testid="physical-checks"
               onChange={(e) => void save(e.target.value === "off"
                 ? { physicalChecks: "off" }
-                : { physicalChecks: "on", physicalFixes: e.target.value as "auto" | "flag" })}
+                : { physicalChecks: "on", physicalFixes: e.target.value as "auto" | "all" | "flag" })}
               className={CHECK_SELECT}
             >
-              <option value="auto">Fix the obvious ones, ask me about the rest (recommended)</option>
+              <option value="auto">Fix poses, ask me about the rest (recommended)</option>
+              <option value="all">Fix everything it can, even where small details of the story change</option>
               <option value="flag">Only tell me</option>
               <option value="off">Off</option>
             </select>
@@ -1325,7 +1330,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
               <li>
                 <strong>Physics fixes</strong> are listed under Physics on each scene, with what they
                 replaced and an Undo. Text you edited yourself is checked, and only changed if you press{" "}
-                <strong>Correct the obvious ones</strong>.
+                <strong>Fix … for me</strong> on the storyboard page.
               </li>
               <li>
                 Physics checks also keep track of who is held and who has each object. Correct a wrong

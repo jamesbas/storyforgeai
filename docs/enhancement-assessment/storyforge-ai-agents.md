@@ -71,10 +71,11 @@ of every body and every touch: what holds it, can it reach, can joints do it, is
 anything shut in the way, what carries the weight, and can the camera see it. It reads six cards or
 six prompts a call. Two readings must agree and quote the words that clash; a third is read only where
 they differ. The Fixer returns sentences to replace, never a whole text, and each correction is
-reviewed again. One that changes only a pose is made without asking. One that unties, uncovers or
-removes somebody, or changes what happens, waits on the scene (`changesOnlyPose`). So does one where the
-first two readings disagreed (`sure`), or where a second call, asked twice, does not say both times that
-the story is unchanged (`storyKept`). Cards are settled
+reviewed again. One that changes only a pose is made without asking. One that moves, unties or uncovers
+somebody, turns the camera, makes a contact sooner or changes what happens is kept on the scene as a
+suggestion, as is one where a second call, asked twice, does not say both times that the story is
+unchanged (`storyChanges`). An end frame is corrected with the start frame beside it, so the two agree
+on who stands where. Where the first two readings disagreed (`sure`), nothing is changed. Cards are settled
 before any prompt is written from them. Prompts are settled once the storyboard is saved, so a failure
 costs the check and never the storyboard, and before a full-auto run starts rendering. An impossible
 card has to be caught as a card: given one, the Image Prompt Agent copies it.

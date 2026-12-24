@@ -78,6 +78,7 @@ import { buildAnimaticPlan } from "@/lib/agents/mock-audio";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
 import { conceptOriginFor } from "@/lib/services/concept-origin";
 import { arcEditedByHand, arcInputChanges } from "@/lib/agents/arc-inputs";
+import { promptsKey } from "@/lib/agents/prompt-notes";
 import { attachScenePrompts, type PromptPass } from "@/lib/agents/prompt-agents";
 import { contractWithBinding, ensureRequirementBinding } from "@/lib/agents/requirement-binding";
 import { ensureSceneStates } from "@/lib/agents/scene-state-agent";
@@ -86,7 +87,7 @@ import type { PoseFix, PoseReviews } from "@/lib/schemas/pose-review";
 import type { RequirementBinding } from "@/lib/schemas/concept-contract";
 import type { SceneStates } from "@/lib/schemas/scene-state";
 import { resolveProjectCast } from "@/lib/services/character-service";
-import { trackAgentRun } from "@/lib/services/agent-runs";
+import { trackAgentRun, type RunHandle } from "@/lib/services/agent-runs";
 import { schedulerSuppressesAutoStart } from "@/lib/services/scheduler-state";
 import { planOn, planSpecFor } from "@/lib/agents/plan-fields";
 import { NotFoundError, ValidationError } from "@/lib/errors";
@@ -830,7 +831,8 @@ export async function generateStoryboard(
   id: string,
   onProgress?: ProgressReporter,
 ): Promise<ProjectRecord> {
-  return trackAgentRun(id, "storyboard", "Storyboard Artist", async () => {
+  return trackAgentRun(id, "storyboard", "Storyboard Artist", async (tracked) => {
+    const reporting: ProgressReporter = (progress) => { tracked.onProgress(progress); onProgress?.(progress); };
     const record = await withConceptVisuals(await getProjectRecord(id));
     const selectedVariant = record.variants?.find((v) => v.id === record.selectedVariantId);
     // Read the cast at generation time rather than at creation time, so editing a
@@ -865,7 +867,7 @@ export async function generateStoryboard(
       conceptVisuals: record.conceptVisuals,
       correlationId,
       onExecution: (execution) => executions.push(execution),
-      onProgress,
+      onProgress: reporting,
       onStoryPlan: (plan) => {
         freshStoryPlan = plan;
       },
@@ -906,7 +908,7 @@ export async function generateStoryboard(
     };
     await repository.update(id, updated);
     // Before anything renders from the new prompts.
-    const checked = await checkPosesWritten(updated, { onProgress });
+    const checked = await checkPosesWritten(updated, { onProgress: reporting, run: tracked });
     await autoStartMedia(checked);
     return checked;
   });
@@ -920,13 +922,16 @@ export async function checkPosesWritten(
     passes?: readonly ("image" | "video")[];
     frames?: readonly ("start" | "end")[];
     onProgress?: ProgressReporter;
+    /** The run this is the end of. What it wrote is saved, so from here it may be stopped. */
+    run?: Pick<RunHandle, "allowStop" | "shouldStop">;
   } = {},
 ): Promise<ProjectRecord> {
-  const { passes, ...rest } = options;
+  const { passes, run, ...rest } = options;
   // A clip rewritten on its own leaves the keyframe prompts as somebody last had them.
   if (!physicalChecksOn(record.project) || (passes && !passes.includes("image"))) return record;
   const { checkWhatWasWritten } = await import("@/lib/services/pose-service");
-  return checkWhatWasWritten(record, rest);
+  run?.allowStop();
+  return checkWhatWasWritten(record, { ...rest, shouldStop: run?.shouldStop });
 }
 
 /**
@@ -1406,7 +1411,8 @@ export async function regenerateScenesPrompts(
   sceneIds: readonly string[],
   options: PromptRewriteOptions = {},
 ): Promise<ProjectRecord> {
-  return trackAgentRun(id, "storyboard", "Image & Video Prompt Agents", async () => {
+  return trackAgentRun(id, "storyboard", "Image & Video Prompt Agents", async (tracked) => {
+    const { onProgress } = tracked;
     const record = await getProjectRecord(id);
     if (!record.storyboard) throw new ValidationError("Generate a storyboard before writing prompts");
     if (sceneIds.length === 0) throw new ValidationError("Pick at least one scene to rewrite");
@@ -1428,7 +1434,7 @@ export async function regenerateScenesPrompts(
     const run = executionRun();
     const provider = getPlanningProvider();
     const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider, run);
-    const physical = await ensureSceneStates(record.project, drafts, record.sceneStates, provider, run);
+    const physical = await ensureSceneStates(record.project, drafts, record.sceneStates, provider, { ...run, onProgress });
     const imageTarget = await resolveImageRenderTarget(record);
 
     const rebuilt = await attachScenePrompts(record.project, drafts, provider, {
@@ -1447,6 +1453,7 @@ export async function regenerateScenesPrompts(
       existing,
       passes: options.passes,
       onExecution: run.onExecution,
+      onProgress,
       correlationId: run.correlationId,
       imageTarget,
     });
@@ -1502,6 +1509,12 @@ export async function regenerateScenesPrompts(
         }
       : s);
 
+    // What was said of these prompts was said before a kept frame was put back beside the new one.
+    for (const execution of run.executions) {
+      const scene = narrowed !== rebuilt && scenes.find((s) => execution.artifact === `${s.id}.image_prompt`);
+      if (scene) execution.written = promptsKey("image", scene.prompts);
+    }
+
     const detail = `${passLabel(options.passes, frames)} — ${targets
       .map((s) => `Scene ${s.sceneNumber}`)
       .join(", ")}`;
@@ -1523,7 +1536,7 @@ export async function regenerateScenesPrompts(
       passes: [...(options.passes ?? ["image", "video"])],
       ...(frames ? { frames: [...frames] } : {}),
     });
-    return checkPosesWritten(updated, { sceneIds, passes: options.passes, frames });
+    return checkPosesWritten(updated, { sceneIds, passes: options.passes, frames, onProgress, run: tracked });
   });
 }
 
@@ -1545,7 +1558,8 @@ export async function regenerateAllScenePrompts(
   id: string,
   options: PromptRewriteOptions = {},
 ): Promise<ProjectRecord> {
-  return trackAgentRun(id, "storyboard", "Image & Video Prompt Agents", async () => {
+  return trackAgentRun(id, "storyboard", "Image & Video Prompt Agents", async (tracked) => {
+    const { onProgress } = tracked;
     const record = await getProjectRecord(id);
     if (!record.storyboard) throw new ValidationError("Generate a storyboard before writing prompts");
 
@@ -1560,7 +1574,7 @@ export async function regenerateAllScenePrompts(
     const run = executionRun();
     const provider = getPlanningProvider();
     const bound = await ensureRequirementBinding(record.conceptContract, drafts, provider, run);
-    const physical = await ensureSceneStates(record.project, drafts, record.sceneStates, provider, run);
+    const physical = await ensureSceneStates(record.project, drafts, record.sceneStates, provider, { ...run, onProgress });
 
     const rebuilt = await attachScenePrompts(record.project, drafts, provider, {
       cast,
@@ -1577,6 +1591,7 @@ export async function regenerateAllScenePrompts(
       existing,
       passes: options.passes,
       onExecution: run.onExecution,
+      onProgress,
       correlationId: run.correlationId,
       imageTarget: await resolveImageRenderTarget(record),
     });
@@ -1601,7 +1616,7 @@ export async function regenerateAllScenePrompts(
       change: "all_scene_prompts_rewritten",
       passes: [...(options.passes ?? ["image", "video"])],
     });
-    return checkPosesWritten(updated, { passes: options.passes });
+    return checkPosesWritten(updated, { passes: options.passes, onProgress, run: tracked });
   });
 }
 

@@ -109,6 +109,7 @@ export function OpeningFramePanel({
             type="file"
             accept="image/png,image/jpeg,image/webp"
             disabled={disabled}
+            aria-label="Image to open on"
             data-testid="pin-opening-frame"
             onChange={(e) => {
               const file = e.target.files?.[0];

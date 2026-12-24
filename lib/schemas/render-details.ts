@@ -47,6 +47,8 @@ export const imageRenderDetailsSchema = z.object({
   sourceFrame: z.boolean(),
   prompt: z.string(),
   negativePrompt: maybe(z.string()),
+  /** `textKey` of the scene's own prompt this was made from, so a later edit to it shows. */
+  written: maybe(z.string()),
   /** Set once the job finishes. */
   file: maybe(z.string()),
   /** From WanGP accepting the job to its finish, model loading included. */

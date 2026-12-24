@@ -67,7 +67,7 @@ export async function rewriteDialogue(projectId: string, raw: unknown): Promise<
 
   // Keyed as a storyboard run, like the prompt rewrites, so the canvas shows the
   // storyboard as busy and recovery treats it the same way.
-  const outcome = await trackAgentRun(projectId, "storyboard", "Dialogue Writer", async () => {
+  const outcome = await trackAgentRun(projectId, "storyboard", "Dialogue Writer", async ({ onProgress }) => {
     const record = await getProjectRecord(projectId);
     if (!record.storyboard) throw new ValidationError("Generate a storyboard before rewriting dialogue");
     const scenes = record.storyboard.scenes;
@@ -98,6 +98,7 @@ export async function rewriteDialogue(projectId: string, raw: unknown): Promise<
           artDirectionPlan: record.artDirectionPlan,
         },
         onExecution: (execution) => executions.push(execution),
+        onProgress,
         correlationId,
       },
       {

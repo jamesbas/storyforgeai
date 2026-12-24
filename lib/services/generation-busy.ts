@@ -57,6 +57,11 @@ export async function trackSceneRender<T>(
   }
 }
 
+/** The one-scene render this project has running, by name, or null. */
+export function singleRenderLabel(projectId: string): string | null {
+  return [...singleRenders().values()].find((render) => render.projectId === projectId)?.label ?? null;
+}
+
 export function busyReasons(): BusyReason[] {
   const reasons: BusyReason[] = [];
   for (const run of listAgentRuns()) {

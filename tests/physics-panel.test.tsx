@@ -91,32 +91,77 @@ describe("the Physics section of a scene", () => {
 });
 
 describe("the physics check for the board", () => {
-  const record = (reviews?: PoseReviews) => ({ project, storyboard: { scenes }, poseReviews: reviews } as unknown as ProjectRecord);
+  const record = (reviews?: PoseReviews, more: Partial<ProjectRecord> = {}) =>
+    ({ project, storyboard: { scenes }, poseReviews: reviews, ...more } as unknown as ProjectRecord);
+  /** Scene 2's problem, looked at and left with a way to settle it that needs somebody to agree. */
+  const suggested = (before = "Card 2.") => {
+    const review = reviewed(1, WHY);
+    const changes = [{ sceneId: "s2", field: "actionDescription", before, after: "Carl unties her." }];
+    return { s1: reviewed(0), s2: { ...review, card: { ...review.card, conflicts: [{ ...review.card.conflicts[0]!, tried: true, options: [{ label: "He unties her", story: "changes what holds somebody", changes }] }] } } } as PoseReviews;
+  };
 
   it("checks the rest of a board checked in part, and all of one that is up to date", async () => {
-    const { rerender } = render(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0) })} onSaved={vi.fn()} />);
-    answer({ record: record(), checked: 1, open: 0, missed: [] });
+    const onStarted = vi.fn();
+    const { rerender } = render(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0) })} onStarted={onStarted} />);
+    answer({ started: true });
     fireEvent.click(screen.getByRole("button", { name: "Check the other 1" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Checked 1 scene. Nothing impossible is left.");
-    expect(sent()).toEqual({ url: "/api/projects/p1/physics", body: { sceneIds: ["s2"], fix: false } });
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    expect(sent()).toEqual({ url: "/api/projects/p1/physics", body: { sceneIds: ["s2"] } });
 
-    rerender(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1) })} onSaved={vi.fn()} />);
-    answer({ record: record(), checked: 2, open: 0, missed: [] });
+    rerender(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1) })} onStarted={onStarted} />);
+    answer({ started: true });
     fireEvent.click(screen.getByRole("button", { name: "Physics check" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(sent(1).body).toEqual({ fix: false });
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(2));
+    expect(sent(1).body).toEqual({});
   });
 
-  it("offers to correct the obvious only where something is open, and says what is left", async () => {
-    const { rerender } = render(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1) })} onSaved={vi.fn()} />);
-    expect(screen.queryByTestId("physics-fix")).toBeNull();
-    rerender(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1, WHY, false) })} onSaved={vi.fn()} />);
+  it("offers to fix only what has not been tried, and says it does not redo keyframes", async () => {
+    const { rerender } = render(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1, WHY, false) })} />);
     expect(screen.queryByTestId("physics-fix")).toBeNull();
     expect(screen.getByTestId("physics-tools")).toHaveTextContent("nothing to settle · 1 note");
-    rerender(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1, WHY) })} onSaved={vi.fn()} />);
-    answer({ record: record(), fixed: 1, open: 2, missed: [2] });
-    fireEvent.click(screen.getByTestId("physics-fix"));
-    expect(await screen.findByRole("status")).toHaveTextContent("Corrected 1 pose. 2 poses left for you to settle, under Physics on the scene. The model gave nothing usable for scene 2; check again to retry.");
+    rerender(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1, WHY) })} />);
+    expect(screen.getByTestId("physics-tools")).toHaveTextContent("It does not redo keyframes.");
+    answer({ started: true });
+    fireEvent.click(screen.getByRole("button", { name: "Fix 1 problem for me" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     expect(sent().body).toEqual({ sceneIds: ["s2"], fix: true });
+    rerender(<PhysicsTools projectId="p1" record={record(suggested())} />);
+    expect(screen.queryByTestId("physics-fix")).toBeNull();
+  });
+
+  it("lists the fixes that need agreement and uses the ones left ticked in one go", async () => {
+    const { rerender } = render(<PhysicsTools projectId="p1" record={record(suggested())} />);
+    expect(screen.getByTestId("physics-offered")).toHaveTextContent("He unties her (changes what holds somebody)");
+    fireEvent.click(screen.getByLabelText("Use the suggestions for scene 2"));
+    expect(screen.getByTestId("physics-accept")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Use the suggestions for scene 2"));
+    answer({ started: true });
+    fireEvent.click(screen.getByRole("button", { name: "Use the suggested fix" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    expect(sent().body).toEqual({ sceneIds: ["s2"], accept: true });
+    // Made from words the card no longer has, so there is nothing to use.
+    rerender(<PhysicsTools projectId="p1" record={record(suggested("Something else."))} />);
+    expect(screen.queryByTestId("physics-offered")).toBeNull();
+  });
+
+  it("offers the keyframes of changed scenes again, all at once", () => {
+    const attempt = { id: "a1", sceneId: "s2", startImagePath: "/s.png", endImagePath: "/e.png", createdAt: "2026-01-01", frameRenders: [{ file: "/e.png", written: "of-another-prompt" }] };
+    const onRenderKeyframes = vi.fn();
+    render(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1) }, { attempts: { s2: [attempt] } } as never)} onRenderKeyframes={onRenderKeyframes} />);
+    fireEvent.click(screen.getByRole("button", { name: "Re-render keyframes for 1 changed scene" }));
+    expect(onRenderKeyframes).toHaveBeenCalledWith(["s2"]);
+  });
+
+  it("locks while its job runs, says how the last one ended, and passes on a refusal", async () => {
+    const run = { projectId: "p1", agentKey: "storyboard", agentName: "Fixing physics", startedAt: "" };
+    const last = { agentName: "Fixing physics", finishedAt: "", message: "Fixed 1 pose." };
+    const { rerender } = render(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1, WHY) })} run={run} last={last} />);
+    expect(screen.getByTestId("physics-check")).toBeDisabled();
+    expect(screen.queryByRole("status")).toBeNull();
+    rerender(<PhysicsTools projectId="p1" record={record({ s1: reviewed(0), s2: reviewed(1, WHY) })} last={last} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Fixed 1 pose.");
+    answer({ error: "Another job is running." }, false);
+    fireEvent.click(screen.getByTestId("physics-check"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Another job is running.");
   });
 });

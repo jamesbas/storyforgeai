@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { PlanningProvider } from "@/lib/agents/llm/provider";
 import {
-  cardPoseOptions, promptPoseOptions, promptsFollowing, withCardChanges, type CardPoseChange, type FixableScene, type FollowedField,
+  cardPoseOptions, mayMakeUnasked, promptPoseOptions, promptsFollowing, withCardChanges,
+  type CardPoseChange, type CardPoseOption, type FixableScene, type FollowedField,
 } from "@/lib/agents/pose-fix-agent";
 import { cardPoseKey, currentPoseReview, mayBePlain, promptPoseKey, type PoseProject } from "@/lib/agents/pose-review";
-import { ensurePoseReviews, poseCaller, type PoseCaller } from "@/lib/agents/pose-review-agent";
+import { ensurePoseReviews, poseCaller } from "@/lib/agents/pose-review-agent";
 import type { ExecutionCollector } from "@/lib/agents/provenance";
 import type { ProgressReporter } from "@/lib/agents/types";
-import type { PoseConflict, PoseFix, PoseReviews } from "@/lib/schemas/pose-review";
+import type { PoseConflict, PoseFix, PoseReviews, PoseSuggestion } from "@/lib/schemas/pose-review";
 import type { ScenePrompts } from "@/lib/schemas/storyboard";
 
 /**
@@ -18,22 +19,17 @@ import type { ScenePrompts } from "@/lib/schemas/storyboard";
  * hand is reviewed and never changed without them.
  */
 
-/**
- * Longest StoryForge spends looking for corrections nobody asked for, on top of
- * the reading. A minute for every three scenes: on a long story whose problems
- * are not plain ones, trying each of them once took the best part of an hour.
- * What it does not get to waits on its scene with the rest.
- */
-export const correctionLimitMs = (scenes: number): number => Math.max(2, Math.ceil(scenes / 3)) * 60_000;
-
 type Options = {
   onExecution?: ExecutionCollector;
   correlationId?: string;
   onProgress?: ProgressReporter;
   shouldStop?: () => boolean;
-  /** Stop starting corrections after this long. Absent means none is left untried. */
-  limitMs?: number;
+  /** The most agreement a correction may need and still be made without asking. */
+  upTo?: "none" | "small";
 };
+/** What a problem came to: a correction made, or ways to settle it kept for the writer. */
+export type Settled = { reviews: PoseReviews; fix?: PoseFix };
+const FIXING = "Fixing poses";
 export type PromptChanges = Partial<Record<FollowedField, string>>;
 const PROMPT_FIELDS = ["startFramePrompt", "endFramePrompt", "endFrameEditPrompt", "videoPromptSegment"] as const;
 
@@ -92,14 +88,27 @@ export function reviewsAfterPromptFix(
   return next;
 }
 
-/** Remember that no plain correction was found, so the same search is not made again. */
-export function markTried(reviews: PoseReviews, sceneId: string, conflict: PoseConflict): PoseReviews {
+/** Remember that no plain correction was found, so the same search is not made again, and what was found instead. */
+export function markTried(reviews: PoseReviews, sceneId: string, conflict: PoseConflict, options: readonly PoseSuggestion[] = []): PoseReviews {
   const part = conflict.where === "card" ? "card" : "prompts";
   const review = reviews[sceneId]?.[part];
   if (!review) return reviews;
-  const conflicts = review.conflicts.map((c) => c.where === conflict.where && c.why === conflict.why ? { ...c, tried: true } : c);
+  const conflicts = review.conflicts.map((c) => c.where === conflict.where && c.why === conflict.why
+    ? { ...c, tried: true, options: [...options] } : c);
   return { ...reviews, [sceneId]: { ...reviews[sceneId], [part]: { ...review, conflicts } } };
 }
+
+/** A way to settle a card, as it is kept to be offered. */
+export const cardSuggestion = (scenes: readonly { id: string }[], { label, why, story, changes }: CardPoseOption): PoseSuggestion => ({
+  label, ...(why ? { why } : {}), ...(story ? { story } : {}), changes: recordedCardChanges(scenes, changes),
+});
+
+const PLACE_NAMES = { card: "the scene card", start: "the start frame prompt", end: "the end frame prompt" } as const;
+/** "The end frame prompt: looking for a way to fix it". */
+export const stepOn = (where: PoseConflict["where"], detail: string): string => {
+  const place = PLACE_NAMES[where];
+  return `${place.charAt(0).toUpperCase()}${place.slice(1)}: ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`;
+};
 
 /** Review the cards just written and correct what is plain. Null when physical checks are off or nobody can be asked. */
 export async function settleCards<S extends FixableScene>(
@@ -111,19 +120,24 @@ export async function settleCards<S extends FixableScene>(
   if (!provider) return null;
   const read = await ensurePoseReviews(project, scenes, undefined, provider, options);
   if (!read) return null;
+  const upTo = options.upTo ?? "none";
   let working = [...scenes];
   let reviews = read.reviews;
   const fixes: PoseFix[] = [];
   const caller = poseCaller(provider);
-  const until = Date.now() + (options.limitMs ?? Infinity);
+  const problem = (i: number) => currentPoseReview(project, working, reviews, working[i]!.id).card?.conflicts.find(mayBePlain);
+  const total = working.filter((_, i) => problem(i)).length;
+  let done = 0;
   for (let i = 0; i < working.length; i += 1) {
-    const conflict = currentPoseReview(project, working, reviews, working[i]!.id).card?.conflicts[0];
-    if (!conflict || !mayBePlain(conflict)) continue;
-    if (options.shouldStop?.() || Date.now() >= until) break;
-    options.onProgress?.({ phase: "Correcting impossible poses", done: i, total: working.length });
-    const option = (await cardPoseOptions(caller, project, working, i, conflict.why, { onlyObvious: true })).find((o) => o.obvious);
+    const conflict = problem(i);
+    if (!conflict) continue;
+    if (options.shouldStop?.()) break;
+    const onStep = (detail: string) => options.onProgress?.({ phase: FIXING, done: Math.min(done, total), total, sceneNumber: i + 1, detail: stepOn("card", detail) });
+    const found = await cardPoseOptions(caller, project, working, i, conflict.why, { upTo, onStep });
+    done += 1;
+    const option = found.find((candidate) => mayMakeUnasked(candidate, upTo));
     if (!option) {
-      reviews = markTried(reviews, working[i]!.id, conflict);
+      reviews = markTried(reviews, working[i]!.id, conflict, found.map((candidate) => cardSuggestion(working, candidate)));
       continue;
     }
     const corrected = withCardChanges(working, option.changes);
@@ -133,10 +147,14 @@ export async function settleCards<S extends FixableScene>(
   }
   return { scenes: working, reviews, fixes };
 }
-
 export type PromptFixScene = FixableScene & {
   prompts: Pick<ScenePrompts, "startFramePrompt" | "endFramePrompt" | "endFrameEditPrompt" | "videoPromptSegment">;
 };
+
+/** What a correction of one of a scene's frames is given to stay true to. The opening is settled first. */
+export const promptContext = (scene: PromptFixScene, where: "start" | "end"): { frame: "start" | "end"; card: string; opening?: string } => ({
+  frame: where, card: scene.actionDescription, ...(where === "end" ? { opening: scene.prompts.startFramePrompt } : {}),
+});
 
 /** The scene's other prompts that describe the same moment, or the way to it. */
 export function promptsBeside(prompts: PromptFixScene["prompts"], where: "start" | "end"): PromptChanges {
@@ -144,23 +162,6 @@ export function promptsBeside(prompts: PromptFixScene["prompts"], where: "start"
     ...(where === "end" && prompts.endFrameEditPrompt ? { endFrameEditPrompt: prompts.endFrameEditPrompt } : {}),
     ...(prompts.videoPromptSegment ? { videoPromptSegment: prompts.videoPromptSegment } : {}),
   };
-}
-
-/** The plain correction of one prompt, with what it changes beside it. Null when there is none. */
-async function settlePrompt(
-  caller: PoseCaller,
-  scene: PromptFixScene,
-  conflict: PoseConflict,
-): Promise<{ label: string; prompts: PromptChanges } | null> {
-  if (conflict.where === "card") return null;
-  const field = conflict.where === "start" ? "startFramePrompt" : "endFramePrompt";
-  const before = scene.prompts[field];
-  const people = scene.frameVisibility?.[conflict.where] ?? [];
-  const option = (await promptPoseOptions(caller, before, conflict.why, { frame: conflict.where, card: scene.actionDescription }, people, { onlyObvious: true })).find((o) => o.obvious);
-  if (!option) return null;
-  // Half a correction would leave the clip or the edit asking for the pose just taken out.
-  const beside = await promptsFollowing(caller, before, option.after, promptsBeside(scene.prompts, conflict.where));
-  return beside && { label: option.label, prompts: { [field]: option.after, ...beside } };
 }
 
 /**
@@ -178,32 +179,62 @@ export async function settlePrompts<S extends PromptFixScene>(
     only?: ReadonlySet<string>;
     frames?: readonly ("start" | "end")[];
     put: (scenes: readonly S[], sceneId: string, prompts: PromptChanges) => S[] | null;
+    /** Told as each problem is dealt with, so a long run can be saved as it goes. */
+    onSettled?: (settled: Settled) => Promise<void>;
   },
 ): Promise<{ scenes: S[]; reviews: PoseReviews; fixes: PoseFix[] } | null> {
   if (!provider) return null;
   const read = await ensurePoseReviews(project, scenes, stored, provider, options);
   if (!read) return null;
+  const upTo = options.upTo ?? "none";
   let working = [...scenes];
   let reviews = read.reviews;
   const fixes: PoseFix[] = [];
   const caller = poseCaller(provider);
-  const until = Date.now() + (options.limitMs ?? Infinity);
+  const problems = (id: string) => (currentPoseReview(project, working, reviews, id).prompts?.conflicts ?? []).filter((conflict) =>
+    mayBePlain(conflict) && !conflict.kept && conflict.where !== "card" && (!options.frames || options.frames.includes(conflict.where)));
+  const wanted = working.filter(({ id }) => !options.only || options.only.has(id));
+  const total = wanted.reduce((n, { id }) => n + problems(id).length, 0);
+  let done = 0;
   for (let i = 0; i < working.length; i += 1) {
     const { id } = working[i]!;
     if (options.only && !options.only.has(id)) continue;
-    for (const conflict of currentPoseReview(project, working, reviews, id).prompts?.conflicts ?? []) {
-      if (!mayBePlain(conflict) || conflict.kept || (options.frames && conflict.where !== "card" && !options.frames.includes(conflict.where))) continue;
-      if (options.shouldStop?.() || Date.now() >= until) return { scenes: working, reviews, fixes };
-      options.onProgress?.({ phase: "Correcting impossible poses", done: i, total: working.length });
-      const found = await settlePrompt(caller, working[i]!, conflict);
-      const corrected = found && options.put(working, id, found.prompts);
-      if (!corrected) {
-        reviews = markTried(reviews, id, conflict);
-        continue;
+    for (const conflict of problems(id)) {
+      if (conflict.where === "card") continue;
+      if (options.shouldStop?.()) return { scenes: working, reviews, fixes };
+      const { where } = conflict;
+      const scene = working[i]!;
+      const field = where === "start" ? "startFramePrompt" : "endFramePrompt";
+      const before = scene.prompts[field];
+      const onStep = (detail: string) => options.onProgress?.({ phase: FIXING, done: Math.min(done, total), total, sceneNumber: i + 1, detail: stepOn(where, detail) });
+      const found = await promptPoseOptions(
+        caller, before, conflict.why, promptContext(scene, where), scene.frameVisibility?.[where] ?? [], { upTo, onStep },
+      );
+      let fix: PoseFix | undefined;
+      const offered: PoseSuggestion[] = [];
+      for (const option of found) {
+        if (!fix && mayMakeUnasked(option, upTo)) {
+          onStep(`Bringing the scene's other prompts into line: ${option.label}`);
+          // Half a correction would leave the clip or the edit asking for the pose just taken out.
+          const beside = await promptsFollowing(caller, before, option.after, promptsBeside(scene.prompts, where));
+          const corrected = beside && options.put(working, id, { [field]: option.after, ...beside });
+          if (corrected) {
+            fix = poseFixMade("auto", id, conflict, option.label, recordedPromptChanges(working, corrected));
+            reviews = reviewsAfterPromptFix(project, working, corrected, reviews, conflict);
+            working = corrected;
+            break;
+          }
+        }
+        offered.push({
+          label: option.label,
+          ...(option.story ? { story: option.story } : mayMakeUnasked(option, "none") ? { story: "needs a look at the scene's other prompts" } : {}),
+          changes: [{ sceneId: id, field, before, after: option.after }],
+        });
       }
-      fixes.push(poseFixMade("auto", id, conflict, found.label, recordedPromptChanges(working, corrected)));
-      reviews = reviewsAfterPromptFix(project, working, corrected, reviews, conflict);
-      working = corrected;
+      done += 1;
+      if (fix) fixes.push(fix);
+      else reviews = markTried(reviews, id, conflict, offered);
+      await options.onSettled?.({ reviews, ...(fix ? { fix } : {}) });
     }
   }
   return { scenes: working, reviews, fixes };

@@ -56,9 +56,11 @@ test("bulk prompt tools target frames, preview without saving, and apply checked
   await simplify.getByRole("button", { name: "Apply 1 selected prompt" }).click();
   await expect(tools.getByRole("status")).toContainText("Applied 1 simplified prompt");
   const saved = await (await request.get(base)).json() as ProjectRecord;
+  // The new words are checked as they are saved, so what they are warned of is not what it was.
   expect(saved.storyboard!.scenes[1]!.prompts).toEqual({
     ...scene.prompts,
     startFramePrompt: "The courier stands by the red door.",
+    promptWarnings: saved.storyboard!.scenes[1]!.prompts.promptWarnings,
   });
   expect(saved.storyboard!.scenes[0]).toEqual(original.storyboard!.scenes[0]);
   await page.reload();

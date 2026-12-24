@@ -104,6 +104,8 @@ import {
   visibilityFromPrompts,
 } from "@/lib/agents/frame-contract";
 import { encoderTokenFields, imagePromptWarnings } from "@/lib/agents/prompt-validation";
+import { promptsKey } from "@/lib/agents/prompt-notes";
+import type { ArtifactExecution } from "@/lib/schemas/provenance";
 import {
   gateVideoPrompt, essentialVideoSentences, isAdvisoryVideoWarning, nameUnattributedSpeakers, videoGateRetryDirective, type VideoGateContext,
 } from "@/lib/agents/video-prompt-gate";
@@ -450,8 +452,14 @@ export async function attachScenePrompts(
   project: Project,
   drafts: SceneDraft[],
   provider: PlanningProvider | null,
-  context: ScenePromptContext = {},
+  given: ScenePromptContext = {},
 ): Promise<Scene[]> {
+  // What was made of a scene's prompts is recorded as they are written, and which
+  // prompts it was said of only once they are final.
+  const made: ArtifactExecution[] = [];
+  const { onExecution } = given;
+  const context: ScenePromptContext = onExecution
+    ? { ...given, onExecution: (execution) => { made.push(execution); onExecution(execution); } } : given;
   const cast = context.cast ?? [];
   const plans = context.plans;
   const wantsImage = !context.passes || context.passes.includes("image");
@@ -484,6 +492,7 @@ export async function attachScenePrompts(
   const scenes: Scene[] = [];
   // The seam can only be matched by an agent that can see what it is matching.
   let previousEndFramePrompt: string | undefined;
+  let writtenSoFar = 0;
   for (const [index, originalDraft] of drafts.entries()) {
     const stored = context.existing?.[originalDraft.id];
     const knownNames = [...new Set([
@@ -520,7 +529,13 @@ export async function attachScenePrompts(
       const arriving = draft.frameVisibility.start.filter((name) => !inOpening.has(key(name)) && !inClosing.has(key(name)));
       draft.frameVisibility = { start: [...opening], end: [...closing, ...arriving] };
     }
-    context.onProgress?.({ phase: "Writing prompts", done: index + 1, total: drafts.length });
+    if (!context.only || context.only.has(originalDraft.id)) {
+      context.onProgress?.({
+        phase: "Writing prompts", done: writtenSoFar, total: context.only?.size ?? drafts.length, sceneNumber: index + 1,
+        detail: wantsImage && wantsVideo ? "Keyframe prompts, then the clip prompt" : wantsImage ? "Keyframe prompts" : "Clip prompt",
+      });
+      writtenSoFar += 1;
+    }
     // Only this scene's slice of the Director and Cinematographer plans travels
     // into the prompt. The full documents would crowd out the shot description.
     const slice = sceneCreativeSlice(plans, draft);
@@ -1155,6 +1170,10 @@ export async function attachScenePrompts(
         }),
       },
     });
+    for (const execution of made.splice(0)) {
+      const pass = (["image", "video"] as const).find((name) => execution.artifact.endsWith(`.${name}_prompt`));
+      if (pass) execution.written = promptsKey(pass, scenes.at(-1)!.prompts);
+    }
     previousEndFramePrompt = imagePart.endFramePrompt;
   }
   return scenes;

@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as rewritePrompts } from "@/app/api/projects/[projectId]/prompts/route";
+import { POST as rewriteScenePrompts } from "@/app/api/projects/[projectId]/scenes/[sceneId]/prompts/route";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
-import { mayBePlain, poseConflicts } from "@/lib/agents/pose-review";
+import { mayBePlain, poseConflicts, usableSuggestions } from "@/lib/agents/pose-review";
 import { settlePrompts } from "@/lib/agents/pose-settle";
-import type { PoseReviews } from "@/lib/schemas/pose-review";
+import { promptsKey } from "@/lib/agents/prompt-notes";
+import { latestExecution } from "@/lib/schemas/provenance";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
-import { resetAgentRuns } from "@/lib/services/agent-runs";
-import { actOnPose, runPhysicsCheck, undoPoseFix } from "@/lib/services/pose-service";
+import { getAgentRun, getAgentRunResult, resetAgentRuns, stopAgentRun } from "@/lib/services/agent-runs";
+import { actOnPose, physicsSummary, runPhysicsCheck, startPhysicsCheck, undoPoseFix } from "@/lib/services/pose-service";
 import {
   createProject, duplicateProject, generateStoryboard, getProjectRecord, regenerateScenesPrompts, updateProjectModels, updateSceneCard, updateScenePrompts,
 } from "@/lib/services/project-service";
@@ -132,30 +135,66 @@ describe("as StoryForge writes", () => {
     expect(open(after, 1).map((conflict) => conflict.where)).toEqual(expect.arrayContaining(["end"]));
   });
 
-  it("stops looking for corrections when the time is up, and does not look twice for one it could not find", async () => {
+  it("keeps a fix that needs agreement as a suggestion, and does not look for it twice", async () => {
     const { project, storyboard } = await withKiss();
     const scenes = storyboard!.scenes;
     const put = (all: readonly (typeof scenes)[number][]) => [...all];
-    const end = (reviews: PoseReviews) => reviews[scenes[1]!.id]!.prompts!.conflicts.find((c) => c.where === "end")!;
     const model = useModel({ to: FREED });
-    const late = await settlePrompts(project, scenes, undefined, model.provider, { put, limitMs: 0 });
-    expect(model.count("pose_prompt_fix")).toBe(0);
-    expect(mayBePlain(end(late!.reviews))).toBe(true);
-
-    const tried = await settlePrompts(project, scenes, late!.reviews, model.provider, { put });
-    expect(mayBePlain(end(tried!.reviews))).toBe(false);
+    const tried = await settlePrompts(project, scenes, undefined, model.provider, { put });
+    const found = tried!.reviews[scenes[1]!.id]!.prompts!.conflicts.find((c) => c.where === "end")!;
+    expect(mayBePlain(found)).toBe(false);
+    expect(usableSuggestions(scenes, found)).toMatchObject([{ label: "Settled", story: "unties, opens or moves something" }]);
     const asked = model.count("pose_prompt_fix");
-    expect(asked).toBeGreaterThan(0);
     await settlePrompts(project, scenes, tried!.reviews, model.provider, { put });
     expect(model.count("pose_prompt_fix")).toBe(asked);
+    // One given up on before suggestions were kept is worth another look.
+    expect(mayBePlain({ ...found, options: undefined })).toBe(true);
   });
 
+  it("stops when asked, between one problem and the next", async () => {
+    const { project, storyboard } = await withKiss();
+    const model = useModel();
+    const stopped = await settlePrompts(project, storyboard!.scenes, undefined, model.provider, { put: (all) => [...all], shouldStop: () => true });
+    expect(stopped?.fixes ?? []).toEqual([]);
+    expect(model.count("pose_prompt_fix")).toBe(0);
+  });
+
+  it("can be stopped once the prompts are saved, which keeps them and leaves the rest to settle", async () => {
+    const record = await withKiss();
+    const { id } = record.project;
+    let early: boolean | undefined;
+    const model = useModel({}, {
+      image_prompt: () => { early = stopAgentRun(id); return { startFramePrompt: at(record, 1).prompts.startFramePrompt, endFramePrompt: `Medium shot, eye level. ${BAD}`, imageNegativePrompt: "watermark" }; },
+      pose_prompts: (payload) => {
+        stopAgentRun(id);
+        return { conflicts: (payload!.frames as Frame[]).filter((frame) => frame.prompt.includes(BAD)).map((frame) => ({ number: frame.number, kind: "impossible", statements: [BAD], why: "Their mouths are far apart." })) };
+      },
+    });
+    const after = await regenerateScenesPrompts(id, [at(record, 1).id], { passes: ["image"] });
+    expect(early).toBe(false);
+    expect(at(after, 1).prompts.endFramePrompt).toContain(BAD);
+    expect(model.count("pose_prompt_fix")).toBe(0);
+  });
+
+  it("makes a fix that unties somebody without asking where the project says to, but not one that changes what happens", async () => {
+    const image = (record: ProjectRecord) => ({ image_prompt: () => ({ startFramePrompt: at(record, 1).prompts.startFramePrompt, endFramePrompt: `Medium shot, eye level. ${BAD}`, imageNegativePrompt: "watermark" }) });
+    const first = await withKiss({ physicalFixes: "all" });
+    useModel({ to: FREED }, image(first));
+    const after = await regenerateScenesPrompts(first.project.id, [at(first, 1).id], { passes: ["image"] });
+    expect(at(after, 1).prompts.endFramePrompt).toContain(FREED);
+    const second = await withKiss({ physicalFixes: "all" });
+    useModel({ to: FREED }, { ...image(second), pose_story: () => ({ ...KEPT, held: true, outcome: true }) });
+    const kept = await regenerateScenesPrompts(second.project.id, [at(second, 1).id], { passes: ["image"] });
+    expect(at(kept, 1).prompts.endFramePrompt).toContain(BAD);
+  });
   it("leaves a frame it did not write alone, and every frame when only the clip was written", async () => {
     const record = await withKiss();
     const { id } = record.project;
     const scene = at(record, 1).id;
     const model = useModel({}, { image_prompt: () => ({ startFramePrompt: "Wide shot. Carl walks up.", endFramePrompt: "Wide shot. Carl waves.", imageNegativePrompt: "watermark" }) });
     const start = await regenerateScenesPrompts(id, [scene], { passes: ["image"], frames: ["start"] });
+    // What was said of the pair is still said of it with the kept frame back in place.
+    expect(latestExecution(start.executions, `${scene}.image_prompt`)!.written).toBe(promptsKey("image", at(start, 1).prompts));
     expect(at(start, 1).prompts.endFramePrompt).toBe(at(record, 1).prompts.endFramePrompt);
     expect(open(start, 1).map((conflict) => conflict.where)).toContain("end");
     const before = model.calls.filter((call) => call.agent.startsWith("pose_")).length;
@@ -192,6 +231,79 @@ describe("by hand", () => {
     expect(at(result.record, 1).actionDescription).toBe(GOOD);
     expect(at(result.record, 1).prompts.endFramePrompt).toContain(GOOD);
     expect(at(result.record, 2).prompts.startFramePrompt).toBe(at(result.record, 1).prompts.endFramePrompt);
+  });
+
+  it("runs without anybody waiting, saves each fix as it is made, and says at the end what it did", async () => {
+    const record = await withKiss();
+    const { id } = record.project;
+    // The card's fix leaves the closing prompt as it was, so that one is a second problem.
+    const model = useModel({}, {
+      pose_follow: (payload) => ({
+        edits: Object.entries(payload!.prompts as Record<string, string>).filter(([field, text]) => field !== "endFramePrompt" && text.includes(BAD)).map(([field]) => ({ field, find: BAD, replace: GOOD })),
+      }),
+    });
+    const seen: { phase?: string; scene?: number; saved?: number; fixes: number }[] = [];
+    vi.mocked(getPlanningProvider).mockReturnValue({
+      ...model.provider,
+      generateJson: async (...args: Parameters<typeof model.provider.generateJson>) => {
+        const progress = getAgentRun(id)?.progress;
+        if (progress) seen.push({ phase: progress.phase, scene: progress.sceneNumber, saved: progress.saved, fixes: (await getProjectRecord(id)).poseFixes?.length ?? 0 });
+        return model.provider.generateJson(...args);
+      },
+    } as typeof model.provider);
+    await runPhysicsCheck(id, {});
+    seen.length = 0;
+    await startPhysicsCheck(id, { fix: true });
+    expect(getAgentRun(id)).toMatchObject({ agentName: "Fixing physics", canStop: true });
+    await expect(startPhysicsCheck(id, {})).rejects.toThrow();
+    await vi.waitFor(() => expect(getAgentRunResult(id)).not.toBeNull());
+    expect(seen[0]).toMatchObject({ phase: "Fixing scene cards", scene: 2, fixes: 0 });
+    // The card was already saved when the prompt left behind by it was being fixed.
+    expect(seen.at(-1)).toMatchObject({ phase: "Fixing poses", scene: 2, saved: 1, fixes: 1 });
+    expect(getAgentRun(id)).toBeNull();
+    expect(getAgentRunResult(id)!.message).toBe("Fixed 2 poses. Nothing is left to settle.");
+  });
+
+  it("uses every suggestion it was told to, in cards and prompts", async () => {
+    const record = await withKiss();
+    const { id } = record.project;
+    useModel({ to: FREED });
+    await runPhysicsCheck(id, {});
+    const tried = await runPhysicsCheck(id, { fix: true });
+    expect(tried).toMatchObject({ fixed: 0, offered: tried.open });
+    expect(tried.record.storyboard).toEqual(record.storyboard);
+    // As the page asks: only the scenes with a suggestion, whose prompts change along with their card.
+    const accepted = await runPhysicsCheck(id, { accept: true, sceneIds: [at(record, 1).id] });
+    expect(accepted).toMatchObject({ open: 0, missed: [], behind: [] });
+    expect(at(accepted.record, 1).actionDescription).toBe(FREED);
+    expect(at(accepted.record, 1).prompts.endFramePrompt).toContain(FREED);
+    expect(accepted.record.poseFixes!.every((fix) => fix.by === "user")).toBe(true);
+  });
+
+  it("says whose prompts could not follow a suggestion used on the card", async () => {
+    const record = await withKiss();
+    const { id } = record.project;
+    const lost = { pose_follow: () => "no" };
+    useModel({ to: FREED }, lost);
+    await runPhysicsCheck(id, {});
+    await runPhysicsCheck(id, { fix: true });
+    const used = await runPhysicsCheck(id, { accept: true, sceneIds: [at(record, 1).id] });
+    expect(at(used.record, 1).actionDescription).toBe(FREED);
+    expect(used.behind).toEqual([2]);
+    expect(physicsSummary(used)).toContain("The prompts of scene 2 could not follow the changed card");
+  });
+
+  it("lets nothing else rewrite the prompts while it runs, which would undo what it saves", async () => {
+    const record = await withKiss();
+    const { id } = record.project;
+    useModel();
+    await runPhysicsCheck(id, {});
+    await startPhysicsCheck(id, { fix: true });
+    const all = await rewritePrompts(new Request("http://x", { method: "POST" }), { params: Promise.resolve({ projectId: id }) });
+    const one = await rewriteScenePrompts(new Request("http://x", { method: "POST" }), { params: Promise.resolve({ projectId: id, sceneId: at(record, 1).id }) });
+    expect([all.ok, one.ok]).toEqual([false, false]);
+    expect(getAgentRun(id)).toMatchObject({ agentName: "Fixing physics" });
+    await vi.waitFor(() => expect(getAgentRunResult(id)).not.toBeNull());
   });
 
   it("suggests without changing, applies the choice to card and prompts, and puts it all back", async () => {
