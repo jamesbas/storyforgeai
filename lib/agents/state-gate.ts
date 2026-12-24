@@ -102,7 +102,8 @@ function holdersOf(object: ObjectState, objects: readonly ObjectState[]): string
     .filter((name) => words(name).length > 0 && words(name).every((word) => where.has(word)));
 }
 
-const PLACED_IN_HAND = /\b(?:in|inside|clutched in|gripped in)\s+(?:\S+\s+)?(?:(left|right|both)\s+)?(?:hands?|fists?|palms?)\b/i;
+/** The word before the side is whose hand it is, and never the side itself: "in left hand" is the left one. */
+const PLACED_IN_HAND = /\b(?:in|inside|clutched in|gripped in)\s+(?:(?!left\b|right\b|both\b)\S+\s+)?(?:(left|right|both)\s+)?(?:hands?|fists?|palms?)\b/i;
 
 /** Which of a person's hands something is said to be in. */
 function handOf(object: ObjectState): "left" | "right" | "both" | "either" | undefined {
@@ -115,6 +116,16 @@ const LOW = /\b(?:chest|breast|back|hip|trouser|side|front)?\s*pockets?\b|\b(?:c
 const HIGH = /\b(?:above|overhead|over (?:his|her|their|the) head)\b/i;
 /** Bodies whose raised arms are plainly above their own chest, belt and the floor. */
 const UPRIGHT = new Set<PersonState["posture"]>(["standing", "leaning", "moving"]);
+
+/** Off the ground, or below it, so that somebody's chest need not be at chest height. */
+const OTHER_LEVEL = /\b(?:platform|stage|ladder|stairs?|steps?|stairway|balcony|ledge|roof|crates?|box|table|wall|tree|branch|horse\w*|shoulders|scaffold\w*|upstairs|raised|higher|up on|loft|bunk|truck|pit|hole|trench|below)\b/i;
+/** Whether what is reached for is on somebody else whose height nobody has said is the same. */
+function onAnotherLevel(person: PersonState, target: string, holder: string, people: readonly PersonState[]): boolean {
+  const said = target.toLocaleLowerCase();
+  const other = people.find((candidate) => !samePerson(candidate.name, person.name) &&
+    (samePerson(candidate.name, holder) || said.includes(candidate.name.trim().toLocaleLowerCase())));
+  return other !== undefined && (OTHER_LEVEL.test(other.place) || other.posture === "hanging");
+}
 
 type Hand = { side: "left" | "right"; hand: HandState };
 const handsOf = (person: PersonState): Hand[] => [
@@ -153,7 +164,7 @@ function handIssues(frame: FrameState, moment: string, lines: (name: string) => 
           !issues.some((issue) => issue.code === "reach_mismatch")) {
         const target = find(frame.objects, hand.target, sameThing);
         const where = `${hand.target} ${target?.where ?? ""}`;
-        if (LOW.test(where) && !HIGH.test(where)) {
+        if (LOW.test(where) && !HIGH.test(where) && !onAnotherLevel(person, where, target?.holder ?? "", frame.people)) {
           issues.push({
             code: "reach_mismatch", subject: person.name,
             explanation:

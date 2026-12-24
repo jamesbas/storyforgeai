@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { changedSentences, PhysicsPanel } from "@/components/storyboard/physics-panel";
 import { PhysicsTools } from "@/components/storyboard/physics-tools";
-import { cardPoseKey, promptPoseKey } from "@/lib/agents/pose-review";
+import { actionPoseKey, cardPoseKey, promptPoseKey } from "@/lib/agents/pose-review";
 import type { PoseFix, PoseReviews } from "@/lib/schemas/pose-review";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 
@@ -15,6 +15,7 @@ const scenes = [scene(1), scene(2)];
 const reviewed = (index: number, why?: string, sure = true) => ({
   card: { key: cardPoseKey(project, scenes, index), conflicts: why ? [{ code: "pose_impossible" as const, where: "card" as const, statements: [], why, sure }] : [] },
   prompts: { key: promptPoseKey(scenes[index]!)!, conflicts: [] },
+  action: { key: actionPoseKey(project, scenes[index]!)!, conflicts: [] },
 });
 const WHY = "Carl stands and Nina sits.";
 const fetchMock = vi.fn();

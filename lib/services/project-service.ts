@@ -931,11 +931,11 @@ export async function checkPosesWritten(
   } = {},
 ): Promise<ProjectRecord> {
   const { passes, run, ...rest } = options;
-  // A clip rewritten on its own leaves the keyframe prompts as somebody last had them.
-  if (!physicalChecksOn(record.project) || (passes && !passes.includes("image"))) return record;
+  if (!physicalChecksOn(record.project)) return record;
   const { checkWhatWasWritten } = await import("@/lib/services/pose-service");
   run?.allowStop();
-  return checkWhatWasWritten(record, { ...rest, shouldStop: run?.shouldStop });
+  // A clip rewritten on its own leaves the keyframe prompts as somebody last had them.
+  return checkWhatWasWritten(record, { ...rest, clipOnly: Boolean(passes && !passes.includes("image")), shouldStop: run?.shouldStop });
 }
 
 /**

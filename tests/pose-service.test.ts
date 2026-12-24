@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as rewritePrompts } from "@/app/api/projects/[projectId]/prompts/route";
 import { POST as rewriteScenePrompts } from "@/app/api/projects/[projectId]/scenes/[sceneId]/prompts/route";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
-import { mayBePlain, poseConflicts, usableSuggestions } from "@/lib/agents/pose-review";
+import { mayBePlain, poseConflicts, uncheckedScenes, usableSuggestions } from "@/lib/agents/pose-review";
 import { settlePrompts } from "@/lib/agents/pose-settle";
 import { promptsKey } from "@/lib/agents/prompt-notes";
 import { latestExecution } from "@/lib/schemas/provenance";
@@ -47,6 +47,7 @@ function useModel(fix: { to?: string; kind?: string } = {}, more: Partial<Record
       }],
     }),
     pose_prompt_fix: () => ({ options: [{ label: "Settled", kind, edits: [edits(BAD)] }] }),
+    pose_action: () => ({ conflicts: [] }),
     pose_story: () => KEPT,
     pose_follow: (payload) => ({
       edits: Object.entries(payload!.prompts as Record<string, string>).filter(([, text]) => text.includes(BAD)).map(([field]) => ({ field, ...edits(BAD) })),
@@ -56,6 +57,14 @@ function useModel(fix: { to?: string; kind?: string } = {}, more: Partial<Record
   vi.mocked(getPlanningProvider).mockReturnValue(recorder.provider);
   return { ...recorder, count: (agent: AgentLabel) => recorder.calls.filter((call) => call.agent === agent).length };
 }
+
+/** The recorder's model, which now also writes a clip. */
+const useClip = ({ provider }: ReturnType<typeof useModel>, videoPromptSegment: string) =>
+  vi.mocked(getPlanningProvider).mockReturnValue({
+    ...provider,
+    generateJson: async (...args: Parameters<typeof provider.generateJson>) =>
+      args[0].startsWith("You are the Video Prompt Agent") ? args[2].parse({ videoPromptSegment, videoNegativePrompt: "blur" }) : provider.generateJson(...args),
+  } as typeof provider);
 
 /** Three scenes written without a model, so nothing has been checked. */
 async function board(settings: Record<string, unknown> = {}): Promise<ProjectRecord> {
@@ -187,6 +196,7 @@ describe("as StoryForge writes", () => {
     const kept = await regenerateScenesPrompts(second.project.id, [at(second, 1).id], { passes: ["image"] });
     expect(at(kept, 1).prompts.endFramePrompt).toContain(BAD);
   });
+
   it("leaves a frame it did not write alone, and every frame when only the clip was written", async () => {
     const record = await withKiss();
     const { id } = record.project;
@@ -197,10 +207,41 @@ describe("as StoryForge writes", () => {
     expect(latestExecution(start.executions, `${scene}.image_prompt`)!.written).toBe(promptsKey("image", at(start, 1).prompts));
     expect(at(start, 1).prompts.endFramePrompt).toBe(at(record, 1).prompts.endFramePrompt);
     expect(open(start, 1).map((conflict) => conflict.where)).toContain("end");
-    const before = model.calls.filter((call) => call.agent.startsWith("pose_")).length;
+    const agents = () => model.calls.map((call) => call.agent).filter((agent) => agent.startsWith("pose_"));
+    const before = agents().length;
+    useClip(model, "Carl walks up to her while the rain falls.");
     const clip = await regenerateScenesPrompts(id, [scene], { passes: ["video"] });
     expect(at(clip, 1).prompts.endFramePrompt).toBe(at(record, 1).prompts.endFramePrompt);
-    expect(model.calls.filter((call) => call.agent.startsWith("pose_"))).toHaveLength(before);
+    // How the scene plays is another matter now, and is the only thing read.
+    expect(agents().slice(before)).toEqual(["pose_action", "pose_action"]);
+  });
+
+  it("keeps a way to put a clip right, never makes it unasked, and uses it when told to", async () => {
+    const record = await withKiss({ physicalFixes: "all" });
+    const { id } = record.project;
+    const scene = at(record, 1).id;
+    const [late, first] = ["Carl kisses her. Then he walks up to her.", "Carl walks up to her and kisses her."];
+    await updateScenePrompts(id, scene, { videoPromptSegment: late });
+    const model = useModel({}, {
+      pose_cards: () => ({ conflicts: [] }), pose_prompts: () => ({ conflicts: [] }),
+      pose_action: (payload) => ({
+        conflicts: (payload!.scenes as { number: number; clip?: string }[]).filter(({ clip }) => clip?.includes(late))
+          .map(({ number }) => ({ number, in: "clip", kind: "order", statements: ["Carl kisses her", "Then he walks up to her"], why: "He is not there yet." })),
+      }),
+      pose_action_fix: () => ({ options: [{ label: "He walks up first", edits: [{ find: "Carl kisses her.", replace: first }, { find: "Then he walks up to her.", replace: "They stay there." }] }] }),
+    });
+    await runPhysicsCheck(id, { sceneIds: [scene] });
+    const tried = await runPhysicsCheck(id, { sceneIds: [scene], fix: true });
+    expect(tried).toMatchObject({ fixed: 0, open: 1, offered: 1 });
+    expect(at(tried.record, 1).prompts.videoPromptSegment).toBe(late);
+    const used = await runPhysicsCheck(id, { sceneIds: [scene], accept: true });
+    expect(used).toMatchObject({ fixed: 1, open: 0 });
+    expect(at(used.record, 1).prompts.videoPromptSegment).toBe(`${first} They stay there.`);
+    // Nothing leads on from a clip, so no other prompt was touched.
+    expect(model.count("pose_follow")).toBe(0);
+    const back = await undoPoseFix(id, used.record.poseFixes!.at(-1)!.id);
+    expect(at(back, 1).prompts.videoPromptSegment).toBe(late);
+    expect(open(back, 1)).toEqual([]);
   });
 
   it("asks nobody and changes nothing where the checks are off", async () => {
@@ -259,9 +300,20 @@ describe("by hand", () => {
     await vi.waitFor(() => expect(getAgentRunResult(id)).not.toBeNull());
     expect(seen[0]).toMatchObject({ phase: "Fixing scene cards", scene: 2, fixes: 0 });
     // The card was already saved when the prompt left behind by it was being fixed.
-    expect(seen.at(-1)).toMatchObject({ phase: "Fixing poses", scene: 2, saved: 1, fixes: 1 });
+    expect(seen.filter(({ phase }) => phase === "Fixing poses").at(-1)).toMatchObject({ scene: 2, saved: 1, fixes: 1 });
     expect(getAgentRun(id)).toBeNull();
     expect(getAgentRunResult(id)!.message).toBe("Fixed 2 poses. Nothing is left to settle.");
+  });
+
+  it("reads the next scene again when a corrected ending becomes its opening", async () => {
+    const record = await withKiss();
+    const { id } = record.project;
+    useModel();
+    const unread = ({ project, storyboard, poseReviews }: ProjectRecord) => [...uncheckedScenes(project, storyboard!.scenes, poseReviews)];
+    expect(unread((await runPhysicsCheck(id, {})).record)).toEqual([]);
+    const fixed = await runPhysicsCheck(id, { sceneIds: [at(record, 1).id], fix: true });
+    expect(at(fixed.record, 2).prompts.startFramePrompt).toBe(at(fixed.record, 1).prompts.endFramePrompt);
+    expect(unread(fixed.record)).toEqual([]);
   });
 
   it("uses every suggestion it was told to, in cards and prompts", async () => {
@@ -355,6 +407,45 @@ describe("by hand", () => {
     expect(open((await runPhysicsCheck(id, { sceneIds: [scene] })).record, 1).map((c) => c.where)).toEqual(["end"]);
     await updateSceneCard(id, scene, { actionDescription: `${BAD} The rain has stopped.` });
     expect(open((await runPhysicsCheck(id, { sceneIds: [scene] })).record, 1).map((c) => c.where)).toEqual(["card", "end"]);
+  });
+
+  it("settles, keeps and takes back one of two problems on a card without touching the other", async () => {
+    const record = await withKiss();
+    const { id } = record.project;
+    const scene = at(record, 1).id;
+    const LAMP = "The lamp hangs in mid-air with nothing holding it.";
+    await updateSceneCard(id, scene, { actionDescription: `${BAD} ${LAMP}` });
+    const two = (payload: Payload) => ({
+      conflicts: (payload!.cards as Card[]).flatMap(({ number, action }) => [
+        ...(action.includes(BAD) ? [{ number, kind: "impossible", statements: [BAD], why: "Their mouths are far apart." }] : []),
+        ...(action.includes(LAMP) ? [{ number, kind: "impossible", statements: [LAMP], why: "Nothing holds the lamp." }] : []),
+      ]),
+    });
+    const card = (from: ProjectRecord) => open(from, 1).filter((conflict) => conflict.where === "card").map((conflict) => conflict.why);
+    useModel({}, { pose_cards: two });
+    expect(card((await runPhysicsCheck(id, { sceneIds: [scene] })).record)).toEqual(["Their mouths are far apart.", "Nothing holds the lamp."]);
+
+    const kept = await actOnPose(id, scene, { action: "keep", where: "card", problem: "Nothing holds the lamp.", kept: true });
+    expect(card(kept.record!)).toEqual(["Their mouths are far apart."]);
+    expect(card((await runPhysicsCheck(id, { sceneIds: [scene] })).record)).toEqual(["Their mouths are far apart."]);
+    await actOnPose(id, scene, { action: "keep", where: "card", problem: "Nothing holds the lamp.", kept: false });
+
+    // The lamp is still there after the kiss is put right, and does not count against the fix.
+    const fixed = await runPhysicsCheck(id, { sceneIds: [scene], fix: true });
+    expect(at(fixed.record, 1).actionDescription).toBe(`${GOOD} ${LAMP}`);
+    expect(card(fixed.record)).toEqual(["Nothing holds the lamp."]);
+    const back = await undoPoseFix(id, fixed.record.poseFixes!.find((fix) => fix.where === "card")!.id);
+    expect(card(back)).toEqual(["Nothing holds the lamp."]);
+  });
+
+  it("brings the prompts along when only what we see of a card is changed", async () => {
+    const record = await withKiss();
+    const { id } = record.project;
+    const scene = at(record, 1);
+    const model = useModel();
+    const changes = [{ sceneId: scene.id, field: "visualDescription", before: scene.visualDescription, after: "The wall is ten steps behind her." }];
+    await actOnPose(id, scene.id, { action: "apply", where: "card", label: "Away from the wall", changes });
+    expect(model.calls.find((call) => call.agent === "pose_follow")!.payload).toMatchObject({ before: scene.visualDescription, after: "The wall is ten steps behind her." });
   });
 
   it("goes with a copy of the project", async () => {

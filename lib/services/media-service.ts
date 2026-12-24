@@ -41,7 +41,8 @@ import {
   withoutContradictions,
   withoutCharacterScopedTerms,
 } from "@/lib/agents/negative-prompt";
-import { depictsSexAct } from "@/lib/agents/prompt-gate";
+import { depictsSexAct, meansAnatomySeen } from "@/lib/agents/prompt-gate";
+import { isExplicitProject, isExplicitScene } from "@/lib/agents/explicitness";
 import { resolveReferenceImagePath, resolveVoiceSamplePath } from "@/lib/db/character-store";
 import { config } from "@/lib/config";
 import { qcAgent } from "@/lib/agents/qc-agent";
@@ -657,10 +658,13 @@ function exclusionsFor(args: {
   negative: string;
   prompt: string;
   headcount: number | null;
+  project: ProjectRecord["project"];
   scene: Scene;
   cast: readonly Character[];
 }): string {
-  const { negative, prompt, headcount, cast } = args;
+  const { negative, prompt, headcount, project, scene, cast } = args;
+  // As the prompt writer decides it: a word on the card is not enough by itself.
+  const act = (isExplicitProject(project) || isExplicitScene(scene)) && depictsSexAct(scene);
   return withNegatedTraits(
     withActGuards(
       withMultiSubjectGuards(
@@ -678,7 +682,8 @@ function exclusionsFor(args: {
         ),
         headcount,
       ),
-      depictsSexAct(args.scene),
+      act,
+      meansAnatomySeen(prompt),
     ),
     prompt,
   );
@@ -707,6 +712,7 @@ async function videoExclusions(
     negative: scene.prompts.videoNegativePrompt,
     prompt,
     headcount: statedHeadcount(framePrompt) ?? statedHeadcount(prompt),
+    project: record.project,
     scene,
     cast: await resolveProjectCast(record.project),
   });
@@ -735,6 +741,7 @@ async function keyframeManifest(
       negative: scene.prompts.imageNegativePrompt,
       prompt,
       headcount: statedHeadcount(prompt),
+      project: record.project,
       scene,
       cast,
     }),
@@ -751,8 +758,9 @@ async function keyframeManifest(
     look: record.project,
     validation: {
       frame: purpose === "start_frame" ? "start" : "end",
+      // With the recorded states, so the render warns of what Scene Check would.
       context: storedSceneImageContext(record.project, scene, cast, record.storyboard?.visualBible,
-        record.storyboard?.scenes, record.conceptContract),
+        record.storyboard?.scenes, record.conceptContract, undefined, record.sceneStates),
     },
     loras: resolveSceneLoras(record.project, scene.id, "image"),
   });

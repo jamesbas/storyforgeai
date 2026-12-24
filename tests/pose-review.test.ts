@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { applyEdits, cardPoseOptions, changesOnlyPose, editPrompt, promptPoseOptions, type FixableScene } from "@/lib/agents/pose-fix-agent";
-import { poseConflicts, posesToReview } from "@/lib/agents/pose-review";
+import {
+  actionPoseOptions, applyEdits, cardPoseOptions, changesOnlyPose, editPrompt, promptPoseOptions, promptsFollowing, type FixableScene,
+} from "@/lib/agents/pose-fix-agent";
+import { cardPoseKey, poseConflicts, posesToReview } from "@/lib/agents/pose-review";
 import { ensurePoseReviews, isQuoted, poseCaller } from "@/lib/agents/pose-review-agent";
 import { recordingProvider, type AgentLabel } from "@/tests/fixtures/concept-drift-bmw";
 
@@ -49,6 +51,71 @@ describe("reviewing poses", () => {
     // Two usable readings that differ, and a third that never came.
     const split = await review({ pose_cards: turns({ conflicts: [conflict(2)] }, none, "no", "no") });
     expect(posesToReview(project, board, split.result.reviews).cards).toEqual([1]);
+  });
+
+  const lift = { number: 2, kind: "impossible", statements: ["A crate floats at his shoulder", "nobody has hold of it"], why: "Nothing carries the crate." };
+  const twoFaults = [board[0]!, card("b", `${KISS} A crate floats at his shoulder and nobody has hold of it.`), board[2]!];
+  const found = (result: { reviews: Parameters<typeof poseConflicts>[2] }, scenes = twoFaults) =>
+    poseConflicts(project, scenes, result.reviews, "b").map(({ why, sure }) => [why, sure]);
+
+  it.each([
+    ["each reading finds a different one, and neither is agreed", [{ conflicts: [conflict(2)] }, { conflicts: [lift] }, none], 3,
+      [["Their mouths are far apart.", false], ["Nothing carries the crate.", false]]],
+    ["a third reading confirms one of the two", [{ conflicts: [conflict(2)] }, { conflicts: [lift] }, { conflicts: [lift] }], 3, [["Nothing carries the crate.", false]]],
+    ["both readings find both", [{ conflicts: [conflict(2), lift] }], 2, [["Their mouths are far apart.", true], ["Nothing carries the crate.", true]]],
+  ])("agrees on a problem, not on a card: %s", async (_name, answers, readings, expected) => {
+    const { result, count } = await review({ pose_cards: turns(...answers) }, twoFaults);
+    expect(count("pose_cards")).toBe(readings);
+    expect(found(result)).toEqual(expected);
+  });
+
+  it("does not call a card clean on claims that quote nothing in it", async () => {
+    const invented = { ...conflict(2), statements: ["Carl floats", "Nina is made of glass"] };
+    const { result } = await review({ pose_cards: () => ({ conflicts: [invented] }) });
+    expect(poseConflicts(project, board, result.reviews, "b")).toEqual([]);
+    expect(posesToReview(project, board, result.reviews).cards).toEqual([1]);
+  });
+
+  it("takes no claim about a card that rests wholly on another, or reaches back past a cut", async () => {
+    const claim = (statements: string[]) => ({ pose_cards: () => ({ conflicts: [{ ...conflict(2), statements }] }) });
+    const tied = "sits roped to the foot of the pole";
+    expect(found((await review(claim([tied, "cannot rise"]))).result, board)).toEqual([]);
+    expect(found((await review(claim([tied, "Nina kisses him on the mouth"]))).result, board)).toHaveLength(1);
+    const cut = [board[0]!, { ...board[1]!, transitionIn: "Hard cut" }, board[2]!];
+    expect(found((await review(claim([tied, "Nina kisses him on the mouth"]), cut)).result, cut)).toEqual([]);
+  });
+
+  it("reads what a card says we see beside what happens in it, and again when that or who is in it changes", async () => {
+    const wall = card("b", "Carl stands behind Nina and ties her apron.", { visualDescription: "Nina's back is flat to the wall.", transitionIn: "Hard cut" });
+    const { result, calls } = await review({
+      pose_cards: () => ({ conflicts: [{ number: 1, kind: "impossible", statements: ["Nina's back is flat to the wall", "Carl stands behind Nina"], why: "No room." }] }),
+    }, [wall]);
+    expect(calls[0]!.payload!.cards).toMatchObject([{ visual: "Nina's back is flat to the wall." }]);
+    expect(poseConflicts(project, [wall], result.reviews, "b")).toHaveLength(1);
+    for (const changed of [{ visualDescription: "Nina is out in the yard." }, { frameVisibility: { start: ["Nina"], end: ["Nina"] } }]) {
+      expect(posesToReview(project, [{ ...wall, ...changed }], result.reviews).cards).toEqual([0]);
+    }
+  });
+
+  it("keeps a review made before 3.67, which had less of the card in its key, until the card changes", () => {
+    const one = card("b", KISS, { visualDescription: "A yard." });
+    // As it was keyed then: title, beat and action alone.
+    const old = "1s-tsv5z5";
+    expect(cardPoseKey(project, [one], 0)).not.toBe(old);
+    const reviews = { b: { card: { key: old, conflicts: [] } } };
+    expect(posesToReview(project, [one], reviews).cards).toEqual([]);
+    expect(posesToReview(project, [{ ...one, actionDescription: "Carl waves." }], reviews).cards).toEqual([0]);
+  });
+
+  it("answers for its own opening after a cut, even where the last scene ends on the same words", async () => {
+    const shared = `Wide shot. ${KISS}`;
+    const scenes = [
+      { ...board[0]!, prompts: { startFramePrompt: "Nina sits.", endFramePrompt: shared } },
+      { ...board[1]!, transitionIn: "Hard cut", prompts: { startFramePrompt: shared, endFramePrompt: "Carl waves." } },
+    ];
+    const model = recordingProvider({ pose_cards: () => none, pose_prompts: (payload) => ({ conflicts: (payload!.frames as { number: number; prompt: string }[]).filter((f) => f.prompt === shared).map((f) => conflict(f.number)) }) });
+    const result = await ensurePoseReviews(project, scenes as never, {}, model.provider, { only: new Set(["b"]) });
+    expect(poseConflicts(project, scenes as never, result!.reviews, "b")).toMatchObject([{ where: "start" }]);
   });
 
   it("holds a claim to words that are there", () => {
@@ -106,6 +173,66 @@ describe("reviewing poses", () => {
     });
 });
 
+describe("reading a scene as it plays", () => {
+  const CLIP = "Nina kisses him on the mouth. Then Carl walks up to her.";
+  const played = (prompts: Record<string, string> = {}, extra: Partial<FixableScene> = {}) => ({
+    ...card("b", "Carl walks up to Nina and she kisses him.", { transitionIn: "Hard cut", ...extra }),
+    prompts: { startFramePrompt: "Nina sits. Carl is at the gate.", endFramePrompt: "Nina kisses Carl.", videoPromptSegment: CLIP, ...prompts },
+  });
+  const late = (over = {}) => ({ conflicts: [{ number: 1, in: "clip", kind: "order", statements: ["Nina kisses him on the mouth", "Then Carl walks up to her"], why: "He is not there yet.", ...over }] });
+  const read = async (scene: ReturnType<typeof played>, answer: unknown = late(), settings = project) => {
+    const model = recordingProvider({ pose_cards: () => none, pose_prompts: () => none, pose_action: () => answer });
+    const result = await ensurePoseReviews(settings, [scene], {}, model.provider);
+    return { reviews: result!.reviews, sent: model.calls.find((call) => call.agent === "pose_action")?.payload?.scenes as Record<string, string>[] | undefined };
+  };
+
+  it("sends the card with everything the scene renders from, and says which text has to change", async () => {
+    const { reviews, sent } = await read(played({ endFrameEditPrompt: "Edit the supplied reference frame. Carl is beside her." }));
+    expect(sent).toEqual([{
+      number: 1, card: "Carl walks up to Nina and she kisses him.", opening: "Nina sits. Carl is at the gate.", closing: "Nina kisses Carl.",
+      edit: "Edit the supplied reference frame. Carl is beside her.", clip: CLIP,
+    }]);
+    expect(poseConflicts(project, [played({ endFrameEditPrompt: "Edit the supplied reference frame. Carl is beside her." })], reviews, "b"))
+      .toMatchObject([{ code: "action_order", where: "clip", sure: true }]);
+  });
+
+  it("puts a finding on the text whose words it quotes, whatever the answer called it", async () => {
+    const { reviews } = await read(played(), late({ in: "edit", kind: "who" }));
+    expect(poseConflicts(project, [played()], reviews, "b")).toMatchObject([{ code: "action_who", where: "clip" }]);
+  });
+
+  it("is read again on its own when only the clip changes", async () => {
+    const { reviews } = await read(played());
+    const next = played({ videoPromptSegment: "Carl walks up. Nina kisses him." });
+    expect(posesToReview(project, [next], reviews)).toEqual({ cards: [], prompts: [], actions: [0] });
+  });
+
+  it.each([
+    ["a clip nobody renders", played({ videoPromptFamily: "deferred" }), project, false],
+    ["a project that renders no clips", played(), { ...project, generationMode: "keyframes_only" as const }, false],
+    ["one person in two stills and nothing between them", played({ videoPromptSegment: "" }, { frameVisibility: { start: ["Nina"], end: ["Nina"] } }), project, undefined],
+  ])("leaves out %s", async (_name, scene, settings, clip) => {
+    const { sent } = await read(scene as never, none, settings as never);
+    expect(clip === undefined ? sent : sent && "clip" in sent[0]!).toBe(clip);
+  });
+
+  it("offers a way that passes the same reading and keeps every spoken line", async () => {
+    const spoken = played({ videoPromptSegment: `${CLIP} Carl says, "Hold still."` });
+    const option = (label: string, ...edits: [string, string][]) => ({ label, edits: edits.map(([find, replace]) => ({ find, replace })) });
+    const model = recordingProvider({
+      pose_action_fix: () => ({ options: [
+        option("He is quiet", ['Carl says, "Hold still."', "Carl says nothing."]),
+        option("Still late", ["Nina kisses him on the mouth.", "Nina kisses him on the mouth quickly."]),
+        option("He walks up first", ["Nina kisses him on the mouth.", "Carl walks up to her."], ["Then Carl walks up to her.", "Then Nina kisses him."]),
+      ] }),
+      pose_action: (payload) => /quickly/.test(JSON.stringify(payload)) ? late({ statements: ["Nina kisses him on the mouth quickly", "Then Carl walks up to her"] }) : none,
+    });
+    const options = await actionPoseOptions(poseCaller(model.provider), project, spoken, "clip", "He is not there yet.");
+    expect(options).toEqual([{ label: "He walks up first", after: 'Carl walks up to her. Then Nina kisses him. Carl says, "Hold still."' }]);
+    expect(model.calls[0]!.payload).toMatchObject({ wrong: "clip", scene: { clip: spoken.prompts.videoPromptSegment } });
+  });
+});
+
 describe("correcting poses", () => {
   it.each([
     ["he kneels", "pose", "Carl stands beside her.", "Carl kneels beside her, his face level with hers.", true],
@@ -121,6 +248,9 @@ describe("correcting poses", () => {
     ["a coat is opened", "pose", "Carl listens to her heart.", "Carl unzips her coat and listens to her heart.", false],
     ["the act is called off", "pose", "Nina kisses Carl.", "Nina leans up and stops short of Carl.", false],
     ["the model says it is more than a pose", "opened", "Carl stands.", "Carl kneels.", false],
+    ["a waistband is lowered", "pose", "Her jeans are on.", "Her jeans are on, the waistband lowered to her hips.", false],
+    ["her top is lifted", "pose", "Nina wears a top.", "Nina lifts her top to her ribs.", false],
+    ["he lowers himself onto a blanket", "pose", "Carl stands by the blanket.", "Carl lowers himself onto the blanket.", true],
     ["somebody is gone", "pose", "Carl stands beside Nina.", "Nina sits alone.", false],
   ])("may be made without asking only where a pose changes: %s", (_name, kind, before, after, obvious) => {
     expect(changesOnlyPose(kind as never, before, after, ["Carl", "Nina"])).toBe(obvious);
@@ -152,6 +282,33 @@ describe("correcting poses", () => {
     const options = await cardPoseOptions(poseCaller(model.provider), project, board, 1, "Too far apart.");
     expect(options).toMatchObject([{ label: "He kneels", consent: "none", changes: [{ index: 1, field: "actionDescription", after: "Carl kneels beside her. Nina kisses him on the mouth." }] }]);
     expect(model.calls.filter((call) => call.agent === "pose_card_fix")[1]!.payload!.failed).toMatchObject([{ label: "He leans" }]);
+  });
+
+  it("does not hold a way out of one problem to another already on record", async () => {
+    const other = { code: "pose_impossible" as const, where: "card" as const, statements: ["Nina kisses him on the mouth", "a flag hangs straight out"], why: "There is no wind." };
+    const scenes = [board[0]!, card("b", `${KISS} In still air a flag hangs straight out.`), board[2]!];
+    const model = recordingProvider({
+      pose_card_fix: () => ({ options: [option("He kneels", "Carl kneels beside her.")] }), pose_story: () => KEPT,
+      pose_cards: () => ({ conflicts: [{ number: 2, kind: "impossible", statements: other.statements, why: other.why }] }),
+    });
+    const search = (known: typeof other[]) => cardPoseOptions(poseCaller(model.provider), project, scenes, 1, "Too far apart.", { upTo: "none", known });
+    expect(await search([])).toHaveLength(0);
+    expect(await search([other])).toHaveLength(1);
+  });
+
+  it("does not believe that nothing has to follow while the closing picture still says the old pose", async () => {
+    const [before, after] = ["Carl stands upright beside her. Nina waves.", "Carl kneels low beside her. Nina waves."];
+    const follow = async (prompts: Record<string, string>, ...answers: unknown[]) => {
+      const model = recordingProvider({ pose_follow: turns(...answers) });
+      return { out: await promptsFollowing(poseCaller(model.provider), before, after, prompts), calls: model.calls.length };
+    };
+    const nothing = { edits: [] };
+    expect(await follow({ endFramePrompt: before }, nothing)).toEqual({ out: null, calls: 2 });
+    expect((await follow({ endFramePrompt: before }, nothing, { edits: [{ field: "endFramePrompt", find: "Carl stands upright beside her.", replace: "Carl kneels low beside her." }] })).out)
+      .toEqual({ endFramePrompt: after });
+    // An opening may still show it, and so may a clip that begins there, once that has been asked twice.
+    expect(await follow({ startFramePrompt: before }, nothing)).toEqual({ out: {}, calls: 1 });
+    expect(await follow({ videoPromptSegment: before }, nothing)).toEqual({ out: {}, calls: 2 });
   });
 
   it("never changes an earlier card", async () => {

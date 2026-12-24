@@ -13,7 +13,7 @@ import type { Project } from "@/lib/schemas/project";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { sceneRequirements } from "@/lib/agents/requirement-binding";
-import { currentPoseReview, needsSettling, poseConflicts } from "@/lib/agents/pose-review";
+import { currentPoseReview, needsSettling, PLACE_FIELDS, poseConflicts, uncheckedScenes } from "@/lib/agents/pose-review";
 import type { PoseReviews } from "@/lib/schemas/pose-review";
 import {
   physicalChecksOn, sceneStateTimeline, stateFacts, stateWords, type ResolvedState, type StateWords,
@@ -245,8 +245,11 @@ function keyframeIdentity(sources: SceneCheckSources): { start?: string; end?: s
 export function physicalCoverage(sources: SceneCheckSources, input: SceneCheckInput): SceneCheck["physical"] {
   if (!physicalChecksOn(sources.project)) return undefined;
   const { project, scenes, scene, poses } = sources;
-  const read = currentPoseReview(project, scenes, poses, scene.id);
-  if (input.depth !== "keyframes" && (read.card || read.prompts)) return "included";
+  if (input.depth !== "keyframes") {
+    const read = currentPoseReview(project, scenes, poses, scene.id);
+    const unread = uncheckedScenes(project, scenes, poses).has(scenes.findIndex((candidate) => candidate.id === scene.id));
+    if (read.card || read.prompts || read.action) return unread ? "partly" : "included";
+  }
   const physical = physicalStateOf(sources);
   if (!physical) return "unread";
   // The rules read everything recorded, also of people the card leaves out of the
@@ -441,7 +444,7 @@ function poseFindings({ project, scenes, scene, poses }: SceneCheckSources, inhe
   return poseConflicts(project, scenes, poses, scene.id)
     .filter((conflict) => conflict.where !== "start" || !inheritsOpening)
     .map((conflict, i) => {
-      const field = conflict.where === "card" ? "card" as const : conflict.where === "start" ? "startFramePrompt" as const : "endFramePrompt" as const;
+      const field = conflict.where === "card" ? "card" as const : PLACE_FIELDS[conflict.where];
       return {
         id: `rule:${field}:${conflict.code}:${i}`,
         code: conflict.code,

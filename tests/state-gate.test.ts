@@ -103,6 +103,15 @@ describe("hand_conflict", () => {
   });
 });
 
+describe("which hand something is in", () => {
+  const holding = (where: string) => frame(
+    [person("Ana", { leftHand: hand({ does: "bound" }), rightHand: hand({ does: "free" }) })], [object("brass key", "Ana", where)]);
+  it.each([["in left hand", true], ["in Ana's left hand", true], ["in her left hand", true], ["in right hand", false], ["in one hand", false]])(
+    "reads %j the same whoever's hand it is said to be", (where, tied) => {
+      expect(codes(resolved(holding(where), frame()))).toEqual(tied ? ["hand_conflict"] : []);
+    });
+});
+
 describe("reach_mismatch", () => {
   const reaching = (target: string, over = {}) => person("Ana", {
     posture: "standing", rightHand: hand({ does: "reaches", target, height: "above_head" }), ...over,
@@ -112,6 +121,12 @@ describe("reach_mismatch", () => {
     expect(codes(resolved(frame([reaching("brass key")], [object("brass key", "Ana", "in her chest pocket")]), frame())))
       .toEqual(["reach_mismatch"]);
     expect(codes(resolved(frame([reaching("her belt")]), frame()))).toEqual(["reach_mismatch"]);
+  });
+
+  it("is not raised for somebody else's pocket where they stand higher, and still is where they do not", () => {
+    const pocket = (place: string) => codes(resolved(frame([reaching("Bo's chest pocket"), person("Bo", { place })]), frame()));
+    expect(pocket("on the platform above her")).toEqual([]);
+    expect(pocket("in front of her")).toEqual(["reach_mismatch"]);
   });
 
   it("is not raised for a high shelf, a lowered hand, or a body that is not upright", () => {

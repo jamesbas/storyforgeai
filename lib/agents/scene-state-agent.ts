@@ -36,7 +36,8 @@ export const STATE_BATCH_SCENES = 6;
 /** The wording that passed its trial. A change to it needs the trial run again. */
 export const SCENE_STATE_SYSTEM = [
   "You are the Scene State Reader for a film storyboarding system. The user message holds consecutive",
-  "scene cards in order (cards: number, title, beat, action, visible) and, when there is one, the state",
+  "scene cards in order (cards: number, title, beat, visual, action, visible; visual is what is seen,",
+  "action what happens, and both are true of the same card) and, when there is one, the state",
   "the scene before them ended in (previousEnd). For each card, record where every person's body and",
   "every important object is at the first instant (start) and at the last instant (end), so later",
   "steps can notice when something changes without a reason. You record what the card says. You never",
@@ -60,7 +61,8 @@ export const SCENE_STATE_SYSTEM = [
   "Rules:",
   "- The start of a card is the end of the one before it, unless the card says otherwise.",
   "- Something not mentioned again stays as it was. Use unstated for what no card has told you.",
-  "- When a card says 'one hand' without saying which, use the right hand.",
+  "- When a card says 'one hand' without saying which, use the right hand, or the left when the right",
+  "  already has something to do.",
   "- Give a hand's height from what the card says about the arm, not from what it reaches for.",
   "- A person who has not come in yet is not in start.",
   "Return only valid JSON.",
@@ -68,7 +70,7 @@ export const SCENE_STATE_SYSTEM = [
 
 /** What this answer says of one card, holding each change to words the card really has. */
 function stateFrom(entry: SceneStateAnswer["scenes"][number], scene: ReadableScene): SceneState {
-  const card = [scene.title, scene.storyBeat, scene.actionDescription].join("\n");
+  const card = [scene.title, scene.storyBeat, scene.visualDescription, scene.actionDescription].join("\n");
   return {
     card: cardFingerprint(scene),
     start: entry.start,
@@ -140,6 +142,7 @@ export async function ensureSceneStates(
         number: batch.from + i + 1,
         title: scene.title,
         beat: scene.storyBeat,
+        visual: scene.visualDescription,
         action: scene.actionDescription,
         visible: scene.frameVisibility ?? null,
         transitionIn: scene.transitionIn,

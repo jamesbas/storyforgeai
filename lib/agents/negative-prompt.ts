@@ -218,17 +218,21 @@ export function withMultiSubjectGuards(raw: string, headcount: number | null): s
  * to do still pulls on the render, and on a clothed scene every one of these
  * would be pulling against nothing.
  */
-const ACT_TERMS = [
+const ACT_ATTACHMENT_TERMS = [
   "stray objects",
   "detached body parts",
   "misplaced anatomy",
-  "obscured genitals",
-  "censorship bars",
 ] as const;
+/**
+ * Only for a frame meant to show the parts an act joins. On a close view of two
+ * faces, or a contact the shot hides on purpose, they ask for what the shot leaves out.
+ */
+const ACT_VISIBILITY_TERMS = ["obscured genitals", "censorship bars"] as const;
 
-export function withActGuards(raw: string, depictsAct: boolean): string {
+export function withActGuards(raw: string, depictsAct: boolean, anatomySeen = true): string {
   if (!depictsAct) return normaliseNegative(raw);
-  return normaliseNegative(`${raw}, ${ACT_TERMS.join(", ")}`);
+  const terms = [...ACT_ATTACHMENT_TERMS, ...(anatomySeen ? ACT_VISIBILITY_TERMS : [])];
+  return normaliseNegative(`${raw}, ${terms.join(", ")}`);
 }
 
 /** Words too general to be worth suppressing on their own. */
@@ -343,27 +347,43 @@ export function withoutNegatedModifiers(prompt: string, negative: string): strin
  * examples use for text.
  */
 const SINGLE_SUBJECT = "a single correctly formed subject";
+const ONLY_WHAT_IS_DESCRIBED = "only the people, clothing and objects described here";
+const PARTS_IN_PLACE = "every part of each body where it anatomically belongs";
+const SHARP_DETAIL = "sharp, cleanly resolved detail";
+
+/**
+ * What the act guards fold to, where the frame is one of an act.
+ *
+ * These used to be the alternatives for every frame. "Stray objects",
+ * "pixelated" and "mosaic" are things an agent excludes from any picture, so a
+ * kitchen scene on a model without a negative prompt was told to render bare
+ * skin at every point of contact and the anatomy in full view.
+ */
+const BARE_CONTACT = "only bare skin and flesh at every point of contact";
+const ANATOMY_SEEN = "genitals and the point of contact fully visible and unobstructed";
+const ACT_ALTERNATIVES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/stray objects?|misplaced objects?|props/, BARE_CONTACT],
+  [/misplaced anatomy|misattached|wrong place/, `${PARTS_IN_PLACE} — genitals at the groin, mouths on faces`],
+  [/obscured genitals|censorship bars?|pixelat(?:ed|ion)|mosaic/, ANATOMY_SEEN],
+];
+/** Cloth in the picture, which a contact may be over rather than against skin. */
+const CLOTH =
+  /\b(?:fabric|cloth|cotton|silk|satin|lace|denim|leather|(?:t-?)?shirts?|blouses?|dress(?:es)?|skirts?|trousers|pants|jeans|shorts|jackets?|coats?|sweaters?|bras?|panties|briefs|underwear|lingerie|robes?|gowns?|stockings|tights|gloves?)\b/i;
 
 const POSITIVE_ALTERNATIVES: ReadonlyArray<readonly [RegExp, string]> = [
   [/watermark|signature|logo/, "clean unmarked surfaces"],
   [/distorted anatomy|deformed|mutated|malformed/, "correct natural anatomy"],
-  [/stray objects?|misplaced objects?|props/, "only bare skin and flesh at every point of contact"],
+  [/stray objects?|misplaced objects?|props/, ONLY_WHAT_IS_DESCRIBED],
   [/detached body parts?|floating limbs?/, "every limb joined to the body it belongs to"],
   // Distinct from a detached limb: the part is attached, to the wrong person or
   // the wrong place. A live render put a man's penis at his own mouth, which
   // "every limb joined to the body it belongs to" does not describe or forbid.
-  [
-    /misplaced anatomy|misattached|wrong place/,
-    "every part of each body where it anatomically belongs — genitals at the groin, mouths on faces",
-  ],
-  [
-    /obscured genitals|censorship bars?|pixelat(?:ed|ion)|mosaic/,
-    "genitals and the point of contact fully visible and unobstructed",
-  ],
+  [/misplaced anatomy|misattached|wrong place/, PARTS_IN_PLACE],
+  [/pixelat(?:ed|ion)/, SHARP_DETAIL],
   [/extra limbs?|duplicated? (subjects?|limbs?)|duplicate/, SINGLE_SUBJECT],
   [/warped hands?|bad hands?|extra fingers?/, "hands in a relaxed natural pose with five fingers"],
   [/text artifacts?|lettering|typography|caption/, "no signs, labels or lettering anywhere"],
-  [/low quality|lowres|low resolution|jpeg artifacts?/, "sharp, cleanly resolved detail"],
+  [/low quality|lowres|low resolution|jpeg artifacts?/, SHARP_DETAIL],
   [/blur(ry|red)?/, "crisp subject detail"],
   [/oversaturat(ed|ion)|garish/, "a restrained natural colour palette"],
   [/clutter(ed)?|busy background/, "a sparse, uncluttered setting"],
@@ -383,7 +403,7 @@ export type FoldOptions = {
 const UNMARKED = "clean unmarked surfaces";
 const NO_LETTERING = "no signs, labels or lettering anywhere";
 /** Alternatives that only restate "high quality" and constrain nothing visible. */
-const QUALITY_ONLY = new Set(["sharp, cleanly resolved detail", "crisp subject detail"]);
+const QUALITY_ONLY = new Set([SHARP_DETAIL, "crisp subject detail"]);
 const QUOTED_LETTERING = /["“][^"”]+["”]/;
 
 /**
@@ -395,7 +415,10 @@ const QUOTED_LETTERING = /["“][^"”]+["”]/;
  * lettering" — the negation this module documents a model drawing — and asked
  * for unmarked surfaces in a frame whose prompt quotes the words on a sign.
  */
-function alternativeFor(term: string, options: FoldOptions): string | null {
+function alternativeFor(term: string, options: FoldOptions, act: ActFrame): string | null {
+  const forAct = act.is ? ACT_ALTERNATIVES.find(([pattern]) => pattern.test(term))?.[1] : undefined;
+  if (forAct === BARE_CONTACT && CLOTH.test(options.prompt ?? "")) return ONLY_WHAT_IS_DESCRIBED;
+  if (forAct && (forAct !== ANATOMY_SEEN || act.anatomySeen)) return forAct;
   const rendered = POSITIVE_ALTERNATIVES.find(([pattern]) => pattern.test(term))?.[1] ?? null;
   if (!rendered || options.family !== "krea") return rendered;
   if (QUALITY_ONLY.has(rendered)) return null;
@@ -406,6 +429,14 @@ function alternativeFor(term: string, options: FoldOptions): string | null {
 
 function countWord(count: number): string {
   return COUNT_WORDS[count] ?? String(count);
+}
+
+type ActFrame = { is: boolean; anatomySeen: boolean };
+
+/** Read from the guards themselves: `withActGuards` adds all of its attachment terms or none of them. */
+function actFrame(terms: readonly string[]): ActFrame {
+  const has = (term: string) => terms.some((candidate) => candidate.toLocaleLowerCase() === term);
+  return { is: ACT_ATTACHMENT_TERMS.every(has), anatomySeen: ACT_VISIBILITY_TERMS.every(has) };
 }
 
 /**
@@ -458,11 +489,13 @@ export function positiveConstraintClause(
   const alternatives: string[] = [];
   const seen = new Set<string>();
   let guarded = false;
+  const terms = negativeTerms(raw);
+  const act = actFrame(terms);
 
-  for (const term of negativeTerms(raw)) {
+  for (const term of terms) {
     const lower = term.toLocaleLowerCase();
     const guard = MULTI_SUBJECT_SET.has(lower);
-    const rendered = alternativeFor(lower, options);
+    const rendered = alternativeFor(lower, options, act);
     if (rendered === SINGLE_SUBJECT && headcount === null) continue;
     if (rendered === SINGLE_SUBJECT && crowded) {
       guarded = true;
@@ -489,10 +522,12 @@ export function positiveConstraintClause(
  * instead and naming them would summon them.
  */
 export function unfoldableTerms(raw: string, options: FoldOptions = {}): string[] {
-  return negativeTerms(raw).filter((term) => {
+  const terms = negativeTerms(raw);
+  const act = actFrame(terms);
+  return terms.filter((term) => {
     const lower = term.toLocaleLowerCase();
     if (MULTI_SUBJECT_SET.has(lower)) return false;
-    return alternativeFor(lower, options) === null;
+    return alternativeFor(lower, options, act) === null;
   });
 }
 

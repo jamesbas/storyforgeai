@@ -1218,8 +1218,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             when="While scene cards and prompts are written"
             hint={PHYSICS_HINT[physicsChoice]}
             time={physicsChoice === "off" ? undefined
-              : physicsChoice === "flag" ? "Adds about 3 minutes for every six scenes."
-              : "Adds about 3 minutes for every six scenes, plus about two minutes for each problem it finds."}
+              : physicsChoice === "flag" ? "Adds about 5 minutes for every six scenes."
+              : "Adds about 5 minutes for every six scenes, plus about two minutes for each problem it finds."}
           >
             <select
               value={physicsChoice}

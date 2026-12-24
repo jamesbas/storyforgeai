@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { isExplicitScene } from "@/lib/agents/explicitness";
 import { depictsSexAct } from "@/lib/agents/prompt-gate";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
 
@@ -91,6 +92,15 @@ describe("everyday prose that shares a word with an act", () => {
     "She enters her car and shuts the door.",
     "He engages her in conversation.",
     "The climax: the car pulls out of the lot.",
+    "A boy is riding his bicycle along the lane.",
+    "Two friends are riding horses across the field, and she mounts her mare again.",
+    "He straddles the bench and mounts the camera on its tripod.",
+    "A television is mounted on the wall.",
+    "Sunlight penetrates the canopy.",
+    "The rocket thrusts upward through the cloud.",
+    "She cocks her head and listens to the cock crow.",
+    "Dick hands her the map.",
+    "A same-sex couple waits at the counter.",
   ])("is not an act: %j", (actionDescription) => {
     expect(depictsSexAct(draft({ actionDescription }))).toBe(false);
   });
@@ -100,7 +110,21 @@ describe("everyday prose that shares a word with an act", () => {
     "Mara takes him into her mouth.",
     "He enters her slowly.",
     "She climaxes with her head thrown back.",
+    "Mara straddles Theo.",
+    "She is riding him, her hands on his chest.",
+    "Naked, she keeps riding slowly.",
   ])("is still an act: %j", (actionDescription) => {
     expect(depictsSexAct(draft({ actionDescription }))).toBe(true);
+  });
+});
+
+/** A scene that reads as explicit is one, whatever its project is for, so everyday words must not make it so. */
+describe("everyday uses of explicit words", () => {
+  it.each(["Sunlight penetrates the canopy.", "She cocks her head and listens.", "The cold wind penetrates his coat."])(
+    "do not make a scene explicit: %j", (actionDescription) => {
+      expect(isExplicitScene(draft({ actionDescription }))).toBe(false);
+    });
+  it.each(["He penetrates her from behind.", "She takes his cock in her hand."])("still do where they mean it: %j", (actionDescription) => {
+    expect(isExplicitScene(draft({ actionDescription }))).toBe(true);
   });
 });

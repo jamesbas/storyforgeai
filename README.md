@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.67** | 2026-12-24 | **Physics checks now read how each scene plays, not only its card and its two pictures, and treat every problem on its own.** **How a scene plays:** each scene's card is read beside both keyframe prompts, the end-frame edit and the clip prompt. That finds what no single prompt shows: a touch given to the wrong person, a tied hand used before it is untied, someone speaking while drinking, or an edit that leaves one person in two places. Nothing found this way is changed for you. Where a fix was found it waits under **Physics** on the scene, and **Use all suggested fixes** includes it. A clip you rewrite on its own is checked too. **One problem at a time:** two problems in one card or prompt could be taken for one, so fixing or keeping the first hid the second. Each is now listed, fixed, kept and undone separately. **More of the card is read:** something said only in what we see, such as a wall right behind someone or a wrist tied to a chair, now counts, both for what a body can do and for who is held and who has what. **Opening pictures:** where a card brings two people together only at its end, the opening is no longer rewritten to show them together already. **Everyday scenes:** ordinary words such as *riding* a bicycle or *mounted* on a wall, and exclusions such as *pixelated*, could add instructions meant for a different kind of scene to a picture or clip. They no longer do. **Clips** are written in the order things can happen, and nobody is given a line while their mouth is busy. Existing projects show their scenes as *not checked yet* until you press **Physics check**, which reads only the new part and keeps what was already found. A check takes about five minutes for every six scenes, up from three. |
 | **3.66** | 2026-12-24 | **MiniMax H3 Image keyframes keep your project's shape at every quality.** At Draft, Standard and High, a 16:9 project came out as 3:2 (2496×1664) and a 9:16 project as 2:3. H3 Image offers only certain sizes, and StoryForge chose by the number of pixels alone. It now matches the shape first, so all three make 2720×1536 at 16:9 and 1536×2720 at 9:16. The three are the same because H3 Image offers nothing smaller. Native was already right, at 5472×3072. The buttons in Project Settings now show the size the chosen image model really makes. Keyframes you already have stay as they are; regenerate them to get the right shape. Clips are not affected. |
 | **3.65** | 2026-12-24 | **Keyframe prompts for Qwen Image 2.1, MiniMax H3 Image and FLUX 3 now follow each maker's own advice.** All three ask to be told what kind of picture it is before anything else, and StoryForge's prompts opened on the shot size instead. They now open with, for example, "The image is a horizontal cinematic photograph, a medium shot at eye level, of …", taken from the project's style and shape. If a prompt does not open that way, because you typed it or it was written for another model, the opening is added as the keyframe is rendered; your saved prompt is not changed. **Qwen Image 2.1** also follows its makers' order: background, the frame from left to right, lighting, then the composition. **H3 Image** is told that the picture contains no text when nothing in the scene could carry any. **FLUX 3** says where each person is when there are several. Rewrite the prompts for the model you render with to get the whole benefit. Krea 2, the other image models and clips are written as before. |
 | **3.64** | 2026-12-24 | **You can change a project's audience, tone and style after creating it.** They were chosen on the New project page and could not be changed again, so a project left on *General audience* by mistake had to be started over. They are now in **Story settings**, the first card in Project Settings, with the same lists and room for your own wording. Whatever is written from then on uses the new choice; scene cards, prompts, pictures and clips you already have stay as they are. To use it in the pictures and clips, rewrite the prompts and render again. To change the story as well, run the Agentic canvas again, then regenerate the storyboard. |
 | **3.63** | 2026-12-24 | **Scene cards on the storyboard open and close, and an outfit that is only moved is no longer recorded as gone.** Every scene card now starts closed, like the cards in Project Settings: press its heading to open it, or use **Open all** and **Close all**. The labels for what needs you, and a scene that is rendering, show on a closed card too, and any link or label that leads to a scene opens it. **Wardrobe:** when a card pushed an outfit out of place but kept it on, StoryForge could record that the outfit was gone, and carry that to every later scene. The prompts then said both, and pictures did not match their cards. There were two causes, and both are fixed: the storyboard's own note of how the clothes had moved was mistaken for a repeat of the old outfit, and a phrase about part of the outfit was read as all of it. This could happen in any project with one character from the library. A project that already has the mistake is put right the next time you rewrite any of its keyframe or clip prompts; rewrite the scenes from there on, then render their keyframes again. An outfit you typed yourself is never changed. |
-| **3.62** | 2026-12-24 | **You can see what needs you and what StoryForge is doing, and more physics problems are fixed for you.** **Physics:** **Correct the obvious ones** could run for most of an hour without saying what it was doing, saved nothing until the end, and threw away good fixes. It is now three steps in one place. **Fix … for me** makes every fix that only changes a pose, saves each one as it is made, and keeps any other as a suggestion that says what it changes. **Use all suggested fixes** makes those in one go. **Re-render keyframes** redraws just the scenes whose prompts have changed. The first two never touch a keyframe. A new choice in the setting, *Fix everything it can*, also makes fixes that move someone, untie them or open a coat, as long as the same people still do the same thing. The time limit is gone, and problems an earlier version gave up on are looked at again. **Progress:** a panel that stays in view names the step and the scene, how many are done and about how long is left, for physics, storyboards, prompt rewrites, scene checks and fixes. Physics jobs, checks and fixes have a **Stop** button that keeps what is done. **What needs you:** each scene card has labels at the top for anything worth a look, and **Scenes worth a look** lists them for the whole board. Prompt problems are explained in plain words in place of codes, or of the word "Hybrid", which even appeared when the model had written everything. **Keyframes:** a preview that finished after the page was reloaded did not appear until something else did; it now shows by itself. Text edited while a picture was rendering is no longer undone when the picture is saved. Each picture's render details can be removed, after a confirmation; the picture stays. |
 
 ---
 
@@ -582,7 +582,8 @@ not clipped. A **Brief** scene has a short line or exchange (about 6-18 words fo
 none. Targets scale with the scene's final duration, including a trimmed last
 scene; a voice-over takes its share of the clip first, and stage directions such
 as "(whispers)" do not count as speech. Characters continue their physical task
-while speaking; the conversation is not a separate pause after the action.
+while speaking; the conversation is not a separate pause after the action. Someone whose mouth
+is busy, drinking or kissing for example, speaks just before or just after instead.
 
 The Storyboard Agent chooses each scene's mode and a one-line **dialogue intent**
 from the beat (and the Director's scene intent, when there is one) and drafts the
@@ -1494,7 +1495,14 @@ them, a hand reaching through something shut, or a detail the camera could not s
 image model never refuses these. It draws a gap, a floating object or an extra arm.
 
 Scene cards are checked before any prompt is written from them, and keyframe prompts once
-they are written. Two readings have to agree and quote the words that clash.
+they are written. Two readings have to agree on the same problem and quote the words that
+clash, so two problems in one card or prompt are listed, fixed and undone separately.
+
+Each scene is then read as it plays: its card beside both keyframe prompts, the end-frame
+edit and the clip prompt. That finds what no single prompt shows: a touch given to the wrong
+person, a tied hand used before it is untied, someone speaking with their lips on a glass, or
+an edit that leaves one person in two places. These are never changed for you. Each waits
+with a fix ready to use where one was found. A clip rewritten on its own is read this way too.
 
 - **Corrected for you:** where only a pose has to change (someone kneels, turns or steps
   closer, or a hand holds them up). The new text is checked again, and the correction is
@@ -1506,11 +1514,13 @@ they are written. Two readings have to agree and quote the words that clash.
 - **Never changed for you:** text you edited yourself. It is checked and reported.
 
 **Physics check** on the storyboard page checks everything, the rest, or the scenes you
-choose, at any time, and changes nothing. Then, in the same place:
+choose, at any time, and changes nothing. A scene with something unread has just that read;
+one that is up to date is read again in full. Then, in the same place:
 
 1. **Fix … for me** looks for a fix to each problem, about two minutes each. It makes
    the ones that only change a pose, in the card and its prompts together, and keeps the
-   others as suggestions. Every fix is saved as it is made, so you can stop at any point.
+   others, and any for a clip or an edit, as suggestions. Every fix is saved as it is made,
+   so you can stop at any point.
 2. **Use all suggested fixes** makes the rest in one go. Untick any scene you want to leave.
 3. **Re-render keyframes** redraws the scenes whose prompts have changed since their pictures
    were made. The two steps before it never touch a keyframe.
@@ -1544,8 +1554,8 @@ closing frame from text alone also get a note in their settings, since walls and
 
 **Turned on for a storyboard already written?** Press **Physics check** on the storyboard page.
 A scene check you start also checks anything left before it; a check that follows a render
-does not. Each result says whether the physical checks were included, and marks their
-findings *physical*.
+does not. Each result says whether the physical checks were included, in full or in part, and
+marks their findings *physical*.
 
 Correct a reading on the scene card's **Physical state** row, or press **Read the card
 again**. Whatever a card does not say stays *unstated* and is never checked. Animated,

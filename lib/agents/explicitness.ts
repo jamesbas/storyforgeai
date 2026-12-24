@@ -35,6 +35,26 @@ export function isExplicitAudience(audience: string | undefined): boolean {
 const EXPLICIT_VOCABULARY =
   /\b(naked|nude|nudity|topless|nipples?|areolae?|genitals?|penis|\bcocks?\b|vagina|vulva|pussy|clitoris|labia|testicles|scrotum|buttocks|anus|erection|penetrat\w*|intercourse|fellatio|blow ?job|cunnilingus|oral sex|masturbat\w*|orgasm\w*|ejaculat\w*|semen|sexual|sex act|foreplay|bare breasts|breasts|undressed|unclothed|fuck\w*)\b/i;
 
+/**
+ * Everyday uses of words that also name anatomy or an act: "she cocks her head",
+ * "sunlight penetrates the canopy". Light, weather, sound and weapons do the
+ * penetrating, or a place, a thing or a defence is what is penetrated.
+ */
+const EVERYDAY_SENSE = new RegExp(
+  [
+    String.raw`\bcock(?:s|ed|ing)? (?:his|her|their|its|the|a|an|one|back)\b(?=\s+(?:\w+\s+)?(?:heads?|eyebrows?|brows?|ears?|hats?|caps?|wrists?|hips?|chins?|arms?|elbows?|fists?|legs?|hammers?|guns?|pistols?|rifles?|revolvers?|shotguns?|crossbows?|triggers?)\b)`,
+    String.raw`\bcocks?(?:['’]s)?[- ](?:crow\w*|pits?|pheasants?|robins?)\b`,
+    String.raw`\b(?:\w*light|sun|beams?|rays?|shafts?|glow|glare|cold|chill|damp|wind|rain|water|mist|fog|smoke|dust|heat|sounds?|noise|voices?|bullets?|arrows?|blades?|shrapnel|roots?)\s+(?:\w+\s+){0,2}penetrat\w*`,
+    String.raw`\bpenetrat\w*\s+(?:through\s+|into\s+)?(?:(?:the|a|an|its|this|that|his|her|their)\s+)?(?:\w+\s+){0,2}(?:canopy|fog|mist|smoke|haze|clouds?|gloom|dark(?:ness)?|shadows?|forest|jungle|woods?|walls?|hull|armou?r|glass|windows?|curtains?|roof|ice|soil|ground|earth|defen[cs]es?|perimeter|security|facility|building|fortress|vault|market|gaze|stare|look|eyes|glance|questions?|silence)\b`,
+  ].join("|"),
+  "gi",
+);
+
+/** The text without the everyday uses of words that would otherwise read as explicit. */
+export function withoutEverydaySense(text: string): string {
+  return text.replace(EVERYDAY_SENSE, " ");
+}
+
 function describe(presets: readonly PresetOption[], value: string): string {
   const match = presets.find((p) => p.value.toLocaleLowerCase() === value.trim().toLocaleLowerCase());
   return match?.description ?? "";
@@ -42,7 +62,7 @@ function describe(presets: readonly PresetOption[], value: string): string {
 
 /** Whether a piece of text names sexual content outright rather than alluding to it. */
 export function namesExplicitContent(text: string | undefined): boolean {
-  return EXPLICIT_VOCABULARY.test(text ?? "");
+  return EXPLICIT_VOCABULARY.test(withoutEverydaySense(text ?? ""));
 }
 
 /**

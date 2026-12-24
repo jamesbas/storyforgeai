@@ -1946,7 +1946,7 @@ export default function HelpPage() {
             <li className={li}><strong>Art Director</strong> — production design, wardrobe, props, set dressing, typography and product-placement rules.</li>
             <li className={li}><strong>Visual Bible</strong> — the continuity guide that binds it together: characters, locations, props, colour palette, lighting, camera style and negative rules. Seeded from the character library when a project pins a cast.</li>
             <li className={li}><strong>Storyboard Artist</strong> — one scene card per segment: objective, story beat, visual description, action, camera movement, transitions and continuity notes.</li>
-            <li className={li}><strong>Physics Check</strong> — with <em>Physics checks</em> on, reads the finished cards and then the finished keyframe prompts, each twice, for poses, contacts and holds a body could not manage. A <strong>Fixer</strong> corrects the ones where only the pose has to change and leaves suggestions for the rest.</li>
+            <li className={li}><strong>Physics Check</strong> — with <em>Physics checks</em> on, reads the finished cards and then the finished keyframe prompts, each twice, for poses, contacts and holds a body could not manage. It then reads each scene as it plays, card, pictures, edit and clip together, for a step out of order or a touch given to the wrong person. A <strong>Fixer</strong> corrects the ones where only the pose has to change and leaves suggestions for the rest.</li>
             <li className={li}><strong>Scene State Reader</strong> — with <em>Physics checks</em> on, reads the finished scene cards once, six at a time, for where each person and object is when a scene opens and ends. The prompts and the Scene Check use it, and you can correct it on the scene card.</li>
             <li className={li}><strong>Image &amp; Video Prompt Engineers</strong> — turn each scene card into start/end frame prompts and the motion prompt actually sent to the model, plus negative prompts.</li>
             <li className={li}><strong>Audio Director</strong> — the project audio plan: music and SFX beds anchored to a scene with an offset, duration and prompt. Dialogue and narration are performed by the video model from the scene prompt, not synthesised separately.</li>
@@ -2656,6 +2656,13 @@ export default function HelpPage() {
             left to the checks that already look for them.
           </p>
           <p className={p}>
+            Each scene is then read as it plays: its card beside both keyframe prompts, the end-frame
+            edit and the clip prompt. That finds what no single prompt shows — a touch given to the
+            wrong person, a tied hand used before it is untied, someone speaking with their lips on a
+            glass, or an edit that leaves one person in two places. These are never changed for you;
+            each waits with a fix ready to use where one was found.
+          </p>
+          <p className={p}>
             The setting decides how much is done without asking. <em>Fix poses, ask me about the
             rest</em> is the usual choice. <em>Fix everything it can</em> also moves, unties or
             uncovers someone, as long as the same people still do the same thing. <em>Only tell
@@ -2665,7 +2672,8 @@ export default function HelpPage() {
             <li className={li}>
               <strong>Physics check</strong> on the storyboard page checks the whole board, the rest of
               it, or the scenes you choose, at any time. <strong>Check this scene</strong> does one.
-              Checking changes nothing.
+              A scene with something unread has just that read; one that is up to date is read again in
+              full. Checking changes nothing.
             </li>
             <li className={li}>
               <strong>Fix … for me</strong> looks for a fix to each problem, about two minutes each. It makes the ones the setting allows, in the card and its prompts together, and
@@ -2688,7 +2696,7 @@ export default function HelpPage() {
             </li>
             <li className={li}>
               Or say what you want in your own words, such as <em>have him kneel instead</em>, for the
-              card or either frame. It works with nothing wrong as well.
+              card, either frame, the end-frame edit or the clip. It works with nothing wrong as well.
             </li>
             <li className={li}>
               Every correction is listed on its scene with what it replaced, and <strong>Undo</strong>{" "}

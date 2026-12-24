@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { gateImagePrompt, repairImagePrompt, withFramingFloor, withoutInventedGarments } from "@/lib/agents/prompt-gate";
+import { gateImagePrompt, meansAnatomySeen, repairImagePrompt, withFramingFloor, withoutInventedGarments } from "@/lib/agents/prompt-gate";
 import { minimumShotSizeFor, shotSizeOf, widenShotSize } from "@/lib/media/seam";
+import { previewSceneRenders } from "@/lib/services/media-service";
+import { createProject, generateStoryboard, updateSceneCard } from "@/lib/services/project-service";
 import { positiveConstraintClause, withActGuards } from "@/lib/agents/negative-prompt";
 import { attachScenePrompts } from "@/lib/agents/prompt-agents";
 import {
@@ -9,7 +11,6 @@ import {
   buildStoryPlan,
   buildVisualBible,
 } from "@/lib/agents/mock-agents";
-import { createProject } from "@/lib/services/project-service";
 import type { PlanningProvider } from "@/lib/agents/llm/provider";
 import type { ArtifactExecution } from "@/lib/schemas/provenance";
 import type { SceneDraft } from "@/lib/schemas/storyboard";
@@ -250,6 +251,45 @@ describe("guards for a frame that depicts an act", () => {
     expect(positiveConstraintClause(withActGuards("", true), 3)).toContain(
       "genitals at the groin, mouths on faces",
     );
+  });
+
+  /** The frame may be a close view of two faces, or hide the contact on purpose. */
+  it("asks for the anatomy to be seen only where the frame means to show it", () => {
+    const hidden = withActGuards("", true, false);
+    expect(hidden).toContain("detached body parts");
+    expect(hidden).not.toMatch(/genitals|censorship/);
+    expect(positiveConstraintClause(hidden, 2)).toContain("every limb joined to the body it belongs to");
+    expect(positiveConstraintClause(hidden, 2)).not.toMatch(/fully visible/);
+    expect(meansAnatomySeen("Medium shot. His cock (penis) is inside her.")).toBe(true);
+    expect(meansAnatomySeen("Close-up, their faces fill the frame. His cock (penis) is inside her.")).toBe(false);
+    expect(meansAnatomySeen("Profile. Her thigh leaves his cock (penis) hidden from this side.")).toBe(false);
+  });
+
+  it("does not ask for bare skin where the contact is over cloth", () => {
+    const prompt = "Medium shot. His palm rests over the silk of her robe.";
+    expect(positiveConstraintClause(withActGuards("", true), 2, { prompt })).not.toContain("only bare skin");
+  });
+
+  /** Agents exclude these from any picture; a kitchen scene was told to render the anatomy in full view. */
+  it.each(["pixelated, blurry", "mosaic", "stray objects", "modern props", "misplaced anatomy", "censorship bars"])(
+    "folds an ordinary frame's %j into nothing about bodies being bare", (negative) => {
+      expect(positiveConstraintClause(negative, 1)).not.toMatch(/bare skin|genital|point of contact/);
+    });
+
+  it.each([
+    "A boy is riding his bicycle along the lane.",
+    // A person is the object here, so only what the project is for tells it from an act.
+    "The wrestler straddles him and pins both his shoulders to the mat.",
+  ])("sends nothing written for an act with an ordinary scene that shares a word with one: %j", async (actionDescription) => {
+    const project = await createProject({
+      concept: "A boy rides to the sea.", audience: "children", requestedDurationSeconds: 20, generationMode: "keyframes_only", imageModel: "krea2_turbo",
+    } as Parameters<typeof createProject>[0]);
+    const { storyboard } = await generateStoryboard(project.id);
+    await updateSceneCard(project.id, storyboard!.scenes[0]!.id, { actionDescription });
+    const sent = JSON.stringify((await previewSceneRenders(project.id)).map((frame) => frame.settings));
+    // It goes to a model that takes exclusions, so they are sent as they are.
+    expect(sent).toContain("watermark");
+    expect(sent).not.toMatch(/bare skin|genital|censorship|point of contact/i);
   });
 
   it("does not repeat a term the prompt already excluded", () => {

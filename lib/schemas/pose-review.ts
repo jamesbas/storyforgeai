@@ -14,12 +14,20 @@ export const POSE_CODES = [
   "pose_impossible",
   /** The contact can happen, but the prompt never gives the pose that makes it. */
   "pose_missing",
+  /** The edit or the clip has something done before what makes it possible, or with nothing to carry it. */
+  "action_order",
+  /** A touch, a hold or a thing is with somebody other than the card says. */
+  "action_who",
 ] as const;
 export type PoseCode = (typeof POSE_CODES)[number];
 export const isPoseCode = (code: string): code is PoseCode => (POSE_CODES as readonly string[]).includes(code);
 
-export const POSE_PLACES = ["card", "start", "end"] as const;
+export const POSE_PLACES = ["card", "start", "end", "edit", "clip"] as const;
 export type PosePlace = (typeof POSE_PLACES)[number];
+
+/** What is read together: the card, the two pictures as stills, and the whole scene as it plays. */
+export const POSE_PARTS = ["card", "prompts", "action"] as const;
+export type PosePart = (typeof POSE_PARTS)[number];
 
 // Nothing here can fail: a record that does not parse vanishes from the project list.
 const text = z.string().catch("");
@@ -62,6 +70,7 @@ export type PoseReview = z.output<typeof reviewSchema>;
 export const scenePoseReviewSchema = z.object({
   card: reviewSchema.optional().catch(undefined),
   prompts: reviewSchema.optional().catch(undefined),
+  action: reviewSchema.optional().catch(undefined),
 });
 export type ScenePoseReview = z.output<typeof scenePoseReviewSchema>;
 
@@ -75,6 +84,9 @@ export const poseFixSchema = z.object({
   /** `auto` when StoryForge made it without asking. */
   by: z.enum(["auto", "user"]).catch("user"),
   problem: text,
+  code: z.enum(POSE_CODES).optional().catch(undefined),
+  /** The words the problem rested on, so it is known again if the correction is undone. */
+  statements: z.array(z.string()).optional().catch(undefined),
   label: text,
   changes: textChanges,
   undone: z.boolean().optional().catch(undefined),
@@ -112,3 +124,29 @@ export const poseAnswerSchema = z.preprocess((raw) => {
   return read.success ? read.data : raw;
 }, plainAnswer);
 export type PoseAnswer = z.output<typeof poseAnswerSchema>;
+
+/** The same for a scene read as it plays, which also says which text has to change. */
+const ACTION_TEXTS = ["opening", "closing", "edit", "clip"] as const;
+const plainAction = z.object({
+  conflicts: z.array(z.object({
+    number: z.number(),
+    in: z.enum(ACTION_TEXTS),
+    kind: z.enum(["order", "who"]),
+    statements: z.array(z.string()),
+    why: z.string(),
+  })),
+});
+const lenientAction = z.object({
+  conflicts: z.array(z.object({
+    number: z.coerce.number().catch(0),
+    in: z.enum(ACTION_TEXTS).catch("clip"),
+    kind: z.enum(["order", "who"]).catch("order"),
+    statements: z.array(z.string().catch("")).catch([]),
+    why: text,
+  }).catch({ number: 0, in: "clip", kind: "order", statements: [], why: "" })),
+});
+export const actionAnswerSchema = z.preprocess((raw) => {
+  const read = lenientAction.safeParse(raw);
+  return read.success ? read.data : raw;
+}, plainAction);
+export type ActionAnswer = z.output<typeof actionAnswerSchema>;

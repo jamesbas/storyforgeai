@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { ZodType, ZodTypeDef } from "zod";
 import { castPromptSuffix, castSheet, castSystemDirective } from "@/lib/agents/cast";
 import { explicitnessDirective, isExplicitProject, isExplicitScene } from "@/lib/agents/explicitness";
-import { gateFramePair, gateImagePrompt, repairImagePrompt } from "@/lib/agents/prompt-gate";
+import { actBeginsLater, gateFramePair, gateImagePrompt, repairImagePrompt } from "@/lib/agents/prompt-gate";
 import { lintRendered } from "@/lib/agents/media-prompt-spec";
 import { attachScenePrompts } from "@/lib/agents/prompt-agents";
 import { storyArchitectAgent } from "@/lib/agents/story-architect-agent";
@@ -868,6 +868,46 @@ describe("restating the card into a held instant", () => {
     const object = "Extreme close-up, floor level. The foot of one timber post on bare concrete.";
     const repaired = repairImagePrompt(object, "end", ["euphemism"], { ...ctx, frameParticipants: { start: empty, end: empty } });
     expect(repaired).toBe(object);
+  });
+});
+
+/**
+ * A card can bring two people together only at its end. The opening is then right
+ * to show them apart, and the repair used to write the later event into it.
+ */
+describe("an act that comes after the opening", () => {
+  const apart = "Mark stands in the doorway, three metres from Mara on the bed.";
+  const later = (lead: string, act: string) => scene({
+    actionDescription: `${lead} ${act}`, visualDescription: "The bed, the lamp.", storyBeat: "They come to each other.",
+  });
+  it.each([
+    ["then", later(apart, "Then she straddles him and takes his penis inside her.")],
+    ["later", later("Mark undresses.", "Later she straddles him and takes his penis inside her.")],
+    ["only at the end", later("Mara waits.", "Only at the end of the scene does she take his penis inside her.")],
+    ["within one sentence", later("", "Mark crosses to the bed, then takes her from behind.")],
+    ["by how far apart they start", later(apart, "She takes his penis inside her.")],
+  ])("is read from the card: %s", (_name, card) => {
+    expect(actBeginsLater(card)).toBe(true);
+    const ctx = { scene: card, participants: ["Mara"], explicit: true, establishedWardrobe: { start: "", end: "" } };
+    const depiction = (frame: "start" | "end") => gateImagePrompt(`Wide shot, eye level. ${apart}`, frame, ctx)
+      .filter((code) => /^(?:anatomy|contact|position)_un/.test(code));
+    expect(depiction("start")).toEqual([]);
+    expect(depiction("end").length).toBeGreaterThan(0);
+  });
+
+  it("is not assumed of a card that opens on scenery or on the act", () => {
+    expect(actBeginsLater(later("Lamplight fills the room.", "She straddles him and takes his penis inside her."))).toBe(false);
+    expect(actBeginsLater(later("She straddles him and takes his penis inside her.", "Then they lie still."))).toBe(false);
+  });
+
+  it("never reaches the opening through a retry or a repair, and is still put back in the ending", async () => {
+    const card = later(apart, "Then she straddles him and takes his penis inside her.");
+    const { provider, imageCalls } = imageProvider(() => `Wide shot, eye level. ${apart} Mara waits on the bed.`);
+    const [written] = await attachScenePrompts(project(), [card], provider, { cast: [MARA] });
+    expect(imageCalls()[1]!.system).toContain("The start frame comes before that contact");
+    expect(written!.prompts.startFramePrompt).toContain("three metres from Mara");
+    expect(written!.prompts.startFramePrompt).not.toMatch(/straddl|penis/i);
+    expect(written!.prompts.endFramePrompt).toContain("penis");
   });
 });
 

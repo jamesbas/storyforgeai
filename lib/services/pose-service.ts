@@ -1,21 +1,26 @@
 import { z } from "zod";
 import { carryEndFramesForward } from "@/lib/agents/continuity";
 import { getPlanningProvider, type PlanningProvider } from "@/lib/agents/llm/provider";
-import { currentPoseReview, mayBePlain, needsSettling, poseConflicts, posesToReview, usableSuggestions, cardPoseKey, promptPoseKey } from "@/lib/agents/pose-review";
-import { ensurePoseReviews, poseCaller, type PoseCaller } from "@/lib/agents/pose-review-agent";
-import { cardPoseOptions, mayMakeUnasked, promptPoseOptions, promptsFollowing } from "@/lib/agents/pose-fix-agent";
 import {
-  cardSuggestion, markTried, poseFixMade, promptContext, promptsBeside, recordedCardChanges, recordedPromptChanges, reviewsAfterCardFix, reviewsAfterPromptFix, settlePrompts, stepOn, type Settled,
+  actionPoseKey, cardPoseKey, currentPoseReview, mayBePlain, needsSettling, partOf, PLACE_FIELDS, poseConflicts, promptPoseKey, sameConflict, uncheckedScenes, usableSuggestions,
+} from "@/lib/agents/pose-review";
+import { ensurePoseReviews, poseCaller, type PoseCaller } from "@/lib/agents/pose-review-agent";
+import { actionPoseOptions, cardPoseOptions, mayMakeUnasked, promptPoseOptions, promptsFollowing } from "@/lib/agents/pose-fix-agent";
+import {
+  cardSuggestion, markTried, poseFixMade, promptContext, promptsBeside, recordedCardChanges, recordedPromptChanges, reviewsAfterCardFix, reviewsAfterPromptFix, settlePrompts, stepOn, type Problem, type Settled,
 } from "@/lib/agents/pose-settle";
 import { storedPromptWarnings, storedSceneImageContext } from "@/lib/agents/prompt-validation";
 import { charactersInScene } from "@/lib/agents/scene-cast";
-import { physicalChecksOn } from "@/lib/agents/scene-state";
+import { physicalChecksOn, sceneStateTimeline } from "@/lib/agents/scene-state";
 import { sceneList as sceneRuns } from "@/lib/agents/storyboard-agent";
 import type { AgentProgress, ProgressReporter } from "@/lib/agents/types";
 import { repository } from "@/lib/db/store";
 import { NotFoundError, ValidationError } from "@/lib/errors";
 import type { Character } from "@/lib/schemas/character";
-import { POSE_PLACES, type PoseConflict, type PoseFix, type PoseReview, type PoseReviews, type PoseSuggestion } from "@/lib/schemas/pose-review";
+import {
+  POSE_PARTS, POSE_PLACES, type PoseConflict, type PoseFix, type PosePlace, type PoseReview, type PoseReviews, type PoseSuggestion,
+} from "@/lib/schemas/pose-review";
+import { stateIssues } from "@/lib/agents/state-gate";
 import type { ArtifactExecution } from "@/lib/schemas/provenance";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 import { framesOutOfDate } from "@/lib/media/frame-staleness";
@@ -40,6 +45,8 @@ const OFF = "Physics is not checked for this project. Turn on Physics checks in 
 const NO_MODEL = "A physics check needs a planning model, and none is configured.";
 const MOVED = "This text has changed since, so nothing was done. Run the physics check again.";
 
+/** A scene whose card has not been read for who is held and who has what. */
+const NOTHING_RECORDED = { start: { people: [], objects: [] }, end: { people: [], objects: [] }, changes: [] };
 /** Each holds the text it replaced, so the oldest go once there are this many. */
 const KEPT_FIXES = 100;
 
@@ -104,11 +111,16 @@ function bringsWarnings(board: Board, cast: readonly Character[], after: readonl
 
 const withBoard = <B extends Board>(board: B, scenes: Scene[]): B => ({ ...board, storyboard: { ...board.storyboard!, scenes } });
 
-/** What the writer chose to keep stays kept when the same text is read again. */
-function carryKept(now: PoseReview | undefined, was: PoseReview | undefined): PoseReview | undefined {
-  if (!now || !was || now.key !== was.key) return now;
-  const kept = new Set(was.conflicts.filter((conflict) => conflict.kept).map((conflict) => conflict.where));
-  return kept.size ? { ...now, conflicts: now.conflicts.map((conflict) => kept.has(conflict.where) ? { ...conflict, kept: true } : conflict) } : now;
+/**
+ * What the writer chose to keep stays kept when the same text is read again.
+ * Only that problem: another found beside it is new to them. One kept before
+ * problems carried their words is known by its place alone.
+ */
+function carryKept(now: PoseReview | undefined, was: PoseReview | undefined, sameText: boolean): PoseReview | undefined {
+  const kept = was?.conflicts.filter((conflict) => conflict.kept) ?? [];
+  if (!now || !kept.length || !sameText) return now;
+  const isKept = (conflict: PoseConflict) => kept.some((old) => old.where === conflict.where && (!old.statements.length || sameConflict(old, conflict)));
+  return { ...now, conflicts: now.conflicts.map((conflict) => isKept(conflict) ? { ...conflict, kept: true } : conflict) };
 }
 
 /**
@@ -132,10 +144,17 @@ async function save(
   }
   const ids = new Set(record.storyboard!.scenes.map((scene) => scene.id));
   const poseReviews: PoseReviews = { ...record.poseReviews };
+  const { project, storyboard } = record;
   for (const [id, review] of Object.entries(result.reviews)) {
     if (!ids.has(id)) continue;
     const was = record.poseReviews?.[id];
-    poseReviews[id] = { card: carryKept(review.card, was?.card) ?? was?.card, prompts: carryKept(review.prompts, was?.prompts) ?? was?.prompts };
+    // Two keys can stand for one text: a card reviewed before 3.67 is keyed by less of it.
+    const current = currentPoseReview(project, storyboard!.scenes, record.poseReviews, id);
+    const read = currentPoseReview(project, storyboard!.scenes, result.reviews, id);
+    poseReviews[id] = Object.fromEntries(POSE_PARTS.flatMap((part) => {
+      const kept = carryKept(review[part], was?.[part], Boolean(current[part] && read[part])) ?? was?.[part];
+      return kept ? [[part, kept]] : [];
+    }));
   }
   record = {
     ...record,
@@ -181,6 +200,8 @@ export async function checkWhatWasWritten(
     sceneIds?: readonly string[];
     /** The frames written, where only one was. The other may be somebody's own text. */
     frames?: readonly ("start" | "end")[];
+    /** Only the clip was: how the scenes play is read again, and the pictures are left alone. */
+    clipOnly?: boolean;
     onProgress?: ProgressReporter;
     shouldStop?: () => boolean;
   } = {},
@@ -189,8 +210,7 @@ export async function checkWhatWasWritten(
   const { id } = written.project;
   if (!provider || !written.storyboard || !physicalChecksOn(written.project)) return written;
   const only = options.sceneIds && new Set(options.sceneIds);
-  const due = posesToReview(written.project, written.storyboard.scenes, written.poseReviews);
-  if (!due.cards.length && !due.prompts.length) return written;
+  if (!uncheckedScenes(written.project, written.storyboard.scenes, written.poseReviews).size) return written;
   try {
     const cast = await resolveProjectCast(written.project);
     const executions: ArtifactExecution[] = [];
@@ -199,18 +219,20 @@ export async function checkWhatWasWritten(
       only, frames: options.frames, onProgress: steps.onProgress, shouldStop: options.shouldStop,
       onExecution: (e: ArtifactExecution) => void executions.push(e),
     };
-    const result = correctsByItself(written.project)
+    const result = correctsByItself(written.project) && !options.clipOnly
       ? await settlePrompts(written.project, written.storyboard.scenes, written.poseReviews, provider, {
         ...run, put: putter(written, cast), upTo: unasked(written.project), onSettled: steps.onSettled,
       })
-      : await ensurePoseReviews(written.project, written.storyboard.scenes, written.poseReviews, provider, run);
+      : await ensurePoseReviews(written.project, written.storyboard.scenes, written.poseReviews, provider, {
+        ...run, ...(options.clipOnly ? { parts: ["action"] as const } : {}),
+      });
     if (!result) return written;
     const { record } = await save(id, {
       reviews: result.reviews, fixes: [], executions,
       action: "physics.checked", detail: steps.fixed() ? `${poses(steps.fixed())} corrected in the prompts` : "Prompts",
     });
     logEvent("physics.checked", { projectId: id, fixed: steps.fixed(), trigger: "written" });
-    return record;
+    return steps.fixed() ? await checkAgain(written, { onProgress: options.onProgress, shouldStop: options.shouldStop }) : record;
   } catch (error) {
     logEvent("physics.check_failed", { projectId: id, error: error instanceof Error ? error.message : String(error) });
     return getProjectRecord(id);
@@ -234,6 +256,25 @@ export async function checkUnchecked(
     onExecution: (execution) => void executions.push(execution),
   });
   if (read?.fresh) await save(projectId, { reviews: read.reviews, fixes: [], executions, action: "physics.checked", detail: "Before a scene check" });
+}
+
+/**
+ * Read again what a correction reached into. A changed ending is the next
+ * scene's opening, so a scene nobody corrected can be left with a part unread.
+ * Only scenes that had nothing unread before: the rest were already waiting.
+ */
+async function checkAgain(before: ProjectRecord, options: { onProgress?: ProgressReporter; shouldStop?: () => boolean } = {}): Promise<ProjectRecord> {
+  const { id } = before.project;
+  const now = await getProjectRecord(id);
+  const unreadIn = ({ project, storyboard, poseReviews }: ProjectRecord) => {
+    const scenes = storyboard?.scenes ?? [];
+    return new Set([...uncheckedScenes(project, scenes, poseReviews)].map((i) => scenes[i]!.id));
+  };
+  const waiting = unreadIn(before);
+  const sceneIds = [...unreadIn(now)].filter((sceneId) => !waiting.has(sceneId));
+  if (!sceneIds.length || options.shouldStop?.()) return now;
+  await checkUnchecked(id, { sceneIds, ...options });
+  return getProjectRecord(id);
 }
 
 /** Puts corrected prompts into a board being worked on, or refuses ones that bring a new warning. */
@@ -272,6 +313,8 @@ export type PhysicsChecked = {
   missed: number[];
   /** Numbers of the scenes whose card was changed and whose prompts could not follow. */
   behind: number[];
+  /** Numbers of the scenes whose recorded holds and objects do not add up, which Scene Check lists. */
+  states: number[];
   did: "check" | "fix" | "accept";
   stopped: boolean;
 };
@@ -299,12 +342,13 @@ export async function startPhysicsCheck(projectId: string, raw: unknown): Promis
 const sceneList = (numbers: readonly number[]) => `${numbers.length === 1 ? "scene" : "scenes"} ${sceneRuns(numbers)}`;
 
 /** What a finished check has to say for itself, in a sentence or three. */
-export function physicsSummary({ record, checked, fixed, open, offered, missed, behind, did, stopped }: PhysicsChecked): string {
+export function physicsSummary({ record, checked, fixed, open, offered, missed, behind, states, did, stopped }: PhysicsChecked): string {
   const stale = (record.storyboard?.scenes ?? []).filter((scene) => framesOutOfDate(record, scene).length).map((scene) => scene.sceneNumber);
   return [
     stopped ? "Stopped early." : "",
     did === "check" ? `Checked ${checked} ${checked === 1 ? "scene" : "scenes"}.` : `Fixed ${poses(fixed)}.`,
-    open ? `${open} still ${open === 1 ? "needs" : "need"} you${offered ? `, ${offered} with a fix ready to use` : ""}.` : "Nothing is left to settle.",
+    open ? `${open} still ${open === 1 ? "needs" : "need"} you${offered ? `, ${offered} with a fix ready to use` : ""}.` : missed.length || stopped ? "" : "Nothing is left to settle.",
+    states.length ? `Who is held or has what does not add up in ${sceneList(states)}: a Scene Check there says how.` : "",
     behind.length ? `The prompts of ${sceneList(behind)} could not follow the changed card, so rewrite them before rendering.` : "",
     missed.length ? `The model gave nothing usable for ${sceneList(missed)}; check again to retry.` : "",
     did !== "check" && stale.length ? `Keyframes are not redone for you: ${sceneList(stale)} ${stale.length === 1 ? "has" : "have"} prompts newer than the picture.` : "",
@@ -328,6 +372,7 @@ async function physicsJob(projectId: string, raw: unknown): Promise<{ name: stri
     const run = { only: chosen, onProgress: steps.onProgress, shouldStop, onExecution: (e: ArtifactExecution) => void executions.push(e) };
     let fixed = 0;
     let behind: number[] = [];
+    let answered = true;
     if (did === "accept") {
       const used = await acceptSuggestions(projectId, chosen, provider, onProgress, shouldStop);
       ({ fixes: fixed, behind } = used);
@@ -344,8 +389,12 @@ async function physicsJob(projectId: string, raw: unknown): Promise<{ name: stri
       fixed = cards.fixes + steps.fixed();
       if (settled) ({ record } = await save(projectId, { reviews: settled.reviews, fixes: [], executions, action: "physics.corrected", detail: poses(fixed) }));
     } else {
-      const others = Object.fromEntries(Object.entries(record.poseReviews ?? {}).filter(([id]) => !chosen.has(id)));
+      // A scene with something unread has that read; one with nothing unread is read afresh.
+      const all = record.storyboard!.scenes;
+      const unread = new Set([...uncheckedScenes(record.project, all, record.poseReviews)].map((i) => all[i]!.id));
+      const others = Object.fromEntries(Object.entries(record.poseReviews ?? {}).filter(([id]) => !chosen.has(id) || unread.has(id)));
       const read = await ensurePoseReviews(record.project, record.storyboard!.scenes, others, provider, run);
+      answered = read?.fresh ?? true;
       if (read) {
         ({ record } = await save(projectId, {
           reviews: read.reviews, fixes: [], executions,
@@ -353,17 +402,20 @@ async function physicsJob(projectId: string, raw: unknown): Promise<{ name: stri
         }));
       }
     }
+    if (did !== "check") record = await checkAgain(first, { onProgress, shouldStop });
     const { project } = record;
     const scenes = record.storyboard!.scenes;
-    const due = posesToReview(project, scenes, record.poseReviews);
+    const due = uncheckedScenes(project, scenes, record.poseReviews);
     const stopped = shouldStop();
-    const missed = stopped ? [] : scenes.flatMap((scene, i) => chosen.has(scene.id) && (due.cards.includes(i) || due.prompts.includes(i)) ? [scene.sceneNumber] : []);
-    if (did === "check" && missed.length === chosen.size) throw new ValidationError("The planning model returned nothing usable, so nothing was changed. Try again.");
+    const missed = stopped ? [] : scenes.flatMap((scene, i) => chosen.has(scene.id) && due.has(i) ? [scene.sceneNumber] : []);
+    if (!answered && missed.length) throw new ValidationError("The planning model returned nothing usable, so nothing was changed. Try again.");
     const left = scenes.filter((scene) => chosen.has(scene.id))
       .flatMap((scene) => poseConflicts(project, scenes, record.poseReviews, scene.id).filter(needsSettling));
     const offered = left.filter((conflict) => usableSuggestions(scenes, conflict).length).length;
+    const timeline = sceneStateTimeline(project, scenes, record.sceneStates);
+    const states = scenes.filter((scene) => chosen.has(scene.id) && stateIssues(timeline.get(scene.id) ?? NOTHING_RECORDED).length).map((scene) => scene.sceneNumber);
     logEvent("physics.checked", { projectId, scenes: chosen.size, fixed, open: left.length, offered, missed: missed.length, trigger: "hand" });
-    return { record, checked: chosen.size - missed.length, fixed, open: left.length, offered, missed, behind, did, stopped };
+    return { record, checked: chosen.size - missed.length, fixed, open: left.length, offered, missed, behind, states, did, stopped };
   }, { canStop: true });
   return { name, job };
 }
@@ -378,29 +430,32 @@ async function correctCards(
   const upTo = unasked(record.project);
   let current = record;
   let fixes = 0;
-  const problem = (id: string) => currentPoseReview(current.project, current.storyboard!.scenes, current.poseReviews, id).card?.conflicts
-    .find((c) => mayBePlain(c) && !c.kept);
-  const due = record.storyboard!.scenes.filter(({ id }) => chosen.has(id) && problem(id));
+  const problems = (id: string) => currentPoseReview(current.project, current.storyboard!.scenes, current.poseReviews, id).card?.conflicts ?? [];
+  const next = (id: string, seen?: ReadonlySet<string>) => problems(id).find((c) => mayBePlain(c) && !c.kept && !seen?.has(c.why));
+  const due = record.storyboard!.scenes.filter(({ id }) => chosen.has(id) && next(id));
   for (const [done, { id }] of due.entries()) {
-    if (shouldStop?.()) break;
-    const { project, storyboard } = current;
-    const scenes = storyboard!.scenes;
-    const index = scenes.findIndex((scene) => scene.id === id);
-    // One before it may have settled this one as well.
-    const conflict = problem(id);
-    if (index < 0 || !conflict) continue;
-    const onStep = (detail: string) => onProgress?.({
-      phase: "Fixing scene cards", done, total: due.length, sceneNumber: scenes[index]!.sceneNumber, detail: stepOn("card", detail),
-    });
-    const found = await cardPoseOptions(caller, project, scenes, index, conflict.why, { upTo, onStep });
-    const option = found.find((candidate) => mayMakeUnasked(candidate, upTo));
-    if (option) onStep(`Bringing the scene's prompts into line: ${option.label}`);
-    const applied = option && await applyCard(caller, current, id, "auto", conflict, option.label, recordedCardChanges(scenes, option.changes));
-    // A card whose prompts could not follow would leave the two telling different stories.
-    if (applied && !applied.promptsLeft) { current = applied.record; fixes += 1; onSaved(); continue; }
-    const reviews = markTried(current.poseReviews ?? {}, id, conflict, found.map((candidate) => cardSuggestion(scenes, candidate)));
-    ({ record: current } = await save(project.id, { reviews, fixes: [] }));
-    onSaved();
+    const seen = new Set<string>();
+    // One before it may have settled this one as well, and it may have more than one of its own.
+    for (let conflict = next(id, seen); conflict; conflict = next(id, seen)) {
+      if (shouldStop?.()) return { record: current, fixes };
+      seen.add(conflict.why);
+      const { project, storyboard } = current;
+      const scenes = storyboard!.scenes;
+      const index = scenes.findIndex((scene) => scene.id === id);
+      const onStep = (detail: string) => onProgress?.({
+        phase: "Fixing scene cards", done, total: due.length, sceneNumber: scenes[index]!.sceneNumber, detail: stepOn("card", detail),
+      });
+      const known = problems(id).filter((c) => c !== conflict);
+      const found = await cardPoseOptions(caller, project, scenes, index, conflict.why, { upTo, known, onStep });
+      const option = found.find((candidate) => mayMakeUnasked(candidate, upTo));
+      if (option) onStep(`Bringing the scene's prompts into line: ${option.label}`);
+      const applied = option && await applyCard(caller, current, id, "auto", conflict, option.label, recordedCardChanges(scenes, option.changes));
+      // A card whose prompts could not follow would leave the two telling different stories.
+      if (applied && !applied.promptsLeft) { current = applied.record; fixes += 1; onSaved(); continue; }
+      const reviews = markTried(current.poseReviews ?? {}, id, conflict, found.map((candidate) => cardSuggestion(scenes, candidate)));
+      ({ record: current } = await save(project.id, { reviews, fixes: [] }));
+      onSaved();
+    }
   }
   return { record: current, fixes };
 }
@@ -429,14 +484,15 @@ async function acceptSuggestions(
   const changed = new Set<string>();
   const behind = new Set<number>();
   for (let [found] = waiting(); found && !shouldStop(); [found] = waiting()) {
-    const { key, scene, conflict: { where, why }, option } = found;
+    const { key, scene, conflict, option } = found;
+    const { where, why } = conflict;
     onProgress({
       phase: "Changing cards and prompts", done: Math.min(seen.size, total), total, sceneNumber: scene.sceneNumber, detail: stepOn(where, option.label), saved: fixes,
     });
     seen.add(key);
     try {
       const done = where === "card"
-        ? await applyCard(caller, record, scene.id, "user", { where, why }, option.label, option.changes)
+        ? await applyCard(caller, record, scene.id, "user", conflict, option.label, option.changes)
         : await applyPrompt(caller, record, scene, { where, problem: why, label: option.label, changes: option.changes });
       if (done?.record) {
         fixes += 1;
@@ -460,7 +516,7 @@ async function applyCard(
   record: ProjectRecord,
   sceneId: string,
   by: PoseFix["by"],
-  conflict: Pick<PoseConflict, "where" | "why">,
+  conflict: Problem,
   label: string,
   cards: Changes,
 ): Promise<{ record: ProjectRecord; promptsLeft: boolean } | null> {
@@ -468,17 +524,22 @@ async function applyCard(
   const scenes = record.storyboard!.scenes;
   const prompts: Changes = [];
   let promptsLeft = false;
-  for (const { sceneId: id, before, after } of cards.filter((change) => change.field === "actionDescription")) {
+  for (const id of new Set(cards.map((change) => change.sceneId))) {
+    // Every field that changed: a wall taken out of what we see is a change the prompts have to follow too.
+    const mine = cards.filter((change) => change.sceneId === id);
+    const [before, after] = (["before", "after"] as const).map((side) => mine.map((change) => change[side]).join("\n")) as [string, string];
     const index = scenes.findIndex((scene) => scene.id === id);
     const scene = scenes[index];
     if (!scene) return null;
     // An opening carried over from the scene before follows that scene's ending.
     const carried = scene.prompts.startFramePrompt === scenes[index - 1]?.prompts.endFramePrompt;
+    const own = poseConflicts(record.project, scenes, record.poseReviews, id).filter(mayBePlain)
+      .flatMap((c) => (c.where === "card" ? [] : [PLACE_FIELDS[c.where]]));
     const follow = await promptsFollowing(caller, before, after, {
       ...(carried ? {} : { startFramePrompt: scene.prompts.startFramePrompt }),
       endFramePrompt: scene.prompts.endFramePrompt,
       ...promptsBeside(scene.prompts, "end"),
-    });
+    }, own);
     if (!follow) { promptsLeft = true; continue; }
     prompts.push(...Object.entries(follow).map(([field, text]) => ({ sceneId: id, field, before: textOf(scene, field) ?? "", after: text! })));
   }
@@ -493,7 +554,7 @@ async function applyCard(
   if (by === "auto" && promptsLeft) return { record, promptsLeft };
   const index = scenes.findIndex((scene) => scene.id === sceneId);
   const saved = await save(record.project.id, {
-    reviews: reviewsAfterCardFix(record.project, scenes, after, record.poseReviews ?? {}, index),
+    reviews: reviewsAfterCardFix(record.project, scenes, after, record.poseReviews ?? {}, index, conflict),
     fixes: [poseFixMade(by, sceneId, conflict, label, [...cards, ...recordedPromptChanges(scenes, after)])],
     executions: [], action: "physics.corrected", detail: `Scene ${scenes[index]!.sceneNumber}: ${label}`,
   });
@@ -530,16 +591,24 @@ export async function actOnPose(projectId: string, sceneId: string, raw: unknown
   }
   return trackAgentRun(projectId, "storyboard", "Physics Check", async () => {
     const caller = poseCaller(provider);
-    const conflict = { where: request.where, why: request.problem };
+    const conflict = onRecord(record, sceneId, request.where, request.problem) ?? { where: request.where, why: request.problem };
     if (request.where === "card") {
       const done = await applyCard(caller, record, sceneId, "user", conflict, request.label, request.changes);
       if (!done) throw new ValidationError(MOVED);
       // Looked at and not corrected: the prompts may be the writer's own words.
       await checkUnchecked(projectId, { sceneIds: request.changes.map((change) => change.sceneId) });
-      return { record: await getProjectRecord(projectId), promptsLeft: done.promptsLeft };
+      return { record: await checkAgain(record), promptsLeft: done.promptsLeft };
     }
-    return applyPrompt(caller, record, scene, { ...request, where: request.where });
+    const done = await applyPrompt(caller, record, scene, { ...request, where: request.where });
+    await checkUnchecked(projectId, { sceneIds: [sceneId] });
+    return { ...done, record: await checkAgain(record) };
   });
+}
+
+/** That problem as it was found, wherever it is kept. */
+function onRecord({ project, storyboard, poseReviews }: ProjectRecord, sceneId: string, where: PosePlace, why: string): PoseConflict | undefined {
+  const review = currentPoseReview(project, storyboard?.scenes ?? [], poseReviews, sceneId);
+  return POSE_PARTS.flatMap((part) => review[part]?.conflicts ?? []).find((conflict) => conflict.where === where && conflict.why === why);
 }
 
 async function suggest(
@@ -549,28 +618,38 @@ async function suggest(
   { where, problem, wish }: { where: PoseConflict["where"]; problem: string; wish?: string },
 ): Promise<PoseSuggestion[]> {
   const scenes = record.storyboard!.scenes;
+  const scene = scenes[index]!;
+  const conflict = onRecord(record, scene.id, where, problem);
+  const known = poseConflicts(record.project, scenes, record.poseReviews, scene.id).filter((c) => c !== conflict);
   if (where === "card") {
-    return (await cardPoseOptions(caller, record.project, scenes, index, problem, { wish }))
+    return (await cardPoseOptions(caller, record.project, scenes, index, problem, { wish, known: known.filter((c) => c.where === "card") }))
       .map((option) => cardSuggestion(scenes, option));
   }
-  const scene = scenes[index]!;
-  const field = where === "start" ? "startFramePrompt" : "endFramePrompt";
-  return (await promptPoseOptions(caller, scene.prompts[field], problem, promptContext(scene, where), scene.frameVisibility?.[where] ?? [], { wish }))
-    .map(({ label, story, after }) => ({ label, ...(story ? { story } : {}), changes: [{ sceneId: scene.id, field, before: scene.prompts[field], after }] }));
+  const field = PLACE_FIELDS[where];
+  if (where === "edit" || where === "clip" || (conflict && partOf(conflict) === "action")) {
+    if (!scene.prompts[field]?.trim()) throw new ValidationError(`This scene has no ${where === "edit" ? "end-frame edit" : "clip"} prompt to change.`);
+    return (await actionPoseOptions(caller, record.project, scene, where, problem, { wish, known: known.filter((c) => partOf(c) === "action") }))
+      .map(({ label, after }) => ({ label, changes: [{ sceneId: scene.id, field, before: scene.prompts[field] ?? "", after }] }));
+  }
+  const before = scene.prompts[field] ?? "";
+  return (await promptPoseOptions(caller, before, problem, promptContext(scene, where), scene.frameVisibility?.[where] ?? [], { wish }))
+    .map(({ label, story, after }) => ({ label, ...(story ? { story } : {}), changes: [{ sceneId: scene.id, field, before, after }] }));
 }
 
 async function applyPrompt(
   caller: PoseCaller,
   record: ProjectRecord,
   scene: Scene,
-  request: { where: "start" | "end"; problem: string; label: string; changes: Changes },
+  request: { where: Exclude<PosePlace, "card">; problem: string; label: string; changes: Changes },
 ): Promise<PoseActed> {
   const cast = await resolveProjectCast(record.project);
   const scenes = record.storyboard!.scenes;
-  const field = request.where === "start" ? "startFramePrompt" : "endFramePrompt";
+  const { where } = request;
+  const field = PLACE_FIELDS[where];
   const [change] = request.changes;
   if (request.changes.length !== 1 || change!.sceneId !== scene.id || change!.field !== field) throw new ValidationError("That is not a change to this prompt.");
-  const beside = await promptsFollowing(caller, change!.before, change!.after, promptsBeside(scene.prompts, request.where));
+  // The edit and the clip are what the two pictures lead to, so nothing follows from them.
+  const beside = where === "edit" || where === "clip" ? {} : await promptsFollowing(caller, change!.before, change!.after, promptsBeside(scene.prompts, where));
   const with_ = (extra: Changes) => scenesWith(record, cast, [change!, ...extra]);
   const extra = Object.entries(beside ?? {}).map(([name, text]) => ({ sceneId: scene.id, field: name, before: textOf(scene, name) ?? "", after: text! }));
   let after = with_(extra);
@@ -580,11 +659,10 @@ async function applyPrompt(
     promptsLeft = true;
     after = with_([])!;
   }
-  const known = currentPoseReview(record.project, scenes, record.poseReviews, scene.id).prompts?.conflicts
-    .find((conflict) => conflict.where === request.where && conflict.why === request.problem);
+  const conflict = onRecord(record, scene.id, where, request.problem) ?? { where, why: request.problem };
   const saved = await save(record.project.id, {
-    reviews: reviewsAfterPromptFix(record.project, scenes, after, record.poseReviews ?? {}, known),
-    fixes: [poseFixMade("user", scene.id, { where: request.where, why: request.problem }, request.label, recordedPromptChanges(scenes, after))],
+    reviews: reviewsAfterPromptFix(record.project, scenes, after, record.poseReviews ?? {}, scene.id, conflict),
+    fixes: [poseFixMade("user", scene.id, conflict, request.label, recordedPromptChanges(scenes, after))],
     executions: [], action: "physics.corrected", detail: `Scene ${scene.sceneNumber}: ${request.label}`,
   });
   if (!saved.fixes.length) throw new ValidationError(MOVED);
@@ -596,9 +674,10 @@ async function keepPose(projectId: string, sceneId: string, { where, problem, ke
   const record = await getProjectRecord(projectId);
   const scenes = record.storyboard?.scenes ?? [];
   const scene = scenes.find((candidate) => candidate.id === sceneId);
-  const part = where === "card" ? "card" : "prompts";
-  const review = currentPoseReview(record.project, scenes, record.poseReviews, sceneId)[part];
-  if (!scene || !review?.conflicts.some((conflict) => conflict.where === where && conflict.why === problem)) throw new ValidationError(MOVED);
+  const found = onRecord(record, sceneId, where, problem);
+  const part = found && partOf(found);
+  const review = part && currentPoseReview(record.project, scenes, record.poseReviews, sceneId)[part];
+  if (!scene || !part || !review) throw new ValidationError(MOVED);
   const updated: ProjectRecord = {
     ...record,
     poseReviews: {
@@ -626,13 +705,14 @@ export async function undoPoseFix(projectId: string, fixId: string): Promise<Pro
   const index = scenes.findIndex((scene) => scene.id === fix.sceneId);
   const poseReviews: PoseReviews = { ...record.poseReviews };
   if (index >= 0 && fix.problem) {
-    const kept: PoseConflict = { code: "pose_impossible", where: fix.where, statements: [], why: fix.problem, kept: true };
-    poseReviews[fix.sceneId] = {
-      ...poseReviews[fix.sceneId],
-      ...(fix.where === "card"
-        ? { card: { key: cardPoseKey(record.project, scenes, index), conflicts: [kept] } }
-        : { prompts: { key: promptPoseKey(scenes[index]!) ?? "", conflicts: [kept] } }),
-    };
+    const kept: PoseConflict = { code: fix.code ?? "pose_impossible", where: fix.where, statements: fix.statements ?? [], why: fix.problem, kept: true };
+    const part = partOf(kept);
+    const key = {
+      card: cardPoseKey(record.project, scenes, index), prompts: promptPoseKey(scenes[index]!) ?? "", action: actionPoseKey(record.project, scenes[index]!) ?? "",
+    }[part];
+    // What else is known of the scene stays known: taking one correction back says nothing about the rest.
+    const rest = currentPoseReview(record.project, record.storyboard.scenes, record.poseReviews, fix.sceneId)[part]?.conflicts ?? [];
+    poseReviews[fix.sceneId] = { ...poseReviews[fix.sceneId], [part]: { key, conflicts: [...rest, kept] } };
   }
   const updated: ProjectRecord = {
     ...withBoard(record, scenes),

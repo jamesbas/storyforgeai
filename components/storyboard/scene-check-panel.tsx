@@ -21,7 +21,9 @@ export type PhysicalSetting = "on" | "off" | "style";
 function PhysicalLine({ check, setting }: { check: SceneCheck; setting: PhysicalSetting }) {
   const found = check.findings.filter(isPhysicalFinding).length;
   const [text, warn] = ((): [string, boolean] => {
-    if (found) return [`included — ${found} of the findings below, marked "physical".`, false];
+    const partly = check.physical === "partly" ? " Part of this scene has not been read since it last changed: run a Physics check, then check again." : "";
+    if (found) return [`included — ${found} of the findings below, marked "physical".${partly}`, Boolean(partly)];
+    if (partly) return [`only partly included — no problems found in what was read.${partly}`, true];
     if (check.physical === "included") return ["included — no problems found.", false];
     if (check.physical === "nothing_recorded") {
       return ["included, but nobody held and nothing carried is recorded here, so there was nothing to check.", false];

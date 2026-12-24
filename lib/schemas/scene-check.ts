@@ -121,11 +121,12 @@ export const sceneCheckSchema = z.object({
   detail: z.string().max(500).optional(),
   /**
    * Whether the recorded physical state was part of this check: `included`,
+   * `partly` when some of the scene's own texts had not been read,
    * `nothing_recorded` when the card gives it nothing to look at, or `unread`
    * when there was no current reading of the card. Absent where the project does
    * not track it, and on results from before this was recorded.
    */
-  physical: z.enum(["included", "nothing_recorded", "unread"]).optional().catch(undefined),
+  physical: z.enum(["included", "partly", "nothing_recorded", "unread"]).optional().catch(undefined),
 });
 export type SceneCheck = z.infer<typeof sceneCheckSchema>;
 

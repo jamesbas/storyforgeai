@@ -342,7 +342,10 @@ export const videoPromptSystem = (segmentSeconds: number) =>
   "Name the speaker before every line by their exact name — Ana says, \"...\" Ben replies, " +
   "\"...\" — never only he, she or they, even when the speaker was named a sentence earlier. " +
   "Speech and physical action happen concurrently; do not stop the movement for an exchange " +
-  "or append a separate conversation after the action has finished. Keep delivery and movement " +
+  "or append a separate conversation after the action has finished. The exception is a mouth " +
+  "that is busy: nobody speaks aloud while kissing, drinking, eating, blowing or covered, so " +
+  "give the line to the moment just before or just after, unless the card makes it a voice-over. " +
+  "Keep delivery and movement " +
   "directions outside the quotation marks, and do not invent extra action to accompany speech. " +
   // Every published image-to-video guide says the same thing in different
   // words: a clip has a finite motion budget, and each additional independent
@@ -351,6 +354,11 @@ export const videoPromptSystem = (segmentSeconds: number) =>
   // Described rather than named. Given the words "dominant action" a model will
   // write "the robot performs its dominant action:" and the video model renders
   // that phrase as description — the instruction arrives in the picture.
+  // Two sound keyframes can have a clip between them that uses a hand before it is untied.
+  "Tell the movement in the order it happens, with what makes each act possible before the act: " +
+  "someone comes within reach before touching, is let go before using a tied hand, and has a " +
+  "thing in hand before using it. Every body and every thing is held up by something from the " +
+  "first moment to the last. " +
   "Give the clip one thing that happens, and at most one smaller movement alongside it, each " +
   "with its direction and pace. One camera move at a time; if the camera is locked, say so " +
   "explicitly rather than omitting it. " +

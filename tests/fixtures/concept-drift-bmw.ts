@@ -289,6 +289,8 @@ export type AgentLabel =
   | "scene_state"
   | "pose_cards"
   | "pose_prompts"
+  | "pose_action"
+  | "pose_action_fix"
   | "pose_card_fix"
   | "pose_prompt_fix"
   | "pose_follow"
@@ -314,6 +316,8 @@ const AGENT_PREFIXES: readonly (readonly [string, AgentLabel])[] = [
   ["You are the Scene State Reader", "scene_state"],
   ["You are the Feasibility Reviewer", "pose_cards"],
   ["You are the Pose Reviewer", "pose_prompts"],
+  ["You are the Action Reviewer", "pose_action"],
+  ["You correct one text of a scene", "pose_action_fix"],
   ["You are the Feasibility Fixer", "pose_card_fix"],
   ["You correct one image prompt", "pose_prompt_fix"],
   ["You bring the prompts of one film scene", "pose_follow"],

@@ -6,7 +6,7 @@ import {
   stripMotion,
   withoutShotDirections,
 } from "@/lib/agents/still-frame";
-import { namesExplicitContent } from "@/lib/agents/explicitness";
+import { namesExplicitContent, withoutEverydaySense } from "@/lib/agents/explicitness";
 import {
   isTighterThan,
   minimumShotSizeFor,
@@ -257,12 +257,39 @@ const EUPHEMISMS: readonly RegExp[] = [
 const ACT_MANNER =
   String.raw`(?=\s*(?:[.,;:!?)\u2014\u2013-]|$)|\s+(?:from behind|from the back|slowly|again|deep(?:er|ly)?|fully|completely|hard|roughly|gently|in one)\b)`;
 const SEX_ACT = new RegExp(
-  String.raw`\b(?:sex|sexual|intercourse|penetrat\w*|thrust\w*|straddl\w*|riding|mounts?|mounted|fellati\w*|blow ?job|cunnilingus|going down on|masturbat\w*|orgasm\w*|climax(?:es|ed|ing)|ejaculat\w*|fuck\w*|cocks?|dicks?|pussy|cunt|penis|vagina|vulva|labia|clitoris|clit|genitals?|makes? love|lovemaking|` +
+  String.raw`\b(?:(?<!\b(?:opposite|same|fairer|weaker)[ -])sex(?! of (?:the|a|his|her|their)\b)|sexual|intercourse|fellati\w*|blow ?job|cunnilingus|going down on|masturbat\w*|orgasm\w*|climax(?:es|ed|ing)|ejaculat\w*|fuck\w*|cocks?|pussy|cunt|penis|vagina|vulva|labia|clitoris|clit|genitals?|makes? love|lovemaking|` +
     String.raw`(?:engages?|enters?) (?:her|him)${ACT_MANNER}|` +
     String.raw`takes (?:her|him)(?=\s+(?:from behind|from the back|hard|deep(?:er|ly)?|roughly|fully|completely)\b)|` +
     String.raw`takes (?:her|him) (?:in|into) (?:her|his|their) (?:mouth|hands?))\b`,
   "i",
 );
+/** Case matters here: it is also somebody's name. */
+const SEX_ACT_LOWER = new RegExp(String.raw`\bdicks?\b`);
+
+/**
+ * Verbs an act shares with horses, bicycles, stairs and rockets.
+ *
+ * On their own these named an act wherever they stood, so "a boy is riding his
+ * bicycle" and "a television is mounted on the wall" were both read as one, and
+ * the exclusions written for an act went out with the picture. They count only
+ * where a person is the object, or where the card leaves somebody bare.
+ */
+const SHARED_VERB = String.raw`(?:penetrat|thrust|straddl|rid|mount)(?:e|es|ed|s|ing)?`;
+const SOMEBODY =
+  String.raw`(?:him|them|each other|one another|her(?!\s+(?:own\s+)?(?:[\w-]+\s+){0,2}(?:board|chair|bench|stool|seat|broom)\b)|` +
+  String.raw`(?:the|a|an|another|her|his|both) (?:[\w-]+ ){0,2}(?:m[ae]n|wom[ae]n|guys?|husband|wife|lover|partner|stranger|girlfriend|boyfriend))`;
+const SHARED_WITH_SOMEBODY = new RegExp(
+  String.raw`\b${SHARED_VERB}\s+(?:\w+ly\s+|deep(?:er)?\s+|hard(?:er)?\s+)?(?:(?:in|into|inside|against|onto)\s+)?${SOMEBODY}\b`,
+  "i",
+);
+/** The same with somebody's name, which only its capital tells from a thing. */
+const SHARED_WITH_NAME = new RegExp(
+  String.raw`\b${SHARED_VERB}\s+(?:(?:into|inside|against|onto)\s+)?\p{Lu}\p{L}+`,
+  "u",
+);
+const SHARED = new RegExp(String.raw`\b${SHARED_VERB}\b`, "i");
+const RIDABLE =
+  /\b(?:horse\w*|pon(?:y|ies)|mares?|stallions?|mules?|donkeys?|camels?|elephants?|bulls?|bikes?|bicycles?|motorcycles?|motorbikes?|scooters?|mopeds?|tricycles?|unicycles?|skateboards?|surfboards?|snowboards?|sleds?|sleighs?|saddles?|carousels?|roller ?coasters?|dragons?|broomsticks?|jet ?skis?|snowmobiles?|tractors?|bus(?:es)?|trains?|trams?|subway|escalators?|elevators?)\b/i;
 
 /**
  * Whether the scene leaves anyone out of their clothes.
@@ -450,9 +477,58 @@ function shownText(scene: SceneDraft): string {
   return cardText(scene).replace(REPORTED_CLAUSE, " ");
 }
 
+/** Whether this text puts a sexual act in the picture, however coyly it says so. */
+function textDepictsAct(raw: string): boolean {
+  const text = withoutEverydaySense(raw);
+  if (SEX_ACT.test(text) || SEX_ACT_LOWER.test(text)) return true;
+  if (!SHARED.test(text) || RIDABLE.test(text)) return false;
+  return UNDRESSED_STATE.test(text) || SHARED_WITH_SOMEBODY.test(text) || SHARED_WITH_NAME.test(text);
+}
+
 /** Whether the card puts a sexual act in this scene, however coyly it says so. */
 export function depictsSexAct(scene: SceneDraft): boolean {
-  return SEX_ACT.test(shownText(scene));
+  return textDepictsAct(shownText(scene));
+}
+
+/** Words that put what follows them after what came before. */
+const COMES_LATER =
+  /\b(?:then|later|finally|eventually|at last|afterwards?|after (?:that|which)|until|before|only (?:at|when|then|after)|(?:by|at|towards?) the (?:very )?end|in the (?:last|final|closing) (?:moments?|seconds?|instant))\b/i;
+/** People who are not at each other yet, or are on their way. */
+const STILL_APART =
+  /\b(?:apart|across the (?:room|hall|street|yard|floor)|opposite (?:ends?|sides?|corners?)|(?:far|other) (?:end|side) of|in the doorway|(?:met(?:re|er)s?|feet|paces?|steps?) (?:away|apart|from|back)|not (?:yet )?touching|without touching|no contact|(?:walk|step|cross|move|come|climb|crawl)(?:s|es|ed|ing)? (?:in|over|up|closer|towards?|across|to)|approach\w*)\b/i;
+
+/**
+ * Whether the act comes after the instant the scene opens on.
+ *
+ * Asked for anatomy and contact there, an opening that rightly shows two people
+ * still apart was retried and then had the later event written into it. Only
+ * where the action itself puts the act later: a card that opens on scenery, or
+ * says nothing of order, is held to the act in both frames as before.
+ */
+export function actBeginsLater(scene: SceneDraft): boolean {
+  const sentences = splitSentences((scene.actionDescription ?? "").replace(REPORTED_CLAUSE, " "));
+  const at = sentences.findIndex(textDepictsAct);
+  if (at < 0) return false;
+  const own = sentences[at]!;
+  const marker = COMES_LATER.exec(own);
+  // Within one sentence, only an act that stands after the marker comes later.
+  const sequenced = marker !== null && !textDepictsAct(own.slice(0, marker.index)) &&
+    (at > 0 || /\p{L}/u.test(own.slice(0, marker.index)));
+  return sequenced || (at > 0 && STILL_APART.test(sentences.slice(0, at).join(" ")));
+}
+
+/** Whether this frame is one the act has to be seen in. */
+const showsAct = (scene: SceneDraft, frame: "start" | "end"): boolean =>
+  depictsSexAct(scene) && !(frame === "start" && actBeginsLater(scene));
+
+const HIDDEN_BY_DESIGN =
+  /\b(?:hidden|conceal\w*|obscured|unseen|out of (?:view|sight|shot|frame)|not visible|off[- ]?frame|below (?:the )?frame|outside (?:the )?(?:frame|picture)|blocked from view|cropped (?:out|away))\b/i;
+const FACE_ONLY =
+  /\b(?:(?:face|head)s?[- ]only|only (?:her|his|their|the) (?:face|head)s?|(?:face|head)s? fill\w* the (?:frame|picture))\b/i;
+
+/** Whether a prompt means the parts an act joins to be seen, rather than cropped away or hidden. */
+export function meansAnatomySeen(prompt: string): boolean {
+  return GENITAL_ANATOMY.test(prompt) && !HIDDEN_BY_DESIGN.test(prompt) && !FACE_ONLY.test(prompt);
 }
 
 /** Whether the card leaves anyone bare, whether or not an act follows. */
@@ -460,13 +536,17 @@ function depictsUndress(scene: SceneDraft): boolean {
   return UNDRESSED_STATE.test(shownText(scene)) || depictsSexAct(scene);
 }
 
-/** Sentences of the card that state outright what happens. */
-function explicitSentences(scene: SceneDraft): string[] {
+/** Sentences of the card that state outright what happens; for an opening, none from after the act has begun. */
+function explicitSentences(scene: SceneDraft, frame: "start" | "end"): string[] {
+  const action = splitSentences(scene.actionDescription ?? "");
+  const begins = action.findIndex(textDepictsAct);
   // Filtered on the sentence with its talk removed, but the whole sentence is
   // what gets pasted: a line that is only dialogue drops out, while one that
   // speaks and acts keeps both halves rather than arriving as a fragment.
-  return [scene.actionDescription, scene.visualDescription, scene.storyBeat]
-    .flatMap((field) => splitSentences(field ?? ""))
+  return [
+    ...(frame === "start" && begins >= 0 ? action.slice(0, begins + 1) : action),
+    ...[scene.visualDescription, scene.storyBeat].flatMap((field) => splitSentences(field ?? "")),
+  ]
     .filter((sentence) => namesExplicitContent(sentence.replace(REPORTED_CLAUSE, " ")));
 }
 
@@ -882,7 +962,7 @@ export function gateImagePrompt(
 
   // Anatomy, contact and position can only be asked of a frame that depicts an
   // act. Clothing is asked of any frame the card leaves someone bare in.
-  if (depictsSexAct(ctx.scene)) {
+  if (showsAct(ctx.scene, frame)) {
     if (!GENITAL_ANATOMY.test(text)) codes.push("anatomy_unnamed");
     if (!CONTACT.test(text)) codes.push("contact_unstated");
     if (!POSITION.test(text)) codes.push("position_unstated");
@@ -1072,7 +1152,11 @@ export function gateRepairDirective(
   return (
     " Your previous answer was rejected and this is your one retry: " +
     reasons.join("; ") +
-    ". Rewrite both frame prompts in full. Describe the visible state at that exact instant."
+    ". Rewrite both frame prompts in full. Describe the visible state at that exact instant." +
+    (ctx.explicit && depictsSexAct(ctx.scene) && actBeginsLater(ctx.scene)
+      ? " The start frame comes before that contact: keep everyone there as the card opens, and " +
+        "show the contact in the end frame only."
+      : "")
   );
 }
 
@@ -1112,7 +1196,7 @@ export function repairImagePrompt(
   let body = withoutActGuard(prompt).trim();
   const dressesParticipant =
     codes.includes("wardrobe_contradicts_act") &&
-    depictsSexAct(ctx.scene) &&
+    showsAct(ctx.scene, frame) &&
     inventedGarments(body, established, scope).length > 0;
   if (dressesParticipant) {
     body = withoutInventedGarments(body, established, scope);
@@ -1180,7 +1264,7 @@ export function repairImagePrompt(
     }
   }
   if (unnamed) {
-    for (const sentence of explicitSentences(ctx.scene)) {
+    for (const sentence of explicitSentences(ctx.scene, frame)) {
       if (SHOT_DIRECTION_IN_STILL.test(sentence)) continue;
       const text = unsaid(sentence);
       if (text) restate(text);

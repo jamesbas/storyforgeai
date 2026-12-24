@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { currentPoseReview, needsSettling, poseConflicts, usableSuggestions, promptPoseKey, type PoseProject } from "@/lib/agents/pose-review";
+import { needsSettling, playedTexts, poseConflicts, uncheckedScenes, usableSuggestions, type PoseProject } from "@/lib/agents/pose-review";
 import type { PoseFix, PosePlace, PoseReviews } from "@/lib/schemas/pose-review";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 
@@ -9,7 +9,7 @@ type Change = PoseFix["changes"][number];
 type Suggestion = { label: string; why?: string; story?: string; changes: Change[] };
 type Asked = { where: PosePlace; problem: string; options: Suggestion[] };
 
-const PLACE: Record<PosePlace, string> = { card: "Scene card", start: "Start frame", end: "End frame" };
+const PLACE: Record<PosePlace, string> = { card: "Scene card", start: "Start frame", end: "End frame", edit: "End-frame edit", clip: "Clip" };
 const FIELD: Record<string, string> = {
   storyBeat: "Card: beat", visualDescription: "Card: what we see", actionDescription: "Card: action",
   startFramePrompt: "Start frame", endFramePrompt: "End frame", endFrameEditPrompt: "End-frame edit", videoPromptSegment: "Clip",
@@ -95,8 +95,9 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
   const conflicts = poseConflicts(project, scenes, reviews, scene.id).sort((a, b) => Number(needsSettling(b)) - Number(needsSettling(a)));
   const open = conflicts.filter(needsSettling).length;
   const notes = conflicts.length - open;
-  const review = currentPoseReview(project, scenes, reviews, scene.id);
-  const checked = Boolean(review.card && (review.prompts || promptPoseKey(scene) === undefined));
+  const checked = !uncheckedScenes(project, scenes, reviews).has(scenes.findIndex((candidate) => candidate.id === scene.id));
+  const played = playedTexts(project, scene);
+  const places = (Object.keys(PLACE) as PosePlace[]).filter((where) => (where !== "edit" && where !== "clip") || played[where]);
   const made = fixes.filter((fix) => fix.sceneId === scene.id && !fix.undone);
   const numbers = new Map(scenes.map((candidate) => [candidate.id, candidate.sceneNumber]));
   const off = busy || working !== null;
@@ -138,7 +139,8 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
       setWish("");
       setMessage(promptsLeft
         ? "Changed. The scene's other prompts could not be brought into line, so rewrite them before rendering."
-        : `Changed${place.where === "card" ? ", and the scene's prompts with it" : ""}. Re-render the keyframes to see it.`);
+        : place.where === "clip" ? "Changed. Render the clip again to see it."
+          : `Changed${place.where === "card" ? ", and the scene's prompts with it" : ""}. Re-render the keyframes to see it.`);
       onSaved?.(record);
     });
   };
@@ -194,7 +196,7 @@ export function PhysicsPanel({ projectId, project, scene, scenes, reviews, fixes
           <div className="flex flex-wrap gap-2">
             <select aria-label="What to change" value={target} disabled={off} onChange={(e) => setTarget(e.target.value as PosePlace)}
               className="rounded-md border border-white/10 bg-canvas px-2 py-1 text-[11px] text-slate-200">
-              {(Object.keys(PLACE) as PosePlace[]).map((where) => <option key={where} value={where}>{PLACE[where]}</option>)}
+              {places.map((where) => <option key={where} value={where}>{PLACE[where]}</option>)}
             </select>
             <input id={`physics-wish-${scene.id}`} value={wish} maxLength={600} disabled={off} onChange={(e) => setWish(e.target.value)}
               placeholder="Have him kneel instead" className="min-w-48 flex-1 rounded-md border border-white/10 bg-canvas px-2 py-1 text-[11px] text-slate-200" />

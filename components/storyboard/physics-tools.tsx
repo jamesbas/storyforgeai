@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ScenePicker } from "@/components/storyboard/scene-picker";
-import { mayBePlain, needsSettling, poseConflicts, posesToReview, usableSuggestions } from "@/lib/agents/pose-review";
+import { mayBePlain, needsSettling, poseConflicts, uncheckedScenes, usableSuggestions } from "@/lib/agents/pose-review";
 import { currentState } from "@/lib/agents/scene-state";
 import { framesOutOfDate } from "@/lib/media/frame-staleness";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
@@ -10,7 +10,7 @@ import type { AgentRun, AgentRunResult } from "@/lib/services/agent-runs";
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 export const sceneList = (numbers: readonly number[]): string => `scene${numbers.length === 1 ? "" : "s"} ${numbers.join(", ")}`;
-const PLACE = { card: "Scene card", start: "Start frame prompt", end: "End frame prompt" } as const;
+const PLACE = { card: "Scene card", start: "Start frame prompt", end: "End frame prompt", edit: "End-frame edit", clip: "Clip prompt" } as const;
 /** The jobs these buttons start, by the names they run under. */
 export const PHYSICS_JOBS: readonly string[] = ["Physics check", "Fixing physics", "Using the suggested fixes"];
 
@@ -43,8 +43,8 @@ export function PhysicsTools({ projectId, record, disabled = false, run = null, 
   const [passedOver, setPassedOver] = useState<ReadonlySet<string>>(new Set());
   const { project } = record;
   const scenes = record.storyboard?.scenes ?? [];
-  const due = posesToReview(project, scenes, record.poseReviews);
-  const unchecked = scenes.filter((_, i) => due.cards.includes(i) || due.prompts.includes(i));
+  const due = uncheckedScenes(project, scenes, record.poseReviews);
+  const unchecked = scenes.filter((_, i) => due.has(i));
   const found = scenes.flatMap((scene) => poseConflicts(project, scenes, record.poseReviews, scene.id).map((conflict) => ({ scene, conflict })));
   const open = found.filter(({ conflict }) => needsSettling(conflict));
   const openScenes = scenes.filter((scene) => open.some((entry) => entry.scene === scene));
@@ -103,8 +103,9 @@ export function PhysicsTools({ projectId, record, disabled = false, run = null, 
         </button>
       </div>
       <p className="text-[11px] text-slate-500">
-        A check reads the scene cards and keyframe prompts for poses, contacts and holds a body could not manage, and
-        changes nothing. Allow about three minutes for every six scenes.
+        A check reads the scene cards, the keyframe prompts and how each scene plays from one picture to the other, for
+        poses, contacts and holds a body could not manage, a step out of order, or a touch given to the wrong person. It
+        changes nothing. Allow about five minutes for every six scenes.
       </p>
       {ended ? <p className={`text-[11px] ${ended.failed ? "text-red-300" : "text-emerald-300"}`} role={ended.failed ? "alert" : "status"}>{ended.message}</p> : null}
       {error ? <p className="text-[11px] text-red-300" role="alert">{error}</p> : null}
@@ -130,7 +131,7 @@ export function PhysicsTools({ projectId, record, disabled = false, run = null, 
             <button type="button" onClick={() => void start({ sceneIds: [...new Set(accepted.map(({ scene }) => scene.id))], accept: true })} disabled={off || !accepted.length} data-testid="physics-accept" className={main}>
               {accepted.length === 1 ? "Use the suggested fix" : `Use ${accepted.length === offered.length ? "all" : "these"} ${accepted.length} suggested fixes`}
             </button>
-            <span className="text-[11px]">Each passed the physics check, but changes more than a pose. Untick a scene to leave it out.</span>
+            <span className="text-[11px]">Each passed the physics check, but changes more than a pose, or how the clip plays. Untick a scene to leave it out.</span>
           </div>
           <ul className="mt-2 space-y-1.5">
             {offered.map(({ scene, conflict, option }) => (

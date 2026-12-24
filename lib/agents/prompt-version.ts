@@ -87,7 +87,9 @@ export const PROMPT_VERSIONS = {
   // no longer restates appearance the reference images carry.
   // v11: given the scene's approved concept requirements and the seat rule.
   // v12: the seat rule only for a scene whose card has a seat or a vehicle.
-  videoPrompt: "video-prompt-v12",
+  // v13: movement is told in the order it can happen, and nobody speaks aloud
+  // while their mouth is busy.
+  videoPrompt: "video-prompt-v13",
   variants: "variants-v2",
   // v2: the concept's stated skin tone or ethnicity for people outside the cast
   // is quoted and required wherever they are described.
@@ -130,8 +132,12 @@ export const PROMPT_VERSIONS = {
   // show them.
   requirementBinding: "requirement-binding-v1",
   // v1: where each body and object is at both ends of a scene, and what changes.
-  sceneState: "scene-state-v1",
-  poseReview: "pose-review-v2",
+  // v2: also read from what a card says we see, and a second unnamed hand is the
+  // left one rather than the right again.
+  sceneState: "scene-state-v2",
+  // v3: cards are read with what they say we see, and each scene is also read as
+  // it plays: the card against both pictures, the edit and the clip.
+  poseReview: "pose-review-v3",
 } as const;
 
 /**
