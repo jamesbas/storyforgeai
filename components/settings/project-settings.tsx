@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { ChecksTable } from "@/components/shared/checks-table";
 import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import Link from "next/link";
 import { LoraSelector } from "@/components/settings/lora-selector";
@@ -243,6 +244,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
   const [clipSeconds, setClipSeconds] = useState<number | null>(null);
   const [confirmClip, setConfirmClip] = useState(false);
   const [choice, setChoice] = useState<ModelChoice | null>(null);
+  /** The model that is sent images, "" when there is none, null until known. */
+  const [visionModel, setVisionModel] = useState<string | null>(null);
 
   const loadModels = useCallback(async (all: boolean, rediscover = false) => {
     const suffix = all ? "" : "&installed=1";
@@ -311,6 +314,20 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       await loadChoice();
     })();
   }, [projectId, showAll, loadModels, loadChoice]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/settings/planning-model", { cache: "no-store" });
+        if (res.ok) {
+          const { settings } = (await res.json()) as { settings?: { effectiveVisionModel?: string } };
+          setVisionModel(settings?.effectiveVisionModel ?? null);
+        }
+      } catch {
+        // Left unknown, so nothing is claimed about it either way.
+      }
+    })();
+  }, []);
 
   // Only the characters this project pinned are worth showing here.
   useEffect(() => {
@@ -1157,6 +1174,20 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             How StoryForge checks its own work, in the order it happens. Only the first makes prompts
             slower to write. Not sure? Pick the options marked <em>recommended</em>.
           </p>
+          <ChecksTable />
+          {visionModel ? (
+            <p className="text-xs text-slate-500" data-testid="vision-in-use">
+              Images are looked at by <code>{visionModel}</code>, set under AI planning models in{" "}
+              <Link href="/settings" className="text-accent underline underline-offset-2">Global settings</Link>.
+            </p>
+          ) : null}
+          {visionModel === "" ? (
+            <p className="text-xs text-amber-200" data-testid="no-vision-model">
+              No model here can look at images. Check keyframes will find nothing, and the QC agent can only
+              compare the prompts with the scene card. Choose a vision model under AI planning models in{" "}
+              <Link href="/settings" className="underline underline-offset-2">Global settings</Link>.
+            </p>
+          ) : null}
 
           <CheckSetting
             label="Physics checks"
@@ -1230,6 +1261,26 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
           </CheckSetting>
 
           <CheckSetting
+            label="QC agent"
+            when="After a scene has finished rendering"
+            hint={project.qcEnabled
+              ? "Grades each finished scene against its card. One that fails is marked Needs review, with notes on the scene. Nothing is rendered again for you."
+              : "Finished scenes are not graded. Worth turning on for a final version, when you want a second opinion on every scene."}
+            time={project.qcEnabled ? "Adds one more AI call for each scene." : undefined}
+          >
+            <select
+              value={project.qcEnabled ? "on" : "off"}
+              disabled={busy}
+              aria-label="QC agent"
+              onChange={(e) => void save({ qcEnabled: e.target.value === "on" })}
+              className={CHECK_SELECT}
+            >
+              <option value="off">Off (recommended)</option>
+              <option value="on">Grade every finished scene</option>
+            </select>
+          </CheckSetting>
+
+          <CheckSetting
             label="Check scenes before re-rendering them"
             when="When you choose scenes to render again"
             hint={(project.checkFirst ?? "off") === "off"
@@ -1281,8 +1332,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
                 reading on the scene&apos;s <strong>Physical state</strong> row.
               </li>
               <li>
-                <strong>Keyframe checks</strong> need a vision model. With Physics checks on, they also look
-                at whether someone who should be held still is, and who has each object.
+                The <strong>QC agent</strong> judges a scene against its card and prompts as they are now,
+                including anything Physics checks corrected. It is not told what Physics checks found.
               </li>
               <li>
                 A full run checks every keyframe before any clip is made. Where a run has already made its
@@ -1295,30 +1346,6 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
               </li>
             </ul>
           </details>
-        </div>
-        <div className="space-y-2 border-t border-white/10 pt-4">
-          <label className="flex items-start gap-3">
-            <input
-              type="checkbox"
-              checked={Boolean(project.qcEnabled)}
-              disabled={busy}
-              onChange={(e) => void save({ qcEnabled: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded border-white/20 bg-canvas accent-accent"
-            />
-            <span>
-              <span className="block text-sm font-semibold">Grade scenes with the QC agent</span>
-              <span className="mt-1 block text-xs text-slate-500">
-                Off by default. QC is a full LLM round-trip per scene once rendering finishes, on
-                the same GPU that just did the work — minutes of extra runtime for a batch.
-              </span>
-            </span>
-          </label>
-          {project.qcEnabled ? (
-            <p className="text-xs text-amber-300/90">
-              Set <code>OPENAI_VISION_MODEL</code> for QC to judge the rendered frames. Without it
-              it reviews prompt text only and cannot comment on how anything looks.
-            </p>
-          ) : null}
         </div>
       </CollapsibleSection>
 

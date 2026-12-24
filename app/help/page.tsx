@@ -1,3 +1,4 @@
+import { ChecksTable } from "@/components/shared/checks-table";
 import { AppShell } from "@/components/shell/app-shell";
 import {
   ASPECT_RATIO_DOCS,
@@ -2493,6 +2494,13 @@ export default function HelpPage() {
             Generating media for a scene creates an <strong>attempt</strong> — a start frame, an end
             frame, and a video clip.
           </p>
+          <p className={p}>
+            Three checks can run by themselves. Each is switched on or off under{" "}
+            <strong>Scene check</strong> in the project&apos;s settings.
+          </p>
+          <div className="mt-3">
+            <ChecksTable />
+          </div>
           <p className={p}>
             <strong>QC is off by default</strong>, per project, on the settings screen. It is a full
             LLM round-trip per scene after rendering finishes, on the same GPU that just did the

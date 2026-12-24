@@ -34,8 +34,8 @@ const project = {
   updatedAt: "2026-12-23T00:00:00.000Z",
 } as ProjectRecord["project"];
 
-/** The page with a store behind it. `refuse` makes every save fail with that reason. */
-async function settings({ refuse }: { refuse?: string } = {}) {
+/** The page with a store behind it. `refuse` makes every save fail with that reason; `vision` is the model that is sent images. */
+async function settings({ refuse, vision = "wangp/qwen" }: { refuse?: string; vision?: string } = {}) {
   let record = { project } as ProjectRecord;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -53,6 +53,7 @@ async function settings({ refuse }: { refuse?: string } = {}) {
       });
     }
     if (url === "/api/characters") return Response.json({ characters: [] });
+    if (url === "/api/settings/planning-model") return Response.json({ settings: { effectiveVisionModel: vision } });
     return Response.json({ status: { enabled: true, mode: "live", ok: true, url: "http://localhost/mcp" }, image: null, video: null });
   }));
   const user = userEvent.setup();
@@ -106,4 +107,23 @@ it("keeps LoRAs picked but not yet saved when a setting on another card is saved
   await screen.findByTestId("settings-save-toast");
 
   expect(heading("loras-section")).toHaveTextContent("Not saved yet");
+});
+
+it("names the model that looks at images, and warns only when there is none", async () => {
+  await settings();
+  expect(await screen.findByTestId("vision-in-use")).toHaveTextContent("wangp/qwen");
+  expect(screen.queryByTestId("no-vision-model")).not.toBeInTheDocument();
+  cleanup();
+
+  await settings({ vision: "" });
+  expect(await screen.findByTestId("no-vision-model")).toBeInTheDocument();
+  expect(screen.queryByTestId("vision-in-use")).not.toBeInTheDocument();
+});
+
+it("switches the QC agent on from its place among the other checks", async () => {
+  const user = await settings();
+  const qc = screen.getByRole("combobox", { name: "QC agent", hidden: true });
+  await user.selectOptions(qc, "on");
+  expect(await screen.findByTestId("settings-save-toast")).toHaveTextContent("Saved — Scene check");
+  expect(qc).toHaveValue("on");
 });
