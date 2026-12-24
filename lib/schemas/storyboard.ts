@@ -8,6 +8,7 @@ import { sceneAttemptSchema, scenePreviewSchema } from "@/lib/schemas/generation
 import { assemblySchema } from "@/lib/schemas/assembly";
 import { artifactExecutionSchema } from "@/lib/schemas/provenance";
 import { sceneChecksSchema } from "@/lib/schemas/scene-check";
+import { poseFixesSchema, poseReviewsSchema } from "@/lib/schemas/pose-review";
 import { sceneStatesSchema } from "@/lib/schemas/scene-state";
 import { conceptContractSchema, conceptOriginSchema } from "@/lib/schemas/concept-contract";
 import {
@@ -396,6 +397,10 @@ export const projectRecordSchema = z.object({
    * planning agent.
    */
   sceneStates: sceneStatesSchema.optional(),
+  /** What each scene's card and prompts ask of a body that it cannot do, keyed by scene id. */
+  poseReviews: poseReviewsSchema.optional(),
+  /** Poses corrected in cards and prompts, newest last, so each can be seen and undone. */
+  poseFixes: poseFixesSchema.optional(),
   history: z.array(historyEntrySchema).optional(),
 });
 export type ProjectRecord = z.infer<typeof projectRecordSchema>;

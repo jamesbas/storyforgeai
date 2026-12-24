@@ -43,7 +43,9 @@ export const PROMPT_VERSIONS = {
   // they were always derived, and a card that omitted one lost its batch.
   // v12: hands are at the height of what they reach for, a body has room to
   // move, and a restraint says where it is fixed (realistic styles only).
-  storyboard: "storyboard-v12",
+  // v13: each act is checked against what holds, covers or blocks the body doing it,
+  // and a touch says who moves to make it (realistic styles only).
+  storyboard: "storyboard-v13",
   // v10: Krea 2 is told its published prompting rules — natural-language
   // paragraph, bound attributes, concrete light and materials, quoted lettering,
   // no quality tags or weighting syntax, and a short task-specific negative.
@@ -127,6 +129,7 @@ export const PROMPT_VERSIONS = {
   requirementBinding: "requirement-binding-v1",
   // v1: where each body and object is at both ends of a scene, and what changes.
   sceneState: "scene-state-v1",
+  poseReview: "pose-review-v1",
 } as const;
 
 /**

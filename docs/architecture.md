@@ -194,6 +194,7 @@ subject of §3.2.
 | 9 | **Storyboard Artist** | `storyboard-agent.ts` | `Project` + brief + story plan + visual bible (+ explicitness directive) | Scene drafts, incl. `charactersPresent`, `wardrobeChanges`, `dialogueMode`, `dialogueIntent` and a dialogue draft | `sceneDraftSchema[]` | Orchestrator, step 4 |
 | 9a | **Dialogue Writer** | `dialogue-agent.ts` | One scene card + mode targets (after voice-over) + allowed speakers + previous scene's finished lines + next scene's beat (+ Director's scene intent, creator's note) | That scene's `dialogueMode` and `dialogue` | `dialogueAnswerSchema` | Orchestrator, step 4a, when `dialogueRequired` (with a project `dialogueDepth` of `full`/`brief`, that mode is locked on every scene with someone in it, and `full` also rewrites in-range drafts); `POST /dialogue/rewrite` |
 | 9b | **Scene State Reader** | `scene-state-agent.ts` | Up to six finished cards (title, beat, action, visibility, transition) + the state the scene before them ended in | Per scene: people, hands, restraints and objects at both ends, and quoted changes, on `ProjectRecord.sceneStates` | `sceneStateAnswerSchema` | `ensureSceneStates` before every prompt pass, only where `physicalChecksOn(project)` and only for cards whose fingerprint moved; `POST /scenes/{id}/state` for one card |
+| 9c | **Physics Check** | `pose-review-agent.ts`, `pose-fix-agent.ts`, `pose-settle.ts` | Up to six cards, or six scenes' keyframe prompts, with the cards they carry on from; to correct one, that text and its card | Quoted clashes on `ProjectRecord.poseReviews`; corrections, with the text each replaced, on `poseFixes` | `pose-review.ts` | Only where `physicalChecksOn(project)`: the orchestrator settles cards before the prompt pass; `checkWhatWasWritten` settles prompts once they are saved; `POST /physics` and `POST /physics/{sceneId}` by hand — see [4.2b](#42b-scene-check) |
 | 10 | **Image Prompt Engineer** | `prompt-agents.ts` | `Project` + scene draft + **previous end-frame prompt** + visual bible + **this scene's cast** + plan slices + wardrobe state | Start/end frame prompts + negative | subset of `scenePromptsSchema` | Orchestrator, step 5 |
 | 11 | **Video Prompt Engineer** | `prompt-agents.ts` | as above, but the cast arrives as **names only** — the start frame already carries the likeness | Motion prompt + negative + checklist | subset of `scenePromptsSchema` | Orchestrator, step 5 |
 | 12 | **Audio Director** | `audio-agents.ts` | `Project` + scene refs | Audio plan, music/SFX cues | `audioPlanSchema` | `POST /generate-audio-plan` |
@@ -1704,11 +1705,24 @@ story slice or rendered frames — change. Status is computed server-side
   state is a `warning`, the model's included: `resolveFollowUp` holds on errors only.
 - **Unread cards.** `readUnreadCards` (`scene-state-reading.ts`) reads every card in
   `unreadScenes` and merges the result into the record as it is by then, so an edit or a
-  correction made meanwhile wins. `POST /scene-states` calls it for *Read all cards*, and the
+  correction made meanwhile wins. `POST /physics` calls it before a *Physics check*, and the
   check queue calls it once per run before the first check (`readCardsFirst`), except for
   checks queued `afterRender`: a render never starts planning work. A failure does not stop
   the checks. `SceneCheck.physical` records whether the state was part of a result
   (`physicalCoverage`): `included`, `nothing_recorded` or `unread`.
+- **Physics.** `ensurePoseReviews` asks whether a body could do what a card or a keyframe
+  prompt says. Two readings must agree and quote the words that clash; a third is taken only
+  where they differ, and a clash it settled is not `sure`. A review is keyed by its text
+  (`cardPoseKey`, `promptPoseKey`), and a card's key covers the cards it carries on from, so
+  untying somebody makes the later cards due again. `pose-settle.ts` corrects a clash without
+  asking only when it is `sure`, `changesOnlyPose` finds nothing released, uncovered or removed,
+  `storyKept` says twice that the story is unchanged, the new text passes the same review, and
+  it brings no new stored-prompt warning. Cards are settled before prompts are written from
+  them; prompts are settled after the storyboard is saved, so a failure costs the check and
+  not the writing. `project.physicalFixes: "flag"` reviews and corrects nothing. By hand,
+  `POST /physics` checks scenes or corrects what is plain, and `POST /physics/{sceneId}`
+  suggests, applies, keeps or undoes one. Saving drops a correction whose original text has
+  been edited meanwhile.
 - **Keyframes against the state.** For a keyframe check `input.state` holds only
   `stateFacts` sentences, uncapped and without a carried start frame, sent as
   `expected.<frame>.held` with `KEYFRAME_STATE_DIRECTIVE`. `restsOnState` then drops a
@@ -2304,7 +2318,7 @@ flowchart LR
         s4["POST repair-prompts · POST undressed-scenes"]
         s5["POST scenes/insert · POST scenes/:sceneId/move"]
         s6["DELETE scenes/:sceneId/delete"]
-        s7["GET · POST · DELETE scene-checks · PATCH scene-checks/:sceneId<br/>POST · PUT scene-checks/:sceneId/fix"]
+        s7["GET · POST · DELETE scene-checks · PATCH scene-checks/:sceneId<br/>POST · PUT scene-checks/:sceneId/fix<br/>POST physics · POST physics/:sceneId"]
         s8["POST · PUT feedback/cards · POST cards/rewrite"]
     end
     subgraph gen["Generation & media"]

@@ -262,7 +262,7 @@ export async function variantExplorerAgent(
   const conceptVisuals = conceptVisualsPayload(ctx.conceptVisuals);
   const user = JSON.stringify({
     // A check on the finished cards is nothing a direction can use.
-    project: { ...project, physicalChecks: undefined },
+    project: { ...project, physicalChecks: undefined, physicalFixes: undefined },
     ...(conceptVisuals ? { conceptVisuals } : {}),
   });
   let repair: VariantSetRepair | undefined;

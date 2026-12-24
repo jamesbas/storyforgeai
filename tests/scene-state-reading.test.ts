@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST } from "@/app/api/projects/[projectId]/scene-states/route";
 import { getPlanningProvider } from "@/lib/agents/llm/provider";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
 import { resetAgentRuns } from "@/lib/services/agent-runs";
@@ -7,6 +6,7 @@ import {
   createProject, generateStoryboard, getProjectRecord, updateProjectModels, updateSceneCard,
 } from "@/lib/services/project-service";
 import { cancelSceneChecks, enqueueSceneChecks, getSceneCheckProgress } from "@/lib/services/scene-check-service";
+import { readUnreadCards } from "@/lib/services/scene-state-reading";
 import { updateSceneState } from "@/lib/services/scene-state-service";
 import { recordingProvider, type AgentLabel } from "@/tests/fixtures/concept-drift-bmw";
 import { cuffed, frame, person } from "@/tests/fixtures/scene-state";
@@ -26,7 +26,8 @@ const read = (payload: Payload) => ({
 });
 
 function useModel(answers: Partial<Record<AgentLabel, (payload: Payload) => unknown>> = {}) {
-  const recorder = recordingProvider({ scene_state: read, scene_check: () => ({ findings: [] }), ...answers });
+  const clean = () => ({ conflicts: [] });
+  const recorder = recordingProvider({ scene_state: read, scene_check: () => ({ findings: [] }), pose_cards: clean, pose_prompts: clean, ...answers });
   vi.mocked(getPlanningProvider).mockReturnValue(recorder.provider);
   return { ...recorder, agents: () => recorder.calls.map((call) => call.agent) };
 }
@@ -39,10 +40,7 @@ async function unreadBoard(): Promise<ProjectRecord> {
   expect(record.sceneStates).toBeUndefined();
   return record;
 }
-const readAll = async (record: ProjectRecord) => {
-  const response = await POST(new Request("http://localhost", { method: "POST" }), { params: Promise.resolve({ projectId: record.project.id }) });
-  return { status: response.status, body: await response.json() as { record: ProjectRecord; read: number; missed: number[]; error?: string } };
-};
+const readAll = (record: ProjectRecord) => readUnreadCards(record.project.id);
 const settled = (projectId: string) => vi.waitFor(() => expect(getSceneCheckProgress(projectId).active).toBe(false), { timeout: 5000, interval: 10 });
 
 beforeEach(() => {
@@ -51,15 +49,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.clearAllMocks());
 
-describe("Read all cards", () => {
+describe("reading the cards nobody has read", () => {
   it("reads every card and changes no prompt, no card and no correction", async () => {
     const record = await unreadBoard();
     const third = record.storyboard!.scenes[2]!;
     await updateSceneState(record.project.id, third.id, { start: frame(), end: frame([person("Mara")]), changes: [] });
     const model = useModel();
-    const { status, body } = await readAll(record);
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ read: 11, missed: [] });
+    expect(await readAll(record)).toMatchObject({ read: 11, missed: [] });
     expect(new Set(model.agents())).toEqual(new Set(["scene_state"]));
     const after = await getProjectRecord(record.project.id);
     expect(after.storyboard).toEqual(record.storyboard);
@@ -67,7 +63,7 @@ describe("Read all cards", () => {
     expect(after.sceneStates![third.id]!.source).toBe("user");
 
     const again = useModel();
-    expect((await readAll(record)).body).toMatchObject({ read: 0, missed: [] });
+    expect(await readAll(record)).toMatchObject({ read: 0, missed: [] });
     expect(again.calls).toHaveLength(0);
   });
 
@@ -84,23 +80,21 @@ describe("Read all cards", () => {
         return provider.generateJson(...args);
       },
     } as typeof provider);
-    expect((await readAll(record)).body).toMatchObject({ read: 11, missed: [1] });
+    expect(await readAll(record)).toMatchObject({ read: 11, missed: [1] });
     const after = await getProjectRecord(record.project.id);
     expect(after.storyboard!.scenes[0]!.actionDescription).toBe("Mara runs for the boat.");
     expect(after.sceneStates![first!.id]).toBeUndefined();
   });
 
-  it("says which cards it could not read, and refuses where nothing is tracked", async () => {
+  it("says which cards it could not read, and reads nothing where nothing is tracked", async () => {
     const record = await unreadBoard();
     useModel({ scene_state: (payload) => (payload!.cards as { number: number }[])[0]!.number === 1 ? "no" : read(payload) });
-    expect((await readAll(record)).body).toMatchObject({ read: 6, missed: [1, 2, 3, 4, 5, 6] });
-
-    useModel({ scene_state: () => "no" });
-    expect((await readAll(record)).status).toBe(400);
-    expect(Object.keys((await getProjectRecord(record.project.id)).sceneStates!)).toHaveLength(6);
+    expect(await readAll(record)).toMatchObject({ read: 6, missed: [1, 2, 3, 4, 5, 6] });
 
     await updateProjectModels(record.project.id, { physicalChecks: "off" });
-    expect((await readAll(record)).body.error).toContain("Turn on Physical checks");
+    const off = useModel();
+    expect(await readAll(record)).toMatchObject({ read: 0, missed: [] });
+    expect(off.calls).toHaveLength(0);
   });
 });
 
@@ -114,7 +108,10 @@ describe("a scene check on cards nobody has read", () => {
     const model = useModel();
     await enqueueSceneChecks(record.project.id, [first!.id, second!.id], "quick");
     await settled(record.project.id);
-    expect(model.agents()).toEqual(["scene_state", "scene_state", "scene_check", "scene_check"]);
+    // The two scenes' cards and prompts, each read twice, before either is checked.
+    expect(model.agents()).toEqual([
+      "scene_state", "scene_state", "pose_cards", "pose_cards", "pose_prompts", "pose_prompts", "scene_check", "scene_check",
+    ]);
     expect(getSceneCheckProgress(record.project.id).cards).toMatchObject({ state: "done", total: 2 });
     expect(await stored(record)).toMatchObject({ coverage: "complete", physical: "included" });
 
@@ -126,10 +123,13 @@ describe("a scene check on cards nobody has read", () => {
 
   it("still checks when they cannot be read, tries once, and says they were left out", async () => {
     const record = await unreadBoard();
-    const model = useModel({ scene_state: () => "no" });
+    const model = useModel({ scene_state: () => "no", pose_cards: () => "no", pose_prompts: () => "no" });
     await enqueueSceneChecks(record.project.id, record.storyboard!.scenes.slice(0, 2).map((scene) => scene.id), "quick");
     await settled(record.project.id);
-    expect(model.agents()).toEqual(["scene_state", "scene_state", "scene_check", "scene_check"]);
+    expect(model.agents().filter((agent) => agent === "scene_state" || agent === "scene_check"))
+      .toEqual(["scene_state", "scene_state", "scene_check", "scene_check"]);
+    // Two readings, each asked for twice, and then no third.
+    expect(model.agents().filter((agent) => agent === "pose_cards")).toHaveLength(4);
     expect(await stored(record)).toMatchObject({ coverage: "complete", physical: "unread" });
   });
 

@@ -163,6 +163,8 @@ type SceneCardProps = {
   endFrameCarriedToScene?: number;
   /** The scene-check panel, supplied by a parent that owns the check state. */
   checkPanel?: ReactNode;
+  /** Whether bodies could do what the scene says. Absent where the project does not check it. */
+  physicsPanel?: ReactNode;
 };
 
 /** Render a player for media that exists on disk; fall back to the path. */
@@ -245,6 +247,7 @@ export function SceneCard({
   onUnpinOpeningFrame,
   endFrameCarriedToScene,
   checkPanel,
+  physicsPanel,
   isFirst = false,
   isLast = false,
   queueActive = false,
@@ -438,6 +441,7 @@ export function SceneCard({
         />
       ) : null}
       {checkPanel}
+      {physicsPanel}
       {projectId ? (
         <SceneWardrobePanel
           scene={scene}

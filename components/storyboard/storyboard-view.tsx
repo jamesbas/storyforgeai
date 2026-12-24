@@ -17,7 +17,8 @@ import { SceneCheckFixAll } from "@/components/storyboard/scene-check-fix-all";
 import { keyframeCheckMode } from "@/lib/schemas/scene-check";
 import { physicalChecksOn } from "@/lib/agents/scene-state";
 import { useSceneChecks } from "@/components/storyboard/use-scene-checks";
-import { PhysicalStateTools } from "@/components/storyboard/physical-state-tools";
+import { PhysicsPanel } from "@/components/storyboard/physics-panel";
+import { PhysicsTools } from "@/components/storyboard/physics-tools";
 import { BulkPromptTools } from "@/components/storyboard/bulk-prompt-tools";
 import { SelectedScenePromptTools } from "@/components/storyboard/selected-scene-prompt-tools";
 import { LlmThroughputMeter } from "@/components/shared/llm-throughput-meter";
@@ -2007,10 +2008,9 @@ export function StoryboardView({ projectId }: { projectId: string }) {
             ) : null}
 
             {storyboard.scenes.length > 0 && physicalChecksOn(record.project) ? (
-              <PhysicalStateTools
+              <PhysicsTools
                 projectId={projectId}
-                scenes={storyboard.scenes}
-                states={record.sceneStates}
+                record={record}
                 disabled={busy || rewritingAll || promptToolsBusy || Boolean(remoteAgent) || Boolean(queue?.active) || queueBusy || Boolean(sceneBusy) || Boolean(sceneChecks.data?.progress.active)}
                 onSaved={setRecord}
                 onBusyChange={setPromptToolsBusy}
@@ -2386,6 +2386,19 @@ export function StoryboardView({ projectId }: { projectId: string }) {
                   }
                   onUnpinOpeningFrame={() => void setOpeningFrame(null)}
                   endFrameCarriedToScene={endFrameCarriedToScene}
+                  physicsPanel={physicalChecksOn(record.project) ? (
+                    <PhysicsPanel
+                      projectId={projectId}
+                      project={record.project}
+                      scene={scene}
+                      scenes={storyboard.scenes}
+                      reviews={record.poseReviews}
+                      fixes={record.poseFixes}
+                      busy={busy || rewritingAll || promptToolsBusy || Boolean(remoteAgent) || Boolean(queue?.active) || queueBusy || Boolean(sceneBusy) || Boolean(sceneChecks.data?.progress.active)}
+                      onSaved={setRecord}
+                      onBusyChange={setPromptToolsBusy}
+                    />
+                  ) : undefined}
                   checkPanel={
                     <SceneCheckPanel
                       projectId={projectId}

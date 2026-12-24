@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import Link from "next/link";
 import { LoraSelector } from "@/components/settings/lora-selector";
 import { VideoSpeedups } from "@/components/settings/video-speedups";
@@ -67,6 +68,154 @@ type ModelChoice = {
   video: { modelType: string; name: string } | null;
 };
 
+type SettingsPatch = {
+  imageModel?: string;
+  videoModel?: string;
+  videoTier?: "fl2va" | "ref2va";
+  imageStepsFor?: { modelType: string; steps: number | null };
+  imageGuidanceFor?: { modelType: string; guidance: number | null };
+  imageAcceleratorProfileFor?: { modelType: string; profileId: string | null };
+  videoSteps?: number | null;
+  videoAcceleratorProfile?: string | null;
+  referenceCompression?: ReferenceCompression;
+  resolutionPreset?: KeyframeResolutionPreset;
+  videoResolutionPreset?: ResolutionPreset;
+  segmentSeconds?: number;
+  qcEnabled?: boolean;
+  dialogueDepth?: DialogueDepth;
+  sceneCheckDepth?: "quick" | "deep";
+  checkFirst?: "off" | "quick" | "deep";
+  keyframeCheck?: KeyframeCheckMode;
+  physicalChecks?: "on" | "off";
+  physicalFixes?: "auto" | "flag";
+  characterWardrobe?: Record<string, string>;
+  useCharacterReferenceImages?: boolean;
+  videoCharacterReferences?: boolean;
+  videoReferencesPerCharacter?: number;
+  endFrameReferences?: boolean;
+  loras?: LoraSelectionSet;
+  climax?: string | null;
+  aftermathScenes?: number | null;
+};
+
+const CARD_TITLE = {
+  concept: "Concept images",
+  climax: "Story climax",
+  dialogue: "Dialogue",
+  models: "Generation models",
+  output: "Size, clip length and steps",
+  checks: "Scene check",
+  loras: "LoRAs for this storyboard",
+  wardrobe: "Starting wardrobe",
+} as const;
+type SettingsCard = keyof typeof CARD_TITLE;
+
+/** Which card each setting is on, so its "Saved" shows there. A setting added without one does not compile. */
+const CARD_OF: Record<keyof SettingsPatch, SettingsCard> = {
+  climax: "climax",
+  aftermathScenes: "climax",
+  dialogueDepth: "dialogue",
+  imageModel: "models",
+  videoModel: "models",
+  videoTier: "models",
+  useCharacterReferenceImages: "models",
+  videoCharacterReferences: "models",
+  videoReferencesPerCharacter: "models",
+  endFrameReferences: "models",
+  resolutionPreset: "output",
+  videoResolutionPreset: "output",
+  segmentSeconds: "output",
+  imageStepsFor: "output",
+  imageGuidanceFor: "output",
+  imageAcceleratorProfileFor: "output",
+  videoSteps: "output",
+  videoAcceleratorProfile: "output",
+  referenceCompression: "output",
+  qcEnabled: "checks",
+  sceneCheckDepth: "checks",
+  checkFirst: "checks",
+  keyframeCheck: "checks",
+  physicalChecks: "checks",
+  physicalFixes: "checks",
+  loras: "loras",
+  characterWardrobe: "wardrobe",
+};
+
+type SaveNotice = { card: SettingsCard; ok: boolean; at: number; reason?: string };
+
+/** What a card's heading says of the last change on it. */
+function CardStatus({ card, notice, unsaved = false }: { card: SettingsCard; notice: SaveNotice | null; unsaved?: boolean }) {
+  if (unsaved) return <span className="text-amber-200">Not saved yet</span>;
+  if (notice?.card !== card) return null;
+  return notice.ok ? <span className="text-emerald-400">✓ Saved</span> : <span className="text-red-300">Not saved</span>;
+}
+
+const SAVED_SHOWN_MS = 4000;
+
+/**
+ * The same news where it cannot be missed: a heading can be off the screen when
+ * the setting changed is at the foot of a long card. A failure stays until the
+ * next change, because the setting on screen is then not the one stored.
+ */
+function SaveToast({ notice }: { notice: SaveNotice | null }) {
+  const [gone, setGone] = useState<number | null>(null);
+  const at = notice?.ok ? notice.at : null;
+  useEffect(() => {
+    if (at === null) return;
+    const timer = setTimeout(() => setGone(at), SAVED_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [at]);
+  if (!notice || (notice.ok && gone === notice.at)) return null;
+  return (
+    <p
+      role={notice.ok ? "status" : "alert"}
+      data-testid="settings-save-toast"
+      className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-md border px-4 py-3 text-sm shadow-lg ${notice.ok
+        ? "border-emerald-500/50 bg-emerald-950 text-emerald-200" : "border-red-500/50 bg-red-950 text-red-200"}`}
+    >
+      <strong>{notice.ok ? "✓ Saved" : "Not saved"}</strong> — {CARD_TITLE[notice.card]}
+      {notice.reason ? <span className="mt-1 block text-xs">{notice.reason}</span> : null}
+    </p>
+  );
+}
+const CHECK_SELECT = "mt-1 block max-w-full rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm text-slate-200";
+
+const PHYSICS_HINT = {
+  auto:
+    "Looks for poses a body could not hold. If only a pose has to change, StoryForge fixes it and carries on. " +
+    "Anything that would change your story, such as untying someone or opening clothing, waits on the scene for you.",
+  flag: "Looks for poses a body could not hold and lists them on the scene, with suggestions. Nothing is changed for you.",
+  off: "Impossible poses are not looked for unless you turn this on.",
+} as const;
+
+const KEYFRAME_HINT: Record<KeyframeCheckMode, string> = {
+  off: "Finished images are not checked unless you press Check keyframes on a scene.",
+  flag: "Looks at each new image for missing or extra people, or the wrong place, clothing or action, and lists what it finds on the scene.",
+  rerender:
+    "Does the same, then renders each image that fails once more and keeps the better one. It can re-render a good image over a small clothing detail.",
+};
+
+/** One check: what it is, when it happens, what the chosen option does, and what it costs. */
+function CheckSetting({ label, when, hint, time, children }: {
+  label: string;
+  when: string;
+  hint: string;
+  time?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="text-xs">
+      <p className="text-slate-300">
+        <strong>{label}</strong> <span className="text-slate-500">— {when.charAt(0).toLowerCase() + when.slice(1)}</span>
+      </p>
+      {children}
+      <p className="mt-1 text-slate-500">
+        {hint}{time ? <span className="text-slate-400"> {time}</span> : null}
+      </p>
+    </div>
+  );
+}
+
 /**
  * Per-project settings.
  *
@@ -85,7 +234,9 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const savedIn = useCallback((card: SettingsCard) => setNotice({ card, ok: true, at: Date.now() }), []);
+  const conceptSaved = useCallback(() => savedIn("concept"), [savedIn]);
   const [cast, setCast] = useState<Character[]>([]);
   const [wardrobe, setWardrobe] = useState<Record<string, string>>({});
   const [loras, setLoras] = useState<LoraSelectionSet>({ image: [], video: [] });
@@ -174,38 +325,10 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
   }, []);
 
   const save = useCallback(
-    async (patch: {
-      imageModel?: string;
-      videoModel?: string;
-      videoTier?: "fl2va" | "ref2va";
-
-      imageStepsFor?: { modelType: string; steps: number | null };
-      imageGuidanceFor?: { modelType: string; guidance: number | null };
-      imageAcceleratorProfileFor?: { modelType: string; profileId: string | null };
-      videoSteps?: number | null;
-      videoAcceleratorProfile?: string | null;
-      referenceCompression?: ReferenceCompression;
-      resolutionPreset?: KeyframeResolutionPreset;
-      videoResolutionPreset?: ResolutionPreset;
-      segmentSeconds?: number;
-      qcEnabled?: boolean;
-      dialogueDepth?: DialogueDepth;
-      sceneCheckDepth?: "quick" | "deep";
-      checkFirst?: "off" | "quick" | "deep";
-      keyframeCheck?: KeyframeCheckMode;
-      physicalChecks?: "on" | "off";
-      characterWardrobe?: Record<string, string>;
-      useCharacterReferenceImages?: boolean;
-      videoCharacterReferences?: boolean;
-      videoReferencesPerCharacter?: number;
-      endFrameReferences?: boolean;
-      loras?: LoraSelectionSet;
-      climax?: string | null;
-      aftermathScenes?: number | null;
-    }) => {
+    async (patch: SettingsPatch) => {
+      const card = CARD_OF[Object.keys(patch)[0] as keyof SettingsPatch];
       setBusy(true);
-      setError(null);
-      setSaved(false);
+      setNotice(null);
       try {
         const res = await fetch(`/api/projects/${projectId}/models`, {
           method: "PATCH",
@@ -218,11 +341,12 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
         }
         const next = (await res.json()) as ProjectRecord;
         setRecord(next);
-        setLoras(next.project.loras ?? { image: [], video: [] });
-        setSaved(true);
+        // A model change drops LoRAs that no longer fit it. Any other card leaves picks not yet saved alone.
+        if (card === "loras" || card === "models") setLoras(next.project.loras ?? { image: [], video: [] });
+        setNotice({ card, ok: true, at: Date.now() });
         await loadChoice();
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to save");
+        setNotice({ card, ok: false, at: Date.now(), reason: e instanceof Error ? e.message : "The change could not be saved." });
       } finally {
         setBusy(false);
       }
@@ -235,6 +359,11 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
   }
 
   const { project } = record;
+  const physicsChoice = project.physicalChecks !== "on" ? "off" : project.physicalFixes ?? "auto";
+  const keyframeMode = keyframeCheckMode(project, record.conceptContract);
+  const lorasChanged = JSON.stringify(loras) !== JSON.stringify(project.loras ?? { image: [], video: [] });
+  const wardrobeChanged = Object.keys({ ...wardrobe, ...project.characterWardrobe })
+    .some((id) => (wardrobe[id] ?? "").trim() !== (project.characterWardrobe?.[id] ?? "").trim());
   const resolvedImageType = choice?.image?.modelType ?? project.imageModel ?? "";
   const standardQwen21 = isStandardQwen21Model({
     modelType: resolvedImageType,
@@ -392,37 +521,36 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
         initial={project.conceptImages ?? []}
         initialVisuals={record.conceptVisuals}
         initialFidelity={record.conceptFidelity}
+        status={<CardStatus card="concept" notice={notice} />}
+        onSaved={conceptSaved}
       />
 
-      <ClimaxSettings
-        key={`${project.climax ?? ""}|${project.aftermathScenes ?? ""}`}
-        climax={project.climax ?? ""}
-        aftermath={project.aftermathScenes}
-        segmentCount={project.segmentCount}
-        hasArc={Boolean(record.storyPlan)}
-        busy={busy}
-        onSave={(climax, aftermathScenes) =>
-          save({ climax: climax.trim() || null, aftermathScenes: aftermathScenes ?? null })
-        }
-      />
+      <CollapsibleSection
+        title={CARD_TITLE.climax}
+        testId="climax-section"
+        description="The one event the story builds to, and how many scenes follow it."
+        status={<CardStatus card="climax" notice={notice} />}
+      >
+        <ClimaxSettings
+          key={`${project.climax ?? ""}|${project.aftermathScenes ?? ""}`}
+          climax={project.climax ?? ""}
+          aftermath={project.aftermathScenes}
+          segmentCount={project.segmentCount}
+          hasArc={Boolean(record.storyPlan)}
+          busy={busy}
+          onSave={(climax, aftermathScenes) =>
+            save({ climax: climax.trim() || null, aftermathScenes: aftermathScenes ?? null })
+          }
+        />
+      </CollapsibleSection>
 
-      {record.storyboard?.scenes.length ? (
-        <section className="space-y-3 rounded-lg border border-white/10 bg-panel/40 p-4" data-testid="dialogue-sync-settings">
-          <h2 className="font-semibold">Scene dialogue</h2>
-          <p className="text-sm text-slate-400">
-            Generation speaks each scene card&apos;s dialogue: it decides which quoted words in the
-            video prompt are dialogue, who says each line and whose voice sample is used. If you
-            changed what characters say in the video prompts, copy that wording back to the scene
-            cards here. Every scene is previewed first and nothing is saved until you apply it; the
-            prompts themselves are not changed.
-          </p>
-          <DialogueSyncPanel projectId={projectId} scope="project" disabled={busy} onApplied={setRecord} />
-        </section>
-      ) : null}
-
-      <section className="space-y-4 rounded-lg border border-white/10 bg-panel/40 p-4">
-        <div className="flex items-baseline justify-between">
-          <h2 className="font-semibold">Generation models</h2>
+      <CollapsibleSection
+        title={CARD_TITLE.models}
+        testId="models-section"
+        description="Which models make the images and clips, and what each is shown."
+        status={<CardStatus card="models" notice={notice} />}
+      >
+        <div className="flex items-baseline justify-end">
           <div className="flex items-center gap-3">
             {availabilityKnown ? (
               <label className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -731,7 +859,15 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
           </div>
         ) : null}
 
-        <div className="space-y-3 border-t border-white/10 pt-4">
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title={CARD_TITLE.output}
+        testId="output-section"
+        description="How big the images and clips are, how long each clip runs, and how much work goes into each."
+        status={<CardStatus card="output" notice={notice} />}
+      >
+        <div className="space-y-3">
           <h3 className="text-sm font-semibold">Resolution</h3>
           <p className="text-xs text-slate-500">
             Sets the frame size. The shape comes from the
@@ -952,33 +1088,15 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
           busy={busy}
           onSave={(patch) => void save(patch)}
         />
+      </CollapsibleSection>
 
-        <div className="space-y-2 border-t border-white/10 pt-4">
-          <label className="flex items-start gap-3">
-            <input
-              type="checkbox"
-              checked={Boolean(project.qcEnabled)}
-              disabled={busy}
-              onChange={(e) => void save({ qcEnabled: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded border-white/20 bg-canvas accent-accent"
-            />
-            <span>
-              <span className="block text-sm font-semibold">Grade scenes with the QC agent</span>
-              <span className="mt-1 block text-xs text-slate-500">
-                Off by default. QC is a full LLM round-trip per scene once rendering finishes, on
-                the same GPU that just did the work — minutes of extra runtime for a batch.
-              </span>
-            </span>
-          </label>
-          {project.qcEnabled ? (
-            <p className="text-xs text-amber-300/90">
-              Set <code>OPENAI_VISION_MODEL</code> for QC to judge the rendered frames. Without it
-              it reviews prompt text only and cannot comment on how anything looks.
-            </p>
-          ) : null}
-        </div>
-
-        <div className="space-y-2 border-t border-white/10 pt-4" data-testid="dialogue-depth-settings">
+      <CollapsibleSection
+        title={CARD_TITLE.dialogue}
+        testId="dialogue-section"
+        description="How much the scenes speak, and copying lines back from the video prompts."
+        status={<CardStatus card="dialogue" notice={notice} />}
+      >
+        <div className="space-y-2" data-testid="dialogue-depth-settings">
           <h3 className="text-sm font-semibold">Dialogue depth</h3>
           {project.dialogueRequired ? (
             <>
@@ -1010,129 +1128,208 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
             </p>
           )}
         </div>
-
-        <div className="space-y-2 border-t border-white/10 pt-4" data-testid="scene-check-settings">
-          <h3 className="text-sm font-semibold">Scene check</h3>
-          <p className="text-xs text-slate-500">
-            Reviews the scenes you choose — never the whole storyboard on its own — from each scene
-            card&apos;s <strong>Scene check</strong> panel, or <strong>Check selected scenes</strong>{" "}
-            on the storyboard. <strong>Quick</strong> reads the prompts against the card and the
-            people in it; <strong>Deep</strong> adds the story beat, the neighbouring scenes, the
-            staging and, with a vision model, the rendered keyframes. These only set the defaults.
-          </p>
-          <div className="flex flex-wrap gap-6">
-            <label className="text-xs text-slate-400">
-              Default depth
-              <select
-                value={project.sceneCheckDepth ?? "quick"}
-                disabled={busy}
-                onChange={(e) => void save({ sceneCheckDepth: e.target.value as "quick" | "deep" })}
-                className="mt-1 block rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm text-slate-200"
-              >
-                <option value="quick">Quick</option>
-                <option value="deep">Deep</option>
-              </select>
-            </label>
-            <label className="text-xs text-slate-400">
-              Check before keyframe and clip reruns
-              <select
-                value={project.checkFirst ?? "off"}
-                disabled={busy}
-                onChange={(e) => void save({ checkFirst: e.target.value as "off" | "quick" | "deep" })}
-                className="mt-1 block rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm text-slate-200"
-              >
-                <option value="off">Off — render as chosen</option>
-                <option value="quick">Quick check first</option>
-                <option value="deep">Deep check first</option>
-              </select>
-            </label>
+        {record.storyboard?.scenes.length ? (
+          <div className="space-y-3 border-t border-white/10 pt-4" data-testid="dialogue-sync-settings">
+            <h3 className="text-sm font-semibold">Copy dialogue back to the scene cards</h3>
+            <p className="text-sm text-slate-400">
+              Generation speaks each scene card&apos;s dialogue: it decides which quoted words in the
+              video prompt are dialogue, who says each line and whose voice sample is used. If you
+              changed what characters say in the video prompts, copy that wording back to the scene
+              cards here. Every scene is previewed first and nothing is saved until you apply it; the
+              prompts themselves are not changed.
+            </p>
+            <DialogueSyncPanel projectId={projectId} scope="project" disabled={busy} onApplied={(next) => {
+              setRecord(next);
+              savedIn("dialogue");
+            }} />
           </div>
+        ) : null}
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title={CARD_TITLE.checks}
+        testId="checks-section"
+        description="Physics, keyframe and quality checks."
+        status={<CardStatus card="checks" notice={notice} />}
+      >
+        <div className="space-y-4" data-testid="scene-check-settings">
           <p className="text-xs text-slate-500">
-            With a check first, a rerun of selected scenes checks them, renders the ones that pass,
-            and holds any with an error until you fix it or choose to render it anyway. Full
-            generation and agentic runs are never held.
+            How StoryForge checks its own work, in the order it happens. Only the first makes prompts
+            slower to write. Not sure? Pick the options marked <em>recommended</em>.
           </p>
-          <label className="block text-xs text-slate-400">
-            Check keyframes after they render
+
+          <CheckSetting
+            label="Physics checks"
+            when="While scene cards and prompts are written"
+            hint={PHYSICS_HINT[physicsChoice]}
+            time={physicsChoice === "off" ? undefined
+              : physicsChoice === "auto" ? "Adds about 2 minutes for every six scenes, plus 1 to 2 minutes for each fix." : "Adds about 2 minutes for every six scenes."}
+          >
             <select
-              value={project.keyframeCheck ?? "default"}
+              value={physicsChoice}
               disabled={busy}
-              data-testid="keyframe-check-mode"
-              onChange={(e) => void save({
-                keyframeCheck: e.target.value === "default" ? undefined : e.target.value as KeyframeCheckMode,
-              })}
-              className="mt-1 block rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm text-slate-200"
-            >
-              {project.keyframeCheck ? null : (
-                <option value="default">
-                  Default — {keyframeCheckMode(project, record?.conceptContract) === "flag"
-                    ? "check and flag (approved requirements)"
-                    : "off (no approved requirements)"}
-                </option>
-              )}
-              <option value="off">Off</option>
-              <option value="flag">Check and flag</option>
-              <option value="rerender">Check and re-render once</option>
-            </select>
-          </label>
-          <p className="text-xs text-slate-500">
-            Once a run has rendered its keyframes, the vision model looks at them: who sits where,
-            how many people are in frame, the place, the clothing, and whether the scene&apos;s action
-            is shown. A full generation batch checks every scene back to back after its last keyframe
-            and before the face swap and the clips, so a wrong frame is never animated; keyframes you
-            render for selected scenes, one scene, or a preview are checked once that run finishes.
-            Either way the vision model loads once per run, not between renders.
-            <strong> Check and flag</strong> records what is wrong on each scene&apos;s Scene check
-            panel. <strong>Check and re-render once</strong> also renders every failing frame again on
-            a new seed, checks those again, and keeps whichever version has fewer problems; a replaced
-            end frame is carried into the next scene. That happens in a full generation batch and in a
-            keyframe rerun of selected scenes. Where a run has already made clips from the frames, it
-            flags only. It is on by default for a project with approved concept requirements. With
-            <strong> Physical checks</strong> on, it also looks at whether whoever is held still is, and
-            who has each object; that does not turn it on, so choose it here if you want it. Run it by
-            hand any time with <strong>Check keyframes</strong>; a finding about a rendered frame offers
-            <strong> Re-render on a new seed</strong>.
-          </p>
-          <label className="block text-xs text-slate-400">
-            Physical checks
-            <select
-              value={project.physicalChecks ?? "off"}
-              disabled={busy}
+              aria-label="Physics checks"
               data-testid="physical-checks"
-              onChange={(e) => void save({ physicalChecks: e.target.value as "on" | "off" })}
-              className="mt-1 block rounded-md border border-white/10 bg-canvas px-2 py-1.5 text-sm text-slate-200"
+              onChange={(e) => void save(e.target.value === "off"
+                ? { physicalChecks: "off" }
+                : { physicalChecks: "on", physicalFixes: e.target.value as "auto" | "flag" })}
+              className={CHECK_SELECT}
             >
+              <option value="auto">Fix the obvious ones, ask me about the rest (recommended)</option>
+              <option value="flag">Only tell me</option>
               <option value="off">Off</option>
-              <option value="on">On — record and check bodies and objects</option>
             </select>
-          </label>
-          <p className="text-xs text-slate-500">
-            Reads each scene card once for who is held and by what, who has each object and where the
-            hands are, then keeps it from scene to scene. The keyframe prompts state it, the clip prompt
-            is told what changes, and the Scene Check warns where something changes with no reason or an
-            arm cannot reach. These are advice: they never hold a render. It costs about one short
-            planning call for every six scenes, the next time you write prompts, run a scene check or press
-            <strong> Read all cards</strong> on the storyboard, and one when a card is edited. Correct a reading on the scene&apos;s <strong>Physical state</strong> row.
-            {isRealisticStyle(project.style) ? "" : (
-              <strong> This project&apos;s style does not follow everyday physics, so it is not used here.</strong>
-            )}
-          </p>
+          </CheckSetting>
+          {isRealisticStyle(project.style) ? null : (
+            <p className="text-xs text-amber-200">
+              This project&apos;s style does not follow everyday physics, so physics is not checked here.
+            </p>
+          )}
+          {physicalChecksOn(project) ? (
+            <p className="text-xs text-slate-500">
+              Already have a storyboard? Press <strong>Physics check</strong> on its page. Turning this on
+              does not check it for you.
+            </p>
+          ) : null}
           {physicalChecksOn(project) && project.endFrameReferences === false &&
           (project.sceneContinuity ?? "reuse_end_frame") === "reuse_end_frame" ? (
             <p className="text-xs text-amber-200" data-testid="set-redrawn-note">
               Each keyframe in this project redraws the set from text, so walls and fixtures may change
-              from one to the next. <strong>Show it the carried frame</strong>, above, keeps them.
+              from one to the next. <strong>Show it the carried frame</strong>, under Generation models, keeps them.
+            </p>
+          ) : null}
+
+          <CheckSetting
+            label="Check keyframes after they render"
+            when="After the images are made, before the clips"
+            hint={KEYFRAME_HINT[keyframeMode]}
+            time={keyframeMode === "off" ? undefined
+              : keyframeMode === "flag" ? "Adds about 20 seconds a scene." : "Adds about 20 seconds a scene, plus a new render and a second look for each frame that fails."}
+          >
+            <select
+              value={project.keyframeCheck ?? "default"}
+              disabled={busy}
+              aria-label="Check keyframes after they render"
+              data-testid="keyframe-check-mode"
+              onChange={(e) => void save({
+                keyframeCheck: e.target.value === "default" ? undefined : e.target.value as KeyframeCheckMode,
+              })}
+              className={CHECK_SELECT}
+            >
+              {project.keyframeCheck ? null : (
+                <option value="default">
+                  Default — {keyframeMode === "flag"
+                    ? "check and flag (approved requirements)"
+                    : "off (no approved requirements)"}
+                </option>
+              )}
+              <option value="flag">Check and flag (recommended)</option>
+              <option value="rerender">Check and re-render once</option>
+              <option value="off">Off</option>
+            </select>
+          </CheckSetting>
+
+          <CheckSetting
+            label="Check scenes before re-rendering them"
+            when="When you choose scenes to render again"
+            hint={(project.checkFirst ?? "off") === "off"
+              ? "They render straight away."
+              : "Each is checked first. A scene with an error waits until you fix it or choose to render it anyway. Full runs are never held."}
+          >
+            <select
+              value={project.checkFirst ?? "off"}
+              disabled={busy}
+              aria-label="Check scenes before re-rendering them"
+              onChange={(e) => void save({ checkFirst: e.target.value as "off" | "quick" | "deep" })}
+              className={CHECK_SELECT}
+            >
+              <option value="off">Off (recommended)</option>
+              <option value="quick">Quick check first</option>
+              <option value="deep">Deep check first</option>
+            </select>
+          </CheckSetting>
+
+          <CheckSetting
+            label="Scene check starts on"
+            when="When you run one yourself"
+            hint={(project.sceneCheckDepth ?? "quick") === "quick"
+              ? "Reads the prompts against the scene card. You can still pick Deep each time."
+              : "Also reads the scenes either side and looks at the finished keyframes. Slower. You can still pick Quick each time."}
+          >
+            <select
+              value={project.sceneCheckDepth ?? "quick"}
+              disabled={busy}
+              aria-label="Scene check starts on"
+              onChange={(e) => void save({ sceneCheckDepth: e.target.value as "quick" | "deep" })}
+              className={CHECK_SELECT}
+            >
+              <option value="quick">Quick (recommended)</option>
+              <option value="deep">Deep</option>
+            </select>
+          </CheckSetting>
+
+          <details className="text-xs text-slate-500">
+            <summary className="cursor-pointer hover:text-slate-300">More detail</summary>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              <li>
+                <strong>Physics fixes</strong> are listed under Physics on each scene, with what they
+                replaced and an Undo. Text you edited yourself is checked, and only changed if you press{" "}
+                <strong>Correct the obvious ones</strong>.
+              </li>
+              <li>
+                Physics checks also keep track of who is held and who has each object. Correct a wrong
+                reading on the scene&apos;s <strong>Physical state</strong> row.
+              </li>
+              <li>
+                <strong>Keyframe checks</strong> need a vision model. With Physics checks on, they also look
+                at whether someone who should be held still is, and who has each object.
+              </li>
+              <li>
+                A full run checks every keyframe before any clip is made. Where a run has already made its
+                clips, <strong>Check and re-render once</strong> only flags. A re-rendered end frame is
+                carried into the next scene.
+              </li>
+              <li>
+                Problems appear on each scene&apos;s <strong>Scene check</strong> panel. You can run any
+                check from there at any time, whatever is chosen here.
+              </li>
+            </ul>
+          </details>
+        </div>
+        <div className="space-y-2 border-t border-white/10 pt-4">
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              checked={Boolean(project.qcEnabled)}
+              disabled={busy}
+              onChange={(e) => void save({ qcEnabled: e.target.checked })}
+              className="mt-0.5 h-4 w-4 rounded border-white/20 bg-canvas accent-accent"
+            />
+            <span>
+              <span className="block text-sm font-semibold">Grade scenes with the QC agent</span>
+              <span className="mt-1 block text-xs text-slate-500">
+                Off by default. QC is a full LLM round-trip per scene once rendering finishes, on
+                the same GPU that just did the work — minutes of extra runtime for a batch.
+              </span>
+            </span>
+          </label>
+          {project.qcEnabled ? (
+            <p className="text-xs text-amber-300/90">
+              Set <code>OPENAI_VISION_MODEL</code> for QC to judge the rendered frames. Without it
+              it reviews prompt text only and cannot comment on how anything looks.
             </p>
           ) : null}
         </div>
+      </CollapsibleSection>
 
-        {saved ? <p className="text-xs text-emerald-400">Saved.</p> : null}
-      </section>
-
-      <section className="space-y-4 rounded-lg border border-white/10 bg-panel/40 p-4">
+      <CollapsibleSection
+        title={CARD_TITLE.loras}
+        testId="loras-section"
+        description="Extra styles or likenesses applied to every scene."
+        status={<CardStatus card="loras" notice={notice} unsaved={lorasChanged} />}
+      >
         <div>
-          <h2 className="font-semibold">LoRAs for this storyboard</h2>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="text-xs text-slate-500">
             Applied to every scene unless a scene overrides them. The lists are filtered to the
             LoRAs installed for the model pinned above, so changing a model can drop selections
             that do not exist for the new one.
@@ -1175,13 +1372,18 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
         >
           Save LoRAs
         </button>
-      </section>
+        {lorasChanged ? <span className="ml-3 text-xs text-amber-200">Not saved yet</span> : null}
+      </CollapsibleSection>
 
       {usesCharacters ? (
-        <section className="space-y-3 rounded-lg border border-white/10 bg-panel/40 p-4">
+        <CollapsibleSection
+          title={CARD_TITLE.wardrobe}
+          testId="wardrobe-section"
+          description="What each character wears at the start of this story."
+          status={<CardStatus card="wardrobe" notice={notice} unsaved={wardrobeChanged} />}
+        >
           <div>
-            <h2 className="font-semibold">Starting wardrobe for this project</h2>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="text-xs text-slate-500">
               Costume belongs to the story, so it is set here rather than on the character. Name
               specific garments, colours and materials — a scene&apos;s start and end frames are
               separate renders, so an unstated outfit gets reinvented and the character changes
@@ -1227,8 +1429,11 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
           >
             Save wardrobe
           </button>
-        </section>
+          {wardrobeChanged ? <span className="ml-3 text-xs text-amber-200">Not saved yet</span> : null}
+        </CollapsibleSection>
       ) : null}
+
+      <SaveToast notice={notice} />
     </div>
   );
 }

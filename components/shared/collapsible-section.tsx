@@ -14,12 +14,15 @@ export function CollapsibleSection({
   description,
   defaultOpen = false,
   testId,
+  status,
   children,
 }: {
   title: string;
   description?: ReactNode;
   defaultOpen?: boolean;
   testId?: string;
+  /** Shown at the right of the heading, open or shut. Text only, like the rest of the summary. */
+  status?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -29,7 +32,7 @@ export function CollapsibleSection({
       className="group rounded-lg border border-white/10 bg-panel/40"
     >
       {/* Only phrasing and heading content is valid inside summary — no <div>/<p>. */}
-      <summary className="grid cursor-pointer list-none grid-cols-[auto_1fr] items-start gap-x-3 rounded-lg p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+      <summary className="grid cursor-pointer list-none grid-cols-[auto_1fr_auto] items-start gap-x-3 rounded-lg p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
         <svg
           viewBox="0 0 8 12"
           aria-hidden="true"
@@ -38,8 +41,9 @@ export function CollapsibleSection({
           <path d="M0 0l8 6-8 6z" />
         </svg>
         <h2 className="font-semibold">{title}</h2>
+        <span className="text-xs">{status}</span>
         {description ? (
-          <span className="col-start-2 mt-1 text-xs text-slate-500">{description}</span>
+          <span className="col-span-2 col-start-2 mt-1 text-xs text-slate-500">{description}</span>
         ) : null}
       </summary>
       <div className="space-y-4 border-t border-white/10 p-4">{children}</div>

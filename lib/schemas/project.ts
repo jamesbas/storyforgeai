@@ -208,6 +208,12 @@ export const projectSchema = z.object({
    */
   physicalChecks: z.enum(["on", "off"]).optional(),
   /**
+   * What happens when a card or prompt just written asks for a pose nobody could
+   * hold: `auto` corrects it where only the pose has to change and asks about the
+   * rest, `flag` only reports. Read where `physicalChecks` is on; absent is `auto`.
+   */
+  physicalFixes: z.enum(["auto", "flag"]).optional(),
+  /**
    * Opt-in to the global character library. When true, `characterIds` names the
    * cast whose locked descriptions are threaded through planning and into every
    * image and video prompt.

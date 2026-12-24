@@ -3,6 +3,7 @@ import type { ConceptVisuals, CreativeBrief, StoryPlan, VisualBible } from "@/li
 import type { SceneDraft } from "@/lib/schemas/storyboard";
 import type { CreativeVariant } from "@/lib/schemas/canvas";
 import type { ConceptContract, RequirementBinding } from "@/lib/schemas/concept-contract";
+import type { PoseFix, PoseReviews } from "@/lib/schemas/pose-review";
 import type { SceneStates } from "@/lib/schemas/scene-state";
 import type { Character } from "@/lib/schemas/character";
 import type { WardrobeChange } from "@/lib/schemas/wardrobe";
@@ -92,6 +93,8 @@ export type OrchestratorDeps = {
   onRequirementBinding?: (binding: RequirementBinding) => void;
   /** Reports the physical state read from the new cards, so it can be kept. */
   onSceneStates?: (states: SceneStates) => void;
+  /** Reports what was found wrong with the new cards' poses, and what was put right. */
+  onPoses?: (poses: { reviews: PoseReviews; fixes: PoseFix[] }) => void;
   /** Receives one provenance record per artifact produced during this run. */
   onExecution?: ExecutionCollector;
   /** Reports which sub-agent is working, for the canvas status line. */

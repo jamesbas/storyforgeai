@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
+import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import type { ConceptFidelityReport, ConceptVisuals } from "@/lib/schemas/agents";
 import type { ConceptImage, ConceptImageKind } from "@/lib/schemas/project";
 
@@ -43,11 +44,16 @@ export function ConceptImages({
   initial,
   initialVisuals,
   initialFidelity,
+  status,
+  onSaved,
 }: {
   projectId: string;
   initial: readonly ConceptImage[];
   initialVisuals?: ConceptVisuals;
   initialFidelity?: ConceptFidelityReport;
+  /** Shown in the heading: whether the last change here was saved. */
+  status?: ReactNode;
+  onSaved?: () => void;
 }) {
   const [images, setImages] = useState<ConceptImage[]>([...initial]);
   const [visuals, setVisuals] = useState<ConceptVisuals | undefined>(initialVisuals);
@@ -78,6 +84,7 @@ export function ConceptImages({
           if (!res.ok) throw new Error(body?.error ?? `Failed to upload ${file.name}`);
           setImages(body?.conceptImages ?? []);
         }
+        onSaved?.();
       } catch (e) {
         setError(e instanceof Error ? e.message : "Upload failed");
       } finally {
@@ -88,7 +95,7 @@ export function ConceptImages({
         if (renderInput.current) renderInput.current.value = "";
       }
     },
-    [projectId],
+    [projectId, onSaved],
   );
 
   const remove = useCallback(
@@ -105,13 +112,14 @@ export function ConceptImages({
           | null;
         if (!res.ok) throw new Error(body?.error ?? "Failed to remove image");
         setImages(body?.conceptImages ?? []);
+        onSaved?.();
       } catch (e) {
         setError(e instanceof Error ? e.message : "Remove failed");
       } finally {
         setBusy(false);
       }
     },
-    [projectId],
+    [projectId, onSaved],
   );
 
   const run = useCallback(
@@ -127,13 +135,14 @@ export function ConceptImages({
         if (!res.ok) throw new Error(body?.error ?? "Failed");
         if (kind === "reference") setVisuals(body?.conceptVisuals);
         else setFidelity(body?.conceptFidelity);
+        onSaved?.();
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed");
       } finally {
         setRunning(null);
       }
     },
-    [projectId],
+    [projectId, onSaved],
   );
 
   const references = images.filter((image) => image.kind === "reference");
@@ -142,15 +151,12 @@ export function ConceptImages({
   const reading = readingState(references, visuals);
 
   return (
-    <section className="space-y-5 rounded-lg border border-white/10 bg-panel/40 p-4">
-      <div className="flex items-baseline justify-between">
-        <h2 className="font-semibold">
-          Concept images <span className="text-xs font-normal text-slate-500">— optional</span>
-        </h2>
-        <span className="text-[11px] text-slate-500">
-          {images.length} of {MAX_CONCEPT_IMAGES}
-        </span>
-      </div>
+    <CollapsibleSection
+      title="Concept images"
+      testId="concept-images-section"
+      description={`Optional. Pictures whose look you want, and a check of finished frames against your concept. ${images.length} of ${MAX_CONCEPT_IMAGES} added.`}
+      status={status}
+    >
       <p className="text-xs text-slate-500">
         The project&apos;s written concept leads and always will. Add none and nothing changes: the
         pipeline runs exactly as it does today.
@@ -218,7 +224,7 @@ export function ConceptImages({
           Limit reached across both groups. Remove one before uploading another.
         </p>
       ) : null}
-    </section>
+    </CollapsibleSection>
   );
 }
 

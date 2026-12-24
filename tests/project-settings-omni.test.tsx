@@ -246,7 +246,7 @@ describe("Image speed-ups in project settings", () => {
   ] as const)("%s that each keyframe redraws the set", async (_name, settings, shown) => {
     serve({ ...baseProject, id: "set-project", sceneContinuity: "reuse_end_frame", ...settings }, null, {});
     render(<ProjectSettings projectId="set-project" />);
-    expect(await screen.findByTestId("physical-checks")).toHaveValue(settings.hasOwnProperty("physicalChecks") ? "on" : "off");
+    expect(await screen.findByTestId("physical-checks")).toHaveValue(settings.hasOwnProperty("physicalChecks") ? "auto" : "off");
     expect(screen.queryByTestId("set-redrawn-note") !== null).toBe(shown);
   });
 });

@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.58** | 2026-12-23 | **Project Settings is shorter to look through, and tells you when a change is saved.** Everything on the page used to be open at once, and *Saved* appeared in one place only, at the foot of Generation models, so a change made anywhere else looked as if it had not been recorded. Every section is now a card that opens and closes, and all of them start closed. The long Generation models section is split: image and clip size, clip length and steps have a card of their own, and so does Scene check. Dialogue depth and copying dialogue back from the video prompts are together under **Dialogue**. Each time a setting is saved, a **Saved** message naming the card shows at the bottom of the window for a few seconds, and the card keeps a *Saved* mark in its heading until you change something else. If a save fails, the message says so, gives the reason and stays. Story climax, LoRAs and Starting wardrobe are saved with a button, and now say *Not saved yet* until you press it. Changing another setting no longer clears LoRAs you had picked but not saved. No setting has changed its meaning or its value. |
+| **3.57** | 2026-12-23 | **StoryForge notices poses a body could not hold, and corrects the plain ones itself.** An image model never refuses an impossible pose. Asked for a kiss between someone seated and someone standing straight, or for a hand in two places at once, it draws a gap, a floating object or an extra arm. With **Physics checks** on, scene cards are now checked before any prompt is written from them, and keyframe prompts once they are written: what holds each person, what they can reach, whether joints and space allow it, what is shut in the way, what carries the weight, and what the camera can see. Two readings have to agree. Where only a pose has to change, StoryForge corrects the text, checks it again and carries on. Untying someone, opening clothing, a different outcome or anything it is less sure of waits under **Physics** on the scene with suggestions, and never stops a run. Every correction is listed on its scene with what it replaced and an **Undo**. **Physics check** on the storyboard page checks any scenes at any time and replaces **Read all cards**; it changes nothing until you press **Correct the obvious ones**. On a scene you can use a suggestion, or say what you want in your own words, such as "have him kneel instead", for the card or either frame. Text you edited yourself is never changed unless you ask. The Storyboard Artist is also told to check each action against what holds or blocks the person doing it, in every project with a realistic style. Checking adds about two minutes for every six scenes on the local model, and each correction one to two minutes more. It is not always right, most often in long prompts with several people touching, and a correct prompt can still be drawn wrongly, so look at the frame too. The setting is on for new projects and off for older ones; choose *only tell me* to have nothing changed for you. The Scene check section of Project settings is rewritten to match: the checks are in the order they happen, each says what the option you chose does and what it costs in time, and the usual choices are marked *recommended*. For a storyboard you already have, turn it on, press **Physics check**, then render the changed scenes again. |
 | **3.56** | 2026-12-22 | **You can read every scene card for the physical checks at once, and a scene check says whether it used them.** Turning on **Physical checks** for a storyboard that was already written left every card unread, and a scene check then skipped them without saying so. The storyboard page now shows how many cards are not read yet, with a **Read all cards** button that leaves your prompts exactly as they are. A Quick, Deep or Keyframes check you start reads any unread cards first, at about one short planning call for every six. Each result says whether the physical checks were included, and their findings are marked *physical*. A check that follows a render does not read cards, so a render never sets off planning work. The first reading puts earlier Quick and Deep results out of date, because they were made without it. The buttons that read cards now say when they are waiting for another run to finish. Projects without physical checks are unchanged. |
 | **3.55** | 2026-12-22 | **See what each keyframe is rendered with, while it renders and afterwards.** The Storyboard only said that a scene was running, so checking which model, step count or prompt a frame really used meant reading the server log. A panel above the scene chips now shows the image being rendered: its image model, size, steps, CFG, and the word and token count of its prompt, with the current step, the time so far, and whether it is waiting for the GPU or loading the model. **More details** adds where the steps and CFG came from, the seed, LoRAs, reference images, and what happened to the negative prompt. **Prompt sent to the model** shows the exact text, which differs from the scene card because reference notes, trigger words and exclusions are added at render time. It warns when a prompt is longer than the model reads. Face swaps appear in the panel too. The scene card shows the same panel for **Generate media** and one-frame previews, and keeps each keyframe's details once it is done; frames rendered before this release have none. Click a scene chip to jump to that scene. Token counts are exact on Krea 2, FLUX.2 Klein and Z-Image when `PROMPT_TOKENIZER_PATH` is set, and otherwise estimated and marked ~. Steps update about every 3 seconds, so a fast render skips some. Nothing about how frames are rendered has changed. |
 | **3.54** | 2026-12-22 | **Check keyframes notices when someone comes loose or an object changes hands.** With **Physical checks** on, the vision model compares each rendered keyframe with what the scene cards recorded, not with the prompt, so a frame no longer passes just because its prompt left something out too. It reports **restraint_broken** when someone who should be held in place is visibly free, and **object_misplaced** when an object is visibly with somebody else or has been put down. An object out of sight in a pocket is never reported. Both are advice and never hold a render, but *Check and re-render once* will try such a frame again. In a test on 20 new renders of one scene, it reported all 10 frames where the restraint was wrong, 8 of the 10 where a key was on the wrong person, and neither fault on the 10 correct ones. Physical checks do not switch this on for you: press **Check keyframes** on a scene, or set **Check keyframes after they render** in Project settings to have every run checked, at about 20 seconds a scene on the local model. Project settings also note when each keyframe redraws the set from text, because walls and fixtures may then change between frames. Projects without physical checks are unchanged. |
-| **3.53** | 2026-12-22 | **StoryForge keeps track of who is held, who has what, and where the hands are.** Nothing recorded those facts from one scene to the next, so someone clipped to a safety rope at the end of one scene could be free at the start of the next, or a key could change pockets, without anything noticing. With the new **Physical checks** setting on, each scene card is read once for where every person and object is when the scene opens and ends, and that is carried from scene to scene. A keyframe prompt that leaves out what holds someone, or who has an object they carry, has it added in a short sentence, which is not cut when the prompt is shortened. The clip prompt is told what changes during the scene and what does not. Scene check warns when something changes and the card gives no reason, when a tied hand is holding something, or when raised hands are also said to reach a pocket. These are advice and never hold a render. Each scene card gains a **Physical state** row where you can correct a reading; your correction is kept until that card changes. It is on for new projects and off for existing ones: turn it on under Project settings, Scene check, then rewrite the prompts. It adds about one short planning call for every six scenes, and one when a card is edited. Animated, fantasy and surreal styles are left alone, and a project with it off sends exactly the requests it did before. |
-| **3.52** | 2026-12-22 | **A shortened keyframe prompt no longer loses the person it is about.** When a prompt ran over its word limit, StoryForge kept the first sentence naming each person. If that was the camera line ("from Ana's left"), the only sentence saying what Ana was doing could be cut, and she was drawn in some other pose. It now keeps the sentence that describes each person. Clothing the prompt already states goes first, then lighting, and a prompt that still does not fit is recorded as over its limit rather than losing anyone. A keyframe that shows someone and says nothing about them is asked for once more; if that does not help, it is flagged **person_undescribed**, which Scene check reports as an error. Camera height now comes from the shot plan first, so raised arms, an overhead lamp or "no Dutch roll" no longer make a shot high-angle or tilted, and the closing frame takes the height the plan moves the camera to. Scene check is told when a scene opens on the previous scene's image even where the two prompts differ; a check already made on such a scene reads *Out of date* and needs running again. Prompts already written are not changed: rewrite a scene's prompts to apply this. |
 
 ---
 
@@ -1466,16 +1466,38 @@ keyframe check is the one exception, described below, and only where it is on.
   the moment is about, not where a hand rests or which way a head is turned. A start
   frame carried in from the previous scene was checked there and is not reported again.
   The other checks are given the prompt that carried-in frame was drawn from.
-  With **Physical checks** on it also asks whether whoever should be held still is, and
+  With **Physics checks** on it also asks whether whoever should be held still is, and
   whether an object it can see is with the right person.
   Without a vision model it says so and finds nothing.
 
-**Physical checks** (Project → Settings → Scene check; on for new projects, off for
-existing ones) reads each scene card once, when prompts are written or before a scene
-check you start, for who is held and by what, who has each object and where the hands are. That is carried from scene to scene: a
-scene that continues from the last one opens where it ended, and a real cut starts bodies
-afresh but keeps who has what. It is used in three places:
+**Physics checks** (Project → Settings → Scene check; on for new projects, off for
+existing ones) looks for things a body could not do: a kiss between someone seated and
+someone standing straight, a hand in two places, a person in the air with nothing holding
+them, a hand reaching through something shut, or a detail the camera could not see. An
+image model never refuses these. It draws a gap, a floating object or an extra arm.
 
+Scene cards are checked before any prompt is written from them, and keyframe prompts once
+they are written. Two readings have to agree and quote the words that clash.
+
+- **Corrected for you:** where only a pose has to change (someone kneels, turns or steps
+  closer, or a hand holds them up). The new text is checked again, and the correction is
+  listed under **Physics** on the scene with what it replaced and an **Undo**.
+- **Left for you:** untying someone, opening clothing, someone else doing it, or a different
+  outcome. It waits on the scene with suggestions, and never stops a run.
+- **Never changed for you:** text you edited yourself. It is checked and reported.
+
+**Physics check** on the storyboard page checks everything, the rest, or the scenes you
+choose, at any time, and changes nothing. **Correct the obvious ones** then makes the
+pose-only corrections in the card and its prompts together. On a scene, **Suggest ways to
+fix it** offers up to three that already pass the check, or you can say what you want in your
+own words ("have him kneel instead"). To have nothing changed automatically, choose *only
+tell me* in the setting. It is not always right, most often in long prompts with several
+people touching, and a correct prompt can still be drawn wrongly, so look at the frame too.
+
+The same setting keeps track of who is held and by what, who has each object and where the
+hands are, carried from scene to scene: a scene that continues from the last one opens where
+it ended, and a real cut starts bodies afresh but keeps who has what. It is used in three
+places:
 - A keyframe prompt that leaves out a restraint, or the owner of an object someone carries,
   has it added in at most 40 words. Close-ups are left alone, since they cannot show it.
 - The clip prompt is told where everyone starts, where they end and what changes between.
@@ -1486,16 +1508,14 @@ afresh but keeps who has what. It is used in three places:
 **Check keyframes** compares the rendered frame with the same record, not with the prompt, so
 a prompt that lost someone's handcuffs cannot be satisfied by a picture without them. It
 reports `restraint_broken` and `object_misplaced`, only for what the picture shows: a key
-that is out of sight in a pocket is never a fault. Physical checks do not switch this
+that is out of sight in a pocket is never a fault. Physics checks do not switch this
 on: run it by hand, or set **Check keyframes after they render**. Projects that draw each
 closing frame from text alone also get a note in their settings, since walls and fixtures may then change between frames.
 
-**Turned on for a storyboard already written?** The storyboard page says how many cards are
-not read yet, and **Read all cards** reads them without touching your prompts, at about one
-short planning call for every six. A scene check you start reads any that are left before it
-checks; a check that follows a render does not. Each result says whether the physical checks
-were included, and marks their findings *physical*. The first reading puts earlier Quick and
-Deep results out of date, because they were made without it.
+**Turned on for a storyboard already written?** Press **Physics check** on the storyboard page.
+A scene check you start also checks anything left before it; a check that follows a render
+does not. Each result says whether the physical checks were included, and marks their
+findings *physical*.
 
 Correct a reading on the scene card's **Physical state** row, or press **Read the card
 again**. Whatever a card does not say stays *unstated* and is never checked. Animated,

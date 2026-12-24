@@ -1,6 +1,7 @@
 import {
   headNoun, heldBy, holderStated, isWorn, nobody, samePerson, sameThing, stateWords, type ResolvedState,
 } from "@/lib/agents/scene-state";
+import { POSE_CODES } from "@/lib/schemas/pose-review";
 import type { FrameState, HandState, ObjectState, PersonState, StateChange } from "@/lib/schemas/scene-state";
 
 /**
@@ -29,7 +30,7 @@ export type StateGateCode = (typeof STATE_GATE_CODES)[number];
 /** What a look at the rendered frames can report against the recorded state. */
 export const KEYFRAME_STATE_CODES: ReadonlySet<string> = new Set(["restraint_broken", "object_misplaced"]);
 
-const PHYSICAL_CODES: ReadonlySet<string> = new Set([...STATE_GATE_CODES, ...KEYFRAME_STATE_CODES, "state_missing_in_prompt"]);
+const PHYSICAL_CODES: ReadonlySet<string> = new Set([...STATE_GATE_CODES, ...KEYFRAME_STATE_CODES, ...POSE_CODES, "state_missing_in_prompt"]);
 
 /** Whether a scene check finding comes from the physical checks: a rule on the recorded state, or one quoting it. */
 export const isPhysicalFinding = (finding: { code: string; evidence: readonly { source: string }[] }): boolean =>

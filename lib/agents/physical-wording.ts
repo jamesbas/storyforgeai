@@ -30,7 +30,14 @@ export const PHYSICAL_RULES = {
   storyboard:
     "A hand reaching for something is at that thing's height. \"Arms overhead\" means the hands are " +
     "above the head. Leave room for a body to bend, squat or turn, or have the person step back " +
-    "first. If someone is restrained, say what holds them and where it is fixed.",
+    "first. If someone is restrained, say what holds them and where it is fixed. " +
+    // Tried on ten storyboards each way: impossible acts fell from 8 cards in 30 to 4, and a
+    // closed veil was opened before a spoon went to the mouth behind it.
+    "Before you write an action, check that each body can do it from where it is. What ties, " +
+    "injures, covers or blocks someone goes on stopping it until a card shows it removed. When two " +
+    "people touch, say who bends, crouches, sits or rises to bring them together; if neither can, " +
+    "have what stops them changed on screen first, or show the attempt fail. Someone lifted or " +
+    "leaning far out needs hands or a surface holding them.",
 } as const;
 
 /**

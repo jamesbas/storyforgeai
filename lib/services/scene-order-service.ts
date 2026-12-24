@@ -3,7 +3,7 @@ import { repository } from "@/lib/db/store";
 import { NotFoundError, PrerequisiteError, ValidationError } from "@/lib/errors";
 import type { ProjectRecord, Scene, SceneDraft } from "@/lib/schemas/storyboard";
 import { insertSceneSchema } from "@/lib/schemas/storyboard";
-import { appendHistory, getProjectRecord, regenerateScenesPrompts } from "@/lib/services/project-service";
+import { appendHistory, checkPosesWritten, getProjectRecord, regenerateScenesPrompts } from "@/lib/services/project-service";
 import { resolveProjectCast } from "@/lib/services/character-service";
 import { getQueue } from "@/lib/services/scene-queue";
 import { attachScenePrompts } from "@/lib/agents/prompt-agents";
@@ -359,7 +359,8 @@ export async function insertScene(
   }
 
   return {
-    record: updated,
+    // The card is the writer's; the prompts just written from it are not.
+    record: input.writePrompts ? await checkPosesWritten(updated, { sceneIds: [...only] }) : updated,
     sceneId,
     sceneNumber,
     impact,
@@ -447,6 +448,8 @@ export async function deleteScene(
     attempts: withoutScene(normalised.attempts, sceneId),
     previews: withoutScene(normalised.previews, sceneId),
     ...(normalised.sceneStates ? { sceneStates: withoutScene(normalised.sceneStates, sceneId) } : {}),
+    ...(normalised.poseReviews ? { poseReviews: withoutScene(normalised.poseReviews, sceneId) } : {}),
+    ...(normalised.poseFixes ? { poseFixes: normalised.poseFixes.filter((fix) => fix.sceneId !== sceneId) } : {}),
     // Provenance is a log of what was produced, and the artifact keys carry the
     // scene id, so entries for a departed scene are dropped with it.
     ...(normalised.executions

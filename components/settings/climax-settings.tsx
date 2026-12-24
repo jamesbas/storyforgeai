@@ -32,11 +32,7 @@ export function ClimaxSettings({
   const tooLong = climax.length > MAX_CLIMAX_CHARACTERS;
 
   return (
-    <section
-      className="space-y-3 rounded-lg border border-white/10 bg-panel/40 p-4"
-      data-testid="climax-settings"
-    >
-      <h2 className="font-semibold">Story climax</h2>
+    <div className="space-y-3" data-testid="climax-settings">
       <ClimaxFields
         climax={climax}
         aftermath={aftermath}
@@ -56,6 +52,7 @@ export function ClimaxSettings({
         >
           Save climax
         </button>
+        {changed ? <span className="text-xs text-amber-200">Not saved yet</span> : null}
         {hasArc ? (
           <span className="text-[11px] text-slate-500">
             The arc is already written. Changing this marks it out of date on the Agentic Canvas,
@@ -63,6 +60,6 @@ export function ClimaxSettings({
           </span>
         ) : null}
       </div>
-    </section>
+    </div>
   );
 }

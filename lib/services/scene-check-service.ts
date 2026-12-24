@@ -25,6 +25,7 @@ import {
   updateScenePrompts,
 } from "@/lib/services/project-service";
 import { resolveProjectCast } from "@/lib/services/character-service";
+import { isPoseCode } from "@/lib/schemas/pose-review";
 import { readUnreadCards } from "@/lib/services/scene-state-reading";
 import {
   clearFinished,
@@ -339,6 +340,13 @@ async function readCardsFirst(projectId: string): Promise<void> {
   const startedAt = new Date().toISOString();
   try {
     await readUnreadCards(projectId, {
+      onProgress: ({ done = 0, total = 0 }) => reading.set(projectId, { state: "reading", done, total, startedAt }),
+      shouldStop: () => !store().entries.some((entry) => entry.projectId === projectId && entry.state === "pending"),
+    });
+    // Loaded here: that service waits for this one to be idle.
+    const { checkUnchecked } = await import("@/lib/services/pose-service");
+    await checkUnchecked(projectId, {
+      sceneIds: store().entries.filter((entry) => entry.projectId === projectId && entry.state === "pending").map((entry) => entry.sceneId),
       onProgress: ({ done = 0, total = 0 }) => reading.set(projectId, { state: "reading", done, total, startedAt }),
       shouldStop: () => !store().entries.some((entry) => entry.projectId === projectId && entry.state === "pending"),
     });
@@ -664,6 +672,7 @@ export async function previewSceneCheckFix(
   const sources = sceneCheckSources(record, sceneId, cast);
   if (!sources) throw new NotFoundError(`Scene ${sceneId} not found`);
   const { scene, scenes, project, visualBible } = sources;
+  if (isPoseCode(finding.code)) throw new ValidationError("Settle this one under Physics on the scene card, where each way to do it is checked first.");
   const check = record.sceneChecks![sceneId]![depth]!;
   const currentHash = sceneCheckInputHash(buildSceneCheckInput(sources, depth));
   if (check.inputHash !== currentHash && !changedOnlyByFixes(check, currentHash)) {

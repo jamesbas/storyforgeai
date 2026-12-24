@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { approvedContract, type ConceptContract } from "@/lib/schemas/concept-contract";
+import { isPoseCode } from "@/lib/schemas/pose-review";
 import type { KeyframeCheckMode } from "@/lib/types";
 
 /**
@@ -166,7 +167,8 @@ export function changedOnlyByFixes(check: SceneCheck | undefined, currentHash: s
 export function findingsToFix(check: SceneCheck | undefined, currentHash: string | undefined): SceneFinding[] {
   if (!check || !currentHash) return [];
   if (check.inputHash !== currentHash && !changedOnlyByFixes(check, currentHash)) return [];
-  return openFindings(check).filter((finding) => !finding.fixed);
+  // A pose has several ways out and each is checked first, which happens on the scene.
+  return openFindings(check).filter((finding) => !finding.fixed && !isPoseCode(finding.code));
 }
 
 /** "Fix issues across scenes": the findings picked, and what to do once they are fixed. */

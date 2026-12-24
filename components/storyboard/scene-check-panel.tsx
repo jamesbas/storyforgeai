@@ -11,6 +11,7 @@ import {
   type SceneFinding,
 } from "@/lib/schemas/scene-check";
 import type { ProjectRecord } from "@/lib/schemas/storyboard";
+import { isPoseCode } from "@/lib/schemas/pose-review";
 import { isPhysicalFinding } from "@/lib/agents/state-gate";
 
 /** Whether the project tracks physical state; `style` when it is on but the look need not obey physics. */
@@ -26,7 +27,7 @@ function PhysicalLine({ check, setting }: { check: SceneCheck; setting: Physical
       return ["included, but nobody held and nothing carried is recorded here, so there was nothing to check.", false];
     }
     if (check.physical === "unread") {
-      return ["not included, because this scene's card has no up-to-date reading. Open Physical state to read or correct it, then check again.", true];
+      return ["not included, because this scene has not been read since it last changed. Run a Physics check, then check again.", true];
     }
     if (setting === "off") return ["off for this project. Turn them on in Project settings, under Scene check.", false];
     if (setting === "style") return ["not used, because this project's style need not follow everyday physics.", false];
@@ -34,7 +35,7 @@ function PhysicalLine({ check, setting }: { check: SceneCheck; setting: Physical
   })();
   return (
     <p className={`text-[11px] ${warn ? "text-amber-200/90" : "text-slate-400"}`} data-testid="scene-check-physical">
-      Physical checks: {text}
+      Physics checks: {text}
     </p>
   );
 }
@@ -267,7 +268,7 @@ export function SceneCheckPanel({
   const [queue, setQueue] = useState<{ depth: SceneCheckDepth; remaining: string[]; total: number } | null>(null);
 
   const fixable = (finding: SceneFinding) =>
-    !finding.fixed && finding.accepted?.inputHash !== check?.inputHash;
+    !finding.fixed && finding.accepted?.inputHash !== check?.inputHash && !isPoseCode(finding.code);
 
   const toggleSelected = (findingId: string) =>
     setSelection({

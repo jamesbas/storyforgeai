@@ -101,6 +101,8 @@ export type TelemetryEvent =
   | "scene_check.finished"
   | "scene_check.cards_failed"
   | "scene_state.read"
+  | "physics.checked"
+  | "physics.check_failed"
   | "scene_check.failed"
   | "scene_check.cancelled"
   | "scene_check.findings_dropped"

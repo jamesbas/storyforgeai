@@ -52,17 +52,32 @@ Project
        └─ Story Architect    → StoryPlan (logline, emotional progression, per-segment beats)
             └─ Visual Bible  → VisualBible (characters, locations, palette, negative rules)
                  └─ Storyboard Agent → SceneDraft[]  (one card per segment)
-                      └─ Scene State Reader  → sceneStates (who is held, who has what; physical checks only)
+                      └─ Physics Check       → poseReviews, poseFixes (cards a body could not manage; physics checks only)
+                      └─ Scene State Reader  → sceneStates (who is held, who has what; physics checks only)
                       └─ Image Prompt Agent  → startFramePrompt, endFramePrompt, imageNegative
                       └─ Video Prompt Agent  → videoPromptSegment, videoNegative, checklist
                            └─ StoryboardSnapshot (persisted)
+                                └─ Physics Check  → the same, for the keyframe prompts
 ```
 
 The last two run **per scene**, so a 15-scene storyboard is 4 + 30 LLM calls, serialized by
-`enqueuePlanning`. With **Physical checks** on, the Scene State Reader adds one call per six cards
+`enqueuePlanning`. With **Physics checks** on, the Scene State Reader adds one call per six cards
 (three for 15 scenes). It records what the finished cards say and changes none of them; the prompt
 agents are given the state at both ends of their scene, and a restraint or an object's owner that a
 keyframe prompt leaves out is put back in code.
+
+**Physics Check** (`pose-review-agent.ts`, `pose-fix-agent.ts`, `pose-settle.ts`) asks seven questions
+of every body and every touch: what holds it, can it reach, can joints do it, is there room, is
+anything shut in the way, what carries the weight, and can the camera see it. It reads six cards or
+six prompts a call. Two readings must agree and quote the words that clash; a third is read only where
+they differ. The Fixer returns sentences to replace, never a whole text, and each correction is
+reviewed again. One that changes only a pose is made without asking. One that unties, uncovers or
+removes somebody, or changes what happens, waits on the scene (`changesOnlyPose`). So does one where the
+first two readings disagreed (`sure`), or where a second call, asked twice, does not say both times that
+the story is unchanged (`storyKept`). Cards are settled
+before any prompt is written from them. Prompts are settled once the storyboard is saved, so a failure
+costs the check and never the storyboard, and before a full-auto run starts rendering. An impossible
+card has to be caught as a card: given one, the Image Prompt Agent copies it.
 
 Everything downstream of this reads the *stored prompts*. No agent runs during image or video
 generation.

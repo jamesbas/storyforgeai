@@ -81,6 +81,8 @@ import { arcEditedByHand, arcInputChanges } from "@/lib/agents/arc-inputs";
 import { attachScenePrompts, type PromptPass } from "@/lib/agents/prompt-agents";
 import { contractWithBinding, ensureRequirementBinding } from "@/lib/agents/requirement-binding";
 import { ensureSceneStates } from "@/lib/agents/scene-state-agent";
+import { physicalChecksOn } from "@/lib/agents/scene-state";
+import type { PoseFix, PoseReviews } from "@/lib/schemas/pose-review";
 import type { RequirementBinding } from "@/lib/schemas/concept-contract";
 import type { SceneStates } from "@/lib/schemas/scene-state";
 import { resolveProjectCast } from "@/lib/services/character-service";
@@ -434,6 +436,7 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
       checkFirst: patch.checkFirst ?? record.project.checkFirst,
       keyframeCheck: patch.keyframeCheck ?? record.project.keyframeCheck,
       physicalChecks: patch.physicalChecks ?? record.project.physicalChecks,
+      physicalFixes: patch.physicalFixes ?? record.project.physicalFixes,
       resolutionPreset: patch.resolutionPreset ?? record.project.resolutionPreset,
       videoResolutionPreset: videoPresetAfter(record.project, patch),
       videoTier: patch.videoTier ?? record.project.videoTier,
@@ -568,6 +571,7 @@ export async function duplicateProject(id: string): Promise<Project> {
       : undefined,
     // The copy has the same cards, hand corrections included.
     sceneStates: remap(source.sceneStates),
+    poseReviews: remap(source.poseReviews),
     history: [{ at: now, action: "project.copied", detail: source.project.title }],
   };
 
@@ -696,6 +700,9 @@ export async function importProject(raw: unknown): Promise<ImportOutcome> {
     attempts,
     previews: undefined,
     sceneStates: remap(source.sceneStates),
+    poseReviews: remap(source.poseReviews),
+    // Each names its scenes by the ids they had before.
+    poseFixes: undefined,
     // The report names frames by label, and no frame travelled with the export.
     // Carrying it over would attribute findings to renders that are not here.
     conceptFidelity: undefined,
@@ -842,6 +849,7 @@ export async function generateStoryboard(
     let freshWardrobe: Record<string, WardrobeChange[]> | undefined;
     let freshBinding: RequirementBinding | undefined;
     let freshStates: SceneStates | undefined;
+    let freshPoses: { reviews: PoseReviews; fixes: PoseFix[] } | undefined;
     const executions: ArtifactExecution[] = [];
     const correlationId = randomUUID();
     const snapshot = await runStoryboardOrchestrator(record.project, {
@@ -870,6 +878,9 @@ export async function generateStoryboard(
       onSceneStates: (states) => {
         freshStates = states;
       },
+      onPoses: (poses) => {
+        freshPoses = poses;
+      },
     });
     const updated: ProjectRecord = {
       ...record,
@@ -886,15 +897,36 @@ export async function generateStoryboard(
         : {}),
       // Replaced whole, corrections and all: the cards they described are gone.
       sceneStates: freshStates,
+      poseReviews: freshPoses?.reviews,
+      poseFixes: freshPoses?.fixes.length ? freshPoses.fixes : undefined,
       // Same write as the artifact: the repository renames a whole record into
       // place, so provenance cannot be committed without what it describes.
       executions: withExecutions(record.executions, executions),
       history: appendHistory(record, "storyboard.generated", selectedVariant?.name),
     };
     await repository.update(id, updated);
-    await autoStartMedia(updated);
-    return updated;
+    // Before anything renders from the new prompts.
+    const checked = await checkPosesWritten(updated, { onProgress });
+    await autoStartMedia(checked);
+    return checked;
   });
+}
+
+/** Check the prompts just written for poses nobody could hold. Loaded here: the service reads projects back through this module. */
+export async function checkPosesWritten(
+  record: ProjectRecord,
+  options: {
+    sceneIds?: readonly string[];
+    passes?: readonly ("image" | "video")[];
+    frames?: readonly ("start" | "end")[];
+    onProgress?: ProgressReporter;
+  } = {},
+): Promise<ProjectRecord> {
+  const { passes, ...rest } = options;
+  // A clip rewritten on its own leaves the keyframe prompts as somebody last had them.
+  if (!physicalChecksOn(record.project) || (passes && !passes.includes("image"))) return record;
+  const { checkWhatWasWritten } = await import("@/lib/services/pose-service");
+  return checkWhatWasWritten(record, rest);
 }
 
 /**
@@ -1491,7 +1523,7 @@ export async function regenerateScenesPrompts(
       passes: [...(options.passes ?? ["image", "video"])],
       ...(frames ? { frames: [...frames] } : {}),
     });
-    return updated;
+    return checkPosesWritten(updated, { sceneIds, passes: options.passes, frames });
   });
 }
 
@@ -1569,7 +1601,7 @@ export async function regenerateAllScenePrompts(
       change: "all_scene_prompts_rewritten",
       passes: [...(options.passes ?? ["image", "video"])],
     });
-    return updated;
+    return checkPosesWritten(updated, { passes: options.passes });
   });
 }
 

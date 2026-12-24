@@ -530,7 +530,7 @@ export default function HelpPage() {
             line and whose voice sample is used. If you changed what someone says in a video prompt,
             copy it back: open a scene&apos;s <strong>Prompts</strong> and use{" "}
             <strong>Copy dialogue from the video prompt to the scene card</strong>, or do every scene
-            at once from the project&apos;s Settings page under <strong>Scene dialogue</strong>. Both
+            at once from the project&apos;s Settings page, in the <strong>Dialogue</strong> card. Both
             show a preview first — the card now, the card afterwards, which lines were reworded,
             which are new and which would be removed — with each speaker editable and every guess
             marked. A scene whose prompt quotes no speech at all is not ticked in the project-wide
@@ -1885,7 +1885,8 @@ export default function HelpPage() {
             <li className={li}><strong>Art Director</strong> — production design, wardrobe, props, set dressing, typography and product-placement rules.</li>
             <li className={li}><strong>Visual Bible</strong> — the continuity guide that binds it together: characters, locations, props, colour palette, lighting, camera style and negative rules. Seeded from the character library when a project pins a cast.</li>
             <li className={li}><strong>Storyboard Artist</strong> — one scene card per segment: objective, story beat, visual description, action, camera movement, transitions and continuity notes.</li>
-            <li className={li}><strong>Scene State Reader</strong> — with <em>Physical checks</em> on, reads the finished scene cards once, six at a time, for where each person and object is when a scene opens and ends. The prompts and the Scene Check use it, and you can correct it on the scene card.</li>
+            <li className={li}><strong>Physics Check</strong> — with <em>Physics checks</em> on, reads the finished cards and then the finished keyframe prompts, each twice, for poses, contacts and holds a body could not manage. A <strong>Fixer</strong> corrects the ones where only the pose has to change and leaves suggestions for the rest.</li>
+            <li className={li}><strong>Scene State Reader</strong> — with <em>Physics checks</em> on, reads the finished scene cards once, six at a time, for where each person and object is when a scene opens and ends. The prompts and the Scene Check use it, and you can correct it on the scene card.</li>
             <li className={li}><strong>Image &amp; Video Prompt Engineers</strong> — turn each scene card into start/end frame prompts and the motion prompt actually sent to the model, plus negative prompts.</li>
             <li className={li}><strong>Audio Director</strong> — the project audio plan: music and SFX beds anchored to a scene with an offset, duration and prompt. Dialogue and narration are performed by the video model from the scene prompt, not synthesised separately.</li>
             <li className={li}><strong>WanGP Producer</strong> — selects models and builds valid generation settings.</li>
@@ -2557,19 +2558,53 @@ export default function HelpPage() {
             it already states goes first, then lighting.
           </p>
           <p className={p}>
-            <strong>Physical checks</strong> (project settings, under Scene check) keeps track of who
-            is held and by what, who has each object and where the hands are. It is on for new
-            projects and off for existing ones. Each card is read once, when prompts are written or
-            before a scene check you start, and again only if it changes. A scene that carries on from
-            the last one opens where that one ended; a real cut starts bodies afresh and keeps who has
-            what.
+            <strong>Physics checks</strong> (project settings, under Scene check) looks for things a
+            body could not do: a kiss between someone seated and someone standing straight, a hand in
+            two places, a person in the air with nothing holding them, a hand reaching through
+            something shut, or a detail the camera could not see. An image model never refuses these.
+            It draws a gap, an object floating in the air or an extra arm. It is on for new projects
+            and off for existing ones.
           </p>
           <p className={p}>
-            If you turn it on for a storyboard already written, the storyboard page says how many cards
-            are not read yet. Press <strong>Read all cards</strong> to read them; your prompts are not
-            changed. Every check result then says whether the physical checks were included, and their
-            findings are marked <em>physical</em>. The first reading puts earlier Quick and Deep
-            results out of date, because they were made without it.
+            Cards are checked before any prompt is written from them, and the keyframe prompts once
+            they are written. Where only a pose has to change — someone kneels, turns or steps closer,
+            or a hand holds them up — StoryForge corrects the text, checks it again and carries on.
+            Untying someone, opening clothing, someone else doing it or a different outcome is your
+            decision: it waits under <strong>Physics</strong> on the scene and never stops a run.
+            Choose <em>only tell me</em> in the setting to have nothing changed for you.
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li className={li}>
+              <strong>Physics check</strong> on the storyboard page checks the whole board, the rest of
+              it, or the scenes you choose, at any time. <strong>Check this scene</strong> does one.
+              Checking changes nothing. <strong>Correct the obvious ones</strong> then makes the
+              pose-only corrections, in the card and its prompts together.
+            </li>
+            <li className={li}>
+              On a scene, <strong>Suggest ways to fix it</strong> offers up to three, each already
+              checked. <strong>Use this</strong> changes the card or prompt and brings the scene&apos;s
+              other prompts with it. <strong>Leave it as it is</strong> stops it being raised until the
+              text changes.
+            </li>
+            <li className={li}>
+              Or say what you want in your own words, such as <em>have him kneel instead</em>, for the
+              card or either frame. It works with nothing wrong as well.
+            </li>
+            <li className={li}>
+              Every correction is listed on its scene with what it replaced, and <strong>Undo</strong>{" "}
+              puts it back. Text you edit yourself is checked but never changed for you.
+            </li>
+          </ul>
+          <p className={p}>
+            It reads carefully but is not always right, most often in a long prompt with several people
+            touching. A corrected prompt can still be drawn wrongly, so look at the frame too.
+          </p>
+          <p className={p}>
+            The same setting keeps track of who is held and by what, who has each object and where the
+            hands are. Each card is read once, and again only if it changes. A scene that carries on
+            from the last one opens where that one ended; a real cut starts bodies afresh and keeps who
+            has what. Every scene check says whether the physical checks were included, and their
+            findings are marked <em>physical</em>.
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li className={li}>
@@ -2589,7 +2624,7 @@ export default function HelpPage() {
               <strong>Check keyframes</strong> looks at the rendered frame for the same facts:{" "}
               <strong>restraint_broken</strong> (someone who should be held is visibly free) and{" "}
               <strong>object_misplaced</strong> (an object is visibly with somebody else, or with
-              nobody). What the picture does not show is never reported. Physical checks do not make
+              nobody). What the picture does not show is never reported. Physics checks do not make
               it run by itself: press it on a scene, or set{" "}
               <em>Check keyframes after they render</em> in the project settings.
             </li>

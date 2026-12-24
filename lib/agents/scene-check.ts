@@ -12,6 +12,8 @@ import type { Project } from "@/lib/schemas/project";
 import type { ProjectRecord, Scene } from "@/lib/schemas/storyboard";
 import type { ConceptContract } from "@/lib/schemas/concept-contract";
 import { sceneRequirements } from "@/lib/agents/requirement-binding";
+import { currentPoseReview, poseConflicts } from "@/lib/agents/pose-review";
+import type { PoseReviews } from "@/lib/schemas/pose-review";
 import {
   physicalChecksOn, sceneStateTimeline, stateFacts, stateWords, type ResolvedState, type StateWords,
 } from "@/lib/agents/scene-state";
@@ -131,6 +133,8 @@ export type SceneCheckSources = {
   contract?: ConceptContract;
   /** The recorded physical states. Read only where the project tracks them. */
   states?: SceneStates;
+  /** What is known to be impossible in the cards and prompts. Read only where the project checks it. */
+  poses?: PoseReviews;
 };
 
 /**
@@ -193,6 +197,7 @@ export function sceneCheckSources(
     startInherited: startCarriedIn(record, sceneId),
     contract: record.conceptContract,
     states: record.sceneStates,
+    poses: record.poseReviews,
   };
 }
 
@@ -238,6 +243,9 @@ function keyframeIdentity(sources: SceneCheckSources): { start?: string; end?: s
 /** What a finished check can say of the physical checks. Undefined where the project does not track them. */
 export function physicalCoverage(sources: SceneCheckSources, input: SceneCheckInput): SceneCheck["physical"] {
   if (!physicalChecksOn(sources.project)) return undefined;
+  const { project, scenes, scene, poses } = sources;
+  const read = currentPoseReview(project, scenes, poses, scene.id);
+  if (input.depth !== "keyframes" && (read.card || read.prompts)) return "included";
   const physical = physicalStateOf(sources);
   if (!physical) return "unread";
   // The rules read everything recorded, also of people the card leaves out of the
@@ -449,6 +457,31 @@ function stateFindings(sources: SceneCheckSources): SceneFinding[] {
   }));
 }
 
+/**
+ * What bodies are asked to do that they cannot, in the card and in the prompts.
+ * Warnings, like everything physical: they are settled on the card, and never
+ * hold a render.
+ */
+function poseFindings({ project, scenes, scene, poses }: SceneCheckSources, inheritsOpening: boolean): SceneFinding[] {
+  return poseConflicts(project, scenes, poses, scene.id)
+    .filter((conflict) => conflict.where !== "start" || !inheritsOpening)
+    .map((conflict, i) => {
+      const field = conflict.where === "card" ? "card" as const : conflict.where === "start" ? "startFramePrompt" as const : "endFramePrompt" as const;
+      return {
+        id: `rule:${field}:${conflict.code}:${i}`,
+        code: conflict.code,
+        category: "staging",
+        severity: "warning",
+        certainty: "likely",
+        origin: "rule",
+        field,
+        evidence: conflict.statements.slice(0, 4).map((excerpt) => ({ source: field, excerpt: excerpt.slice(0, 400) })),
+        explanation: conflict.why.slice(0, 1200),
+        suggestedFix: "Settle it under Physics on this scene, which suggests ways to and checks each one.",
+      };
+    });
+}
+
 /** The stored-prompt warnings, as findings, with what the recorded state shows wrong in the card. */
 export function ruleFindings(sources: SceneCheckSources): SceneFinding[] {
   const { project, scenes, scene, cast, visualBible, contract } = sources;
@@ -478,7 +511,7 @@ export function ruleFindings(sources: SceneCheckSources): SceneFinding[] {
       explanation: [RULE_EXPLANATION[code] ?? warning, ...named].join(" ").slice(0, 1200),
     }];
   });
-  return [...prompts, ...stateFindings(sources)];
+  return [...prompts, ...stateFindings(sources), ...poseFindings(sources, context.inheritsOpening)];
 }
 
 function parseWarning(warning: string): { field: FindingField; code: string; rest: string } | undefined {

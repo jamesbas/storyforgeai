@@ -1,0 +1,109 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ProjectSettings } from "@/components/settings/project-settings";
+import type { ProjectRecord } from "@/lib/schemas/storyboard";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const project = {
+  id: "p1",
+  title: "Mara at the window",
+  concept: "Mara turns from the window.",
+  requestedDurationSeconds: 60,
+  segmentSeconds: 10,
+  segmentCount: 6,
+  generatedDurationSeconds: 60,
+  finalTrimSeconds: 0,
+  aspectRatio: "16:9",
+  resolutionPreset: "draft",
+  style: "Naturalistic",
+  tone: "Quiet",
+  creativeMode: "film_short",
+  narrationRequired: false,
+  dialogueRequired: false,
+  musicRequired: false,
+  sfxRequired: false,
+  generationMode: "video_segments",
+  modelStrategy: "auto",
+  status: "draft",
+  createdAt: "2026-12-23T00:00:00.000Z",
+  updatedAt: "2026-12-23T00:00:00.000Z",
+} as ProjectRecord["project"];
+
+/** The page with a store behind it. `refuse` makes every save fail with that reason. */
+async function settings({ refuse }: { refuse?: string } = {}) {
+  let record = { project } as ProjectRecord;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/projects/p1/models" && init?.method === "PATCH") {
+      if (refuse) return Response.json({ error: refuse }, { status: 500 });
+      record = { ...record, project: { ...record.project, ...JSON.parse(String(init.body)) } };
+      return Response.json(record);
+    }
+    if (url === "/api/projects/p1") return Response.json(record);
+    if (url.startsWith("/api/wangp/models")) return Response.json({ models: [], total: 0, availabilityKnown: true });
+    if (url.startsWith("/api/wangp/loras")) {
+      return Response.json({
+        supported: true, modelType: "m", directory: "m",
+        loras: [{ name: "rain.safetensors", label: "Neon Rain", triggerWords: [], sizeMb: 72 }],
+      });
+    }
+    if (url === "/api/characters") return Response.json({ characters: [] });
+    return Response.json({ status: { enabled: true, mode: "live", ok: true, url: "http://localhost/mcp" }, image: null, video: null });
+  }));
+  const user = userEvent.setup();
+  render(<ProjectSettings projectId="p1" />);
+  await screen.findByTestId("checks-section");
+  return user;
+}
+
+const heading = (card: string) => within(screen.getByTestId(card)).getByRole("heading", { level: 2 }).closest("summary")!;
+
+it("opens with every card shut, and says Saved on the card that changed and nowhere else", async () => {
+  const user = await settings();
+  const cards = ["concept-images", "climax", "models", "output", "dialogue", "checks", "loras"].map((id) => `${id}-section`);
+  for (const card of cards) expect(screen.getByTestId(card)).not.toHaveAttribute("open");
+
+  await user.selectOptions(screen.getByTestId("physical-checks"), "flag");
+
+  expect(await screen.findByTestId("settings-save-toast")).toHaveTextContent("Saved — Scene check");
+  expect(cards.filter((card) => /Saved/.test(heading(card).textContent ?? ""))).toEqual(["checks-section"]);
+});
+
+it("keeps the story climax card open when saving it, and says what is still to be saved", async () => {
+  const user = await settings();
+  await user.click(heading("climax-section"));
+  await user.type(screen.getByRole("textbox", { name: /Climax/ }), "Mara opens the door");
+  expect(within(screen.getByTestId("climax-section")).getByText("Not saved yet")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Save climax" }));
+
+  expect(await screen.findByTestId("settings-save-toast")).toHaveTextContent("Saved — Story climax");
+  expect(screen.getByTestId("climax-section")).toHaveAttribute("open");
+  expect(screen.queryByText("Not saved yet")).not.toBeInTheDocument();
+});
+
+it("says a change was not saved, and why", async () => {
+  const user = await settings({ refuse: "The project file is locked." });
+  await user.selectOptions(screen.getByTestId("physical-checks"), "flag");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Not saved — Scene check");
+  expect(alert).toHaveTextContent("The project file is locked.");
+  expect(heading("checks-section")).toHaveTextContent("Not saved");
+});
+
+it("keeps LoRAs picked but not yet saved when a setting on another card is saved", async () => {
+  const user = await settings();
+  const loras = within(screen.getByTestId("loras-section"));
+  await user.selectOptions(await loras.findByLabelText("Add image LoRA"), "rain.safetensors");
+  expect(heading("loras-section")).toHaveTextContent("Not saved yet");
+
+  await user.selectOptions(screen.getByTestId("physical-checks"), "flag");
+  await screen.findByTestId("settings-save-toast");
+
+  expect(heading("loras-section")).toHaveTextContent("Not saved yet");
+});

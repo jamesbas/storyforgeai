@@ -197,6 +197,8 @@ export const updateProjectModelsSchema = z.object({
   keyframeCheck: z.enum(KEYFRAME_CHECK_MODES).optional(),
   /** Whether physical state is recorded and checked, from the next prompts written. */
   physicalChecks: z.enum(["on", "off"]).optional(),
+  /** Whether impossible poses in what StoryForge writes are corrected or only reported. */
+  physicalFixes: z.enum(["auto", "flag"]).optional(),
   /**
    * Continuity affects only scenes generated from here on, so like the model
    * pins it stays editable for the life of the project.
