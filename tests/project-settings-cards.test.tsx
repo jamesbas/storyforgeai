@@ -66,7 +66,7 @@ const heading = (card: string) => within(screen.getByTestId(card)).getByRole("he
 
 it("opens with every card shut, and says Saved on the card that changed and nowhere else", async () => {
   const user = await settings();
-  const cards = ["concept-images", "climax", "models", "output", "dialogue", "checks", "loras"].map((id) => `${id}-section`);
+  const cards = ["story", "concept-images", "climax", "models", "output", "dialogue", "checks", "loras"].map((id) => `${id}-section`);
   for (const card of cards) expect(screen.getByTestId(card)).not.toHaveAttribute("open");
 
   await user.selectOptions(screen.getByTestId("physical-checks"), "flag");
@@ -86,6 +86,40 @@ it("keeps the story climax card open when saving it, and says what is still to b
   expect(await screen.findByTestId("settings-save-toast")).toHaveTextContent("Saved — Story climax");
   expect(screen.getByTestId("climax-section")).toHaveAttribute("open");
   expect(screen.queryByText("Not saved yet")).not.toBeInTheDocument();
+});
+
+it("saves a listed audience as it is picked, and wording of your own on its button", async () => {
+  const user = await settings();
+  await user.click(heading("story-section"));
+  const card = within(screen.getByTestId("story-section"));
+  // Made before the setting existed, so there is nothing to show as chosen.
+  expect(card.getByRole("combobox", { name: "Audience" })).toHaveDisplayValue("Not set");
+  await user.selectOptions(card.getByRole("combobox", { name: "Audience" }), "Families");
+  expect(await screen.findByTestId("settings-save-toast")).toHaveTextContent("Saved — Story settings");
+  expect(card.getByRole("combobox", { name: "Audience" })).toHaveDisplayValue("Families");
+
+  // Not one of the list, so it is shown as it was typed.
+  const own = card.getByRole("textbox", { name: "Tone (custom)" });
+  expect(own).toHaveValue("Quiet");
+  await user.clear(own);
+  expect(card.getByRole("button", { name: "Save tone" })).toBeDisabled();
+  // Passes through a listed value on the way, which must not take the box away.
+  await user.type(own, "neutral but warm");
+  expect(card.getByText("Not saved yet")).toBeInTheDocument();
+  await user.click(card.getByRole("button", { name: "Save tone" }));
+  await screen.findByTestId("settings-save-toast");
+  expect(card.queryByText("Not saved yet")).not.toBeInTheDocument();
+  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PATCH").map(([, init]) => JSON.parse(String(init!.body))))
+    .toEqual([{ audience: expect.any(String) }, { tone: "neutral but warm" }]);
+});
+
+it("goes back to the audience that is stored when a new one could not be saved", async () => {
+  const user = await settings({ refuse: "The project file is locked." });
+  await user.click(heading("story-section"));
+  const audience = within(screen.getByTestId("story-section")).getByRole("combobox", { name: "Audience" });
+  await user.selectOptions(audience, "Families");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not saved — Story settings");
+  expect(audience).toHaveDisplayValue("Not set");
 });
 
 it("says a change was not saved, and why", async () => {

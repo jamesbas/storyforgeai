@@ -134,14 +134,21 @@ export const enhanceConceptSchema = z.object({
 
 export type EnhanceConceptInput = z.infer<typeof enhanceConceptSchema>;
 
+/** Audience, tone or style: any wording, since it goes into prompts as it is. */
+const storyWording = z.string().trim().min(1).max(500).optional();
+
 /**
  * Settings that can be changed after creation.
  *
- * Model pins only affect future generations, so they are always safe to edit.
+ * Model pins and the story's audience, tone and style only affect what is
+ * written or rendered next, so they are always safe to edit.
  * `segmentSeconds` is not here: it changes scene boundaries and is handled by
  * its own guarded path in the project service.
  */
 export const updateProjectModelsSchema = z.object({
+  audience: storyWording,
+  tone: storyWording,
+  style: storyWording,
   imageModel: z.string().nullable().optional(),
   videoModel: z.string().nullable().optional(),
   /**

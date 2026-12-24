@@ -10,6 +10,7 @@ import { ImageSpeedups } from "@/components/settings/image-speedups";
 import type { ReferenceCompression } from "@/lib/wangp/reference-compression";
 import { ConceptImages } from "@/components/settings/concept-images";
 import { ClimaxSettings } from "@/components/settings/climax-settings";
+import { StorySettings } from "@/components/settings/story-settings";
 import { DialogueSyncPanel } from "@/components/storyboard/dialogue-sync-panel";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import type { LoraSelectionSet } from "@/lib/schemas/lora";
@@ -70,6 +71,9 @@ type ModelChoice = {
 };
 
 type SettingsPatch = {
+  audience?: string;
+  tone?: string;
+  style?: string;
   imageModel?: string;
   videoModel?: string;
   videoTier?: "fl2va" | "ref2va";
@@ -100,6 +104,7 @@ type SettingsPatch = {
 };
 
 const CARD_TITLE = {
+  story: "Story settings",
   concept: "Concept images",
   climax: "Story climax",
   dialogue: "Dialogue",
@@ -113,6 +118,9 @@ type SettingsCard = keyof typeof CARD_TITLE;
 
 /** Which card each setting is on, so its "Saved" shows there. A setting added without one does not compile. */
 const CARD_OF: Record<keyof SettingsPatch, SettingsCard> = {
+  audience: "story",
+  tone: "story",
+  style: "story",
   climax: "climax",
   aftermathScenes: "climax",
   dialogueDepth: "dialogue",
@@ -535,6 +543,15 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
           {error}
         </p>
       ) : null}
+
+      <CollapsibleSection
+        title={CARD_TITLE.story}
+        testId="story-section"
+        description="Who it is for, its tone and its visual style."
+        status={<CardStatus card="story" notice={notice} />}
+      >
+        <StorySettings project={project} busy={busy} onSave={(patch) => void save(patch)} />
+      </CollapsibleSection>
 
       <ConceptImages
         projectId={projectId}

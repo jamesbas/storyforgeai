@@ -408,6 +408,9 @@ export async function updateProjectModels(id: string, raw: unknown): Promise<Pro
     ...record,
     project: {
       ...record.project,
+      audience: patch.audience ?? record.project.audience,
+      tone: patch.tone ?? record.project.tone,
+      style: patch.style ?? record.project.style,
       imageModel,
       videoModel,
       // Counts are per model (SPEC-014 D1); a pre-3.42 single count was folded

@@ -346,6 +346,14 @@ export default function HelpPage() {
             the planning agents not to soften the material, nothing more.
           </p>
           <OptionList options={AUDIENCE_PRESETS} />
+          <p className={p}>
+            <strong>Changing these later.</strong> Audience, tone and style are in the{" "}
+            <strong>Story settings</strong> card of the project&apos;s Settings page. A listed choice
+            saves as you pick it; wording of your own has a button. Whatever is written from then on
+            uses the new choice, and what you already have stays as it is. To use it in the pictures
+            and clips, rewrite the prompts and render again. To change the story as well, run the
+            Agentic canvas again, then regenerate the storyboard.
+          </p>
 
           <h3 className={h3}>Resolution</h3>
           <p className={p}>
