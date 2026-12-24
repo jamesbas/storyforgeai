@@ -1356,9 +1356,13 @@ Four properties this encodes:
 a fixed size table rather than computing one: diffusion resolutions are
 conventional and must be multiples of 16, and a computed 1920x1080 is wrong where
 the convention is 1920x1088. If the model publishes a list of accepted sizes the
-target is snapped to the nearest of the *same orientation* — never a landscape
-size for a portrait project, which would be a worse answer than failing. Most
-models publish no such list, so in practice the table's value is sent verbatim.
+target is snapped to one of the *same orientation* — never a landscape
+size for a portrait project, which would be a worse answer than failing — taking the
+closest shape first and the closest pixel count second. By pixels alone, MiniMax H3
+Image gave 16:9 projects its 3:2 size (2496x1664) at every quality but Native; it now
+gives 2720x1536. Most models publish no such list, so in practice the table's value is
+sent verbatim. The settings screen asks the same resolver (`shownImageSize`), so each
+keyframe button shows the size the rendering model makes.
 
 Keyframes and clips carry **separate presets**. `project.videoResolutionPreset` is
 optional and falls back to `resolutionPreset`, so projects predating the split are

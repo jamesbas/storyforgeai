@@ -302,8 +302,8 @@ export default function HelpPage() {
           <p className={p}>
             The shape of the frame. Together with the resolution preset it decides the exact size
             sent to WanGP — a 9:16 project renders portrait, not a cropped landscape. If the model
-            publishes a list of sizes it accepts, the nearest one of the same orientation is used;
-            a portrait project is never snapped to a landscape size.
+            publishes a list of sizes it accepts, the one closest to your project&apos;s shape is
+            used, then the closest in size; a portrait project is never snapped to a landscape size.
           </p>
           <DocList docs={ASPECT_RATIO_DOCS} />
 
@@ -357,7 +357,10 @@ export default function HelpPage() {
 
           <h3 className={h3}>Resolution</h3>
           <p className={p}>
-            Quality sets the frame size. At 16:9 that is 848×480, 1280×720 and 1920×1088.
+            Quality sets the frame size. At 16:9 that is 848×480, 1280×720 and 1920×1088. A few
+            image models offer only certain sizes. MiniMax H3 Image has nothing that small, so
+            Draft, Standard and High all render keyframes at its smaller 16:9 size, 2720×1536. The
+            settings screen shows the size each button really makes.
           </p>
           <p className={p}>
             <strong>Native</strong> is a fourth keyframe quality: the size the rendering image

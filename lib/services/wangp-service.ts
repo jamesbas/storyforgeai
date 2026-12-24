@@ -1296,21 +1296,33 @@ function nativeChoice(
 ): ImageNativeChoice {
   const native = profile.native;
   if (aspectRatio === "custom" || !native?.sizes[aspectRatio]) return null;
-  const allowed = schema.fields.find((field) => field.name === "resolution")?.allowed;
-  // Through the same resolver as the render, so the size shown is the size made.
-  const size = resolveResolution({
-    aspectRatio,
-    preset: "native",
-    fallback: config.defaults.resolution,
-    allowed: allowed?.map(String),
-    family: familyOfModel(model),
-    native: native.sizes,
-  });
+  const size = shownImageSize(schema, model, aspectRatio, "native", profile);
   return { size, ...(native.measured ? { measured: { ...native.measured } } : {}) };
 }
 
+/** Through the same resolver as the render, so the size shown is the size made. */
+function shownImageSize(
+  schema: WangpModelSchema,
+  model: Pick<WangpModel, "modelType" | "metadata">,
+  aspectRatio: AspectRatio,
+  preset: KeyframeResolutionPreset,
+  profile: ImageModelProfile,
+): string {
+  return resolveResolution({
+    aspectRatio,
+    preset,
+    fallback: config.defaults.resolution,
+    allowed: schema.fields.find((field) => field.name === "resolution")?.allowed?.map(String),
+    family: familyOfModel(model),
+    native: profile.native?.sizes,
+  });
+}
+
+/** What Draft, Standard and High come out as on the model that renders. */
+export type ImageSizesChoice = Record<ResolutionPreset, string>;
+
 /**
- * The image step count, Guidance (CFG) and Native size the settings screen
+ * The image step count, Guidance (CFG) and frame sizes the settings screen
  * shows for a project, each undefined when the model's schema cannot be read.
  * Project-level LoRAs only: a scene's own LoRA stack can change its count.
  * Under the project's accelerator profile for this model, the profile's count
@@ -1328,6 +1340,7 @@ export async function projectImageSettings(
   steps?: ImageStepsChoice;
   guidance?: ImageGuidanceChoice;
   native?: ImageNativeChoice;
+  sizes?: ImageSizesChoice;
   profile?: ImageProfileChoice;
 }> {
   let schema: WangpModelSchema;
@@ -1377,6 +1390,15 @@ export async function projectImageSettings(
       ...(guidance.setAside !== undefined ? { setAside: guidance.setAside } : {}),
     },
     native: nativeChoice(schema, model, project.aspectRatio, profile),
+    ...(project.aspectRatio === "custom"
+      ? {}
+      : {
+          sizes: {
+            draft: shownImageSize(schema, model, project.aspectRatio, "draft", profile),
+            standard: shownImageSize(schema, model, project.aspectRatio, "standard", profile),
+            high: shownImageSize(schema, model, project.aspectRatio, "high", profile),
+          },
+        }),
     ...(accelerator
       ? {
           profile: {

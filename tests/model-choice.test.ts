@@ -343,4 +343,23 @@ describe("the Native keyframe size on the settings screen", () => {
     const krea = await project("krea2_turbo_edit");
     expect(await nativeShown(krea.id)).toBeNull();
   });
+
+  /** The Standard button said 1280x720 on a model that renders nothing that small. */
+  it("gives the size each other quality really renders at", async () => {
+    const offered = ["5472x3072", "2496x1664", "2720x1536", "1664x2496", "1536x2720"];
+    setWangpClient(new FixtureWangpClient(["minimax_h3_image", "krea2_turbo_edit"], undefined, (schema) => ({
+      ...schema,
+      fields: schema.modelType === "minimax_h3_image"
+        ? [...schema.fields.filter((field) => field.name !== "resolution"), { name: "resolution", type: "string", allowed: offered }]
+        : schema.fields,
+    })));
+    const sizesShown = async (projectId: string) => {
+      const response = await modelChoice(new Request("http://localhost/"), { params: Promise.resolve({ projectId }) });
+      return ((await response.json()) as { image: { sizes?: unknown } }).image.sizes;
+    };
+    expect(await sizesShown((await project("minimax_h3_image")).id))
+      .toEqual({ draft: "2720x1536", standard: "2720x1536", high: "2720x1536" });
+    expect(await sizesShown((await project("krea2_turbo_edit")).id))
+      .toEqual({ draft: "848x480", standard: "1280x720", high: "1920x1088" });
+  });
 });

@@ -37,6 +37,7 @@ import { imageStepOverride, type ImageStepOverride } from "@/lib/wangp/steps";
 import type {
   ImageGuidanceChoice,
   ImageNativeChoice,
+  ImageSizesChoice,
   ImageProfileChoice,
   ImageStepsChoice,
 } from "@/lib/services/wangp-service";
@@ -64,6 +65,7 @@ type ModelChoice = {
     guidance?: ImageGuidanceChoice;
     /** The Native keyframe size; null when none is known (renders at High). */
     native?: ImageNativeChoice;
+  sizes?: ImageSizesChoice;
     /** The accelerator profile applied to this model, which then sets its steps and CFG. */
     profile?: ImageProfileChoice;
   } | null;
@@ -951,7 +953,8 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
                       <span className="ml-2 font-mono text-[10px] text-slate-500">
                         {preset === "native" && choice?.image?.native
                           ? choice.image.native.size
-                          : resolveResolution({
+                          : (label === "Keyframes" && preset !== "native" && choice?.image?.sizes?.[preset]) ||
+                            resolveResolution({
                               aspectRatio: project.aspectRatio,
                               preset,
                               fallback: "model default",
@@ -964,6 +967,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
               </div>
               {label === "Keyframes" && choice?.image && choice.image.native !== undefined ? (
                 <p className="text-xs text-slate-400" data-testid="keyframe-native-hint">
+                  {oneSizeHint(choice.image.sizes, choice.image.name, project.aspectRatio)}
                   {nativeHint(choice.image.native, choice.image.name)}
                 </p>
               ) : null}
@@ -1583,6 +1587,12 @@ function ImageGuidanceField({
 /** "Lightning-8steps" rather than a full filename. */
 function loraLabel(name: string): string {
   return name.replace(/\.(safetensors|ckpt|pt|bin)$/i, "");
+}
+
+/** Said where a model offers nothing smaller, so three buttons showing one size do not look like a fault. */
+function oneSizeHint(sizes: ImageSizesChoice | undefined, modelName: string, aspectRatio: string): string {
+  if (!sizes || sizes.draft !== sizes.standard || sizes.standard !== sizes.high) return "";
+  return `Draft, Standard and High are the same on ${modelName}: ${sizes.high.replace("x", "×")}, the closest ${aspectRatio} size it offers. `;
 }
 
 /**

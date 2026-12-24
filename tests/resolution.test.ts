@@ -124,6 +124,27 @@ describe("snapping to what the model offers", () => {
     ).toBe("544x960");
   });
 
+  /** MiniMax H3 Image's own list: by pixels alone, every 16:9 project got its 3:2 size. */
+  it.each([
+    ["16:9", "2720x1536"],
+    ["9:16", "1536x2720"],
+    ["1:1", "2048x2048"],
+  ] as const)("keeps a %s project's shape at every quality on H3 Image", (aspectRatio, expected) => {
+    const allowed = [
+      "4096x4096", "4736x3552", "3552x4736", "5024x3360", "3360x5024", "5472x3072", "3072x5472", "6272x2688",
+      "2688x6272", "2048x2048", "2368x1760", "1760x2368", "2496x1664", "1664x2496", "2720x1536", "1536x2720",
+    ];
+    for (const preset of ["draft", "standard", "high"] as const) {
+      expect(resolveResolution({ ...base, aspectRatio, preset, family: "minimax", allowed })).toBe(expected);
+    }
+  });
+
+  it("still takes the nearest pixel count among sizes of the right shape", () => {
+    const allowed = ["2048x1152", "1440x960", "1024x576"];
+    expect(resolveResolution({ ...base, aspectRatio: "16:9", preset: "standard", allowed })).toBe("1024x576");
+    expect(resolveResolution({ ...base, aspectRatio: "16:9", preset: "high", allowed })).toBe("2048x1152");
+  });
+
   it("falls back to the target when the offered list is unparseable", () => {
     expect(
       resolveResolution({

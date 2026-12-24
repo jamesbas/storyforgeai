@@ -239,6 +239,26 @@ describe("Image speed-ups in project settings", () => {
     expect(screen.getByText(/pDMD 2 Steps left a visible mesh texture over keyframes below Native/)).toBeInTheDocument();
   });
 
+  it("shows the size H3 Image really makes on the keyframe buttons, and says why three match", async () => {
+    const one = "2720x1536";
+    serve(
+      { ...baseProject, id: "h3-sizes", imageModel: "minimax_h3_image", aspectRatio: "16:9" },
+      {
+        modelType: "minimax_h3_image", name: "MiniMax H3 Image",
+        native: { size: "5472x3072" }, sizes: { draft: one, standard: one, high: one },
+      },
+      {},
+    );
+    render(<ProjectSettings projectId="h3-sizes" />);
+
+    expect(await screen.findByTestId("keyframe-native-hint")).toHaveTextContent(
+      "Draft, Standard and High are the same on MiniMax H3 Image: 2720×1536, the closest 16:9 size it offers. Native on MiniMax H3 Image: 5472×3072",
+    );
+    // The clip buttons keep the video model's own sizes.
+    expect(screen.getAllByRole("button", { name: /^(draft|standard|high) ?2720x1536$/i })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^(draft|standard|high) ?\d+x\d+$/i })).toHaveLength(6);
+  });
+
   it.each([
     ["notes", { physicalChecks: "on", endFrameReferences: false }, true],
     ["says nothing where the carried frame is shown to the model", { physicalChecks: "on", endFrameReferences: true }, false],

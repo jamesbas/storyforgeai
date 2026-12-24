@@ -70,14 +70,24 @@ function alignToBlock(size: string, block: number): string {
   return `${floor(parsed.width)}x${floor(parsed.height)}`;
 }
 
+/** How far apart two shapes are, the same for a size and its portrait twin. */
+const shapeGap = (size: { width: number; height: number }, ratio: number) =>
+  Math.abs(Math.log(size.width / size.height / ratio));
+
+/** Sizes sold as one shape differ a little: 2720x1536 and 5472x3072 are both 16:9. */
+const SAME_SHAPE = 0.03;
+
+const RATIOS: Partial<Record<AspectRatio, number>> = { "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1 };
+
 /**
  * Pick the frame size for a job.
  *
  * `allowed` is the model's declared list when it publishes one. Sending a size
  * a model does not offer is a job that fails minutes later, so the target is
- * snapped to the nearest offered size of the same orientation — never to a
- * landscape size for a portrait project, which would be a worse answer than
- * failing.
+ * snapped to an offered size of the same orientation — never to a landscape
+ * size for a portrait project, which would be a worse answer than failing. The
+ * shape is matched before the pixel count: MiniMax H3 Image offers nothing as
+ * small as High, and going by pixels alone gave 16:9 projects its 3:2 size.
  */
 export function resolveResolution(args: {
   aspectRatio: AspectRatio;
@@ -123,7 +133,10 @@ export function resolveResolution(args: {
   const sameShape = candidates.filter(
     (entry) => orientation(entry.parsed) === orientation(wanted),
   );
-  const pool = sameShape.length ? sameShape : candidates;
+  const oriented = sameShape.length ? sameShape : candidates;
+  const ratio = RATIOS[args.aspectRatio] ?? wanted.width / wanted.height;
+  const closest = Math.min(...oriented.map((entry) => shapeGap(entry.parsed, ratio)));
+  const pool = oriented.filter((entry) => shapeGap(entry.parsed, ratio) <= closest + SAME_SHAPE);
 
   const pixels = wanted.width * wanted.height;
   return pool.reduce((best, entry) =>
