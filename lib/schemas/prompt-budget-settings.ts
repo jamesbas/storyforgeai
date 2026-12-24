@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Bounds shared by the API and the settings form. */
 export const PROMPT_BUDGET_LIMITS = {
   imageWords: { min: 40, max: 400 },
-  wordsPerExtraPerson: { min: 0, max: 80 },
+  wordsPerExtraPerson: { min: 0, max: 150 },
   imageMaxWords: { min: 40, max: 600 },
   videoWords: { min: 30, max: 600 },
   kreaMaxWords: { min: 40, max: 600 },
