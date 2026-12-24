@@ -748,6 +748,7 @@ async function keyframeManifest(
     sourceImage: extraRefs[0],
     imageRefs: castRefs,
     referenceSubject,
+    look: record.project,
     validation: {
       frame: purpose === "start_frame" ? "start" : "end",
       context: storedSceneImageContext(record.project, scene, cast, record.storyboard?.visualBible,

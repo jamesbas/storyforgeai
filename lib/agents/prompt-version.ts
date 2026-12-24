@@ -74,7 +74,9 @@ export const PROMPT_VERSIONS = {
   // v20: the framing to open with takes its camera height from the shot plan
   // first and is never read from raised arms or a lamp, and a retry names anyone
   // the frame shows without describing.
-  imagePrompt: "image-prompt-v20",
+  // v21: Qwen Image 2.1, MiniMax H3 Image and FLUX 3 open by naming the kind of
+  // picture, and Qwen 2.1 follows its makers' own order.
+  imagePrompt: "image-prompt-v21",
   // v4: a scene continuing from the one before it is handed its actual opening
   // frame in the payload, not just told about it in the system prompt.
   // v8: story characters are named in the cast line, and Ref2VA binds each

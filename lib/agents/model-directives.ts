@@ -50,15 +50,20 @@ export function imagePromptDirective(family: ImagePromptFamily): string {
         "Where a colour must be exact, give the name and its hex value."
       );
     case "flux3":
-      // flux3_handler.py prompt_infos: "write a complete scene caption:
-      // framing, subject, background, lighting and style"; its text encoder
-      // drops any line starting with # (flux3/text_encoder.py).
+      // flux3_handler.py prompt_infos: "write a complete scene caption"; BFL's
+      // guide opens on the type and medium and has no exclusions. Its text
+      // encoder drops any line starting with # (flux3/text_encoder.py).
       return (
         " This scene renders on FLUX 3. Write each prompt as one complete scene caption in " +
-        "natural language: the framing, then the subject and what they are doing, then the " +
-        "background, then lighting and style. Describe light by its source and the effect it has " +
-        "on the scene rather than with a mood word. Put any lettering that must appear in double " +
-        "quotes exactly as it should read. Never begin a line with #: FLUX 3 skips every such line."
+        "natural language. Open by naming the kind of picture, taken from the project's style, " +
+        "with its framing, as in 'A horizontal cinematic photograph, medium shot at eye level, " +
+        "of' — this replaces opening on the bare shot size. Then give the subject and what they " +
+        "are doing, the background, the light and the palette. Where several people share the " +
+        "frame, say where each one is: left, centre or right, nearer or farther. Describe light " +
+        "by its source and the effect it has on the scene rather than with a mood word. FLUX 3 " +
+        "takes no exclusions, so describe what is there: 'an empty street', not 'no cars'. Put " +
+        "any lettering that must appear in double quotes exactly as it should read. Never begin " +
+        "a line with #: FLUX 3 skips every such line."
       );
     case "qwen":
       return (
@@ -67,24 +72,39 @@ export function imagePromptDirective(family: ImagePromptFamily): string {
         QWEN_MATERIALS
       );
     case "qwen21":
-      // qwen21_handler.py prompt_infos: "Text-rendering quality is moderate.
-      // Prefer short quoted text … avoid dense infographics."
+      // Qwen's own prompt writer for 2.1 (Qwen-Image-2.1-PE-T2I,
+      // system_prompt.txt), in its order. qwen21_handler.py prompt_infos:
+      // "Text-rendering quality is moderate. Prefer short quoted text".
       return (
-        " This scene renders on Qwen Image 2.1, which is unusually literal about structure and text. " +
-        QWEN_ORDER +
-        "Keep quoted text short: longer lettering renders unreliably. " +
-        QWEN_MATERIALS
+        " This scene renders on Qwen Image 2.1. Write each prompt as its makers do: one paragraph " +
+        "observing a finished picture, never instructing. Open with one sentence naming the kind " +
+        "of picture, its framing, its subject, and the setting and main colours behind them, as in " +
+        "'The image is a horizontal cinematic photograph, a medium shot at eye level, of' — this " +
+        "replaces opening on the bare shot size, and the word for the kind of picture, taken from " +
+        "the project's style, is never left out. Then describe the background. Then cross the " +
+        "frame from left to right, opening about every third sentence on a position, such as 'On " +
+        "the left'; where one person fills the frame, go instead from pose and placement to face " +
+        "and hair, each garment, what the hands touch, and the edges of the frame. Give the light " +
+        "one sentence of its own, beginning 'The lighting is', and close with a single sentence " +
+        "on the overall composition. Give each colour a modifier and name each material. Any " +
+        "lettering that must appear goes in straight double quotes with its position. Keep quoted " +
+        "text short: longer lettering renders unreliably. When there is none, do not mention " +
+        "lettering at all."
       );
     case "h3_image":
-      // h3_image.py H3_IMAGE_PROMPT_INFOS: one detailed paragraph describing
-      // the whole image, starting with what it is; long prompts read to the end.
+      // h3_image.py H3_IMAGE_PROMPT_INFOS and MiniMax's h3-image-prompt-writing
+      // skill: one detailed paragraph describing the whole image, starting with
+      // what it is; long prompts read to the end. The sentence saying a picture
+      // has no text is added as the job is built (picture-opening.ts).
       return (
         " This scene renders on MiniMax H3 Image, which reads a long prompt to its end. Write one " +
-        "complete paragraph describing the whole image. Open with what the image is and its " +
-        "framing, as in 'The image is a medium shot at eye level, a photograph of', then place " +
-        "every subject — centre, left, upper right — with materials and light by source and " +
-        "direction. Quote any visible lettering exactly and say where it sits. Use no hype words " +
-        "such as stunning or masterpiece."
+        "complete paragraph describing the whole image. Always open with what the image is and " +
+        "its framing, as in 'The image is a horizontal cinematic photograph, a medium shot at eye " +
+        "level, of', taking the kind of picture from the project's style; this replaces opening on " +
+        "the bare shot size. Then place every subject — centre, left, upper right — before giving " +
+        "their details, with materials and light by source and direction. Quote any visible " +
+        "lettering exactly and say where it sits. Use no hype words such as stunning or " +
+        "masterpiece."
       );
     case "z_image":
       // z_image_handler.py prompt_infos; its text encoder stops at 512 tokens

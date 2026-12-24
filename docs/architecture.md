@@ -692,6 +692,19 @@ for) and, when there is a World Bible, the Director and Cinematographer (repeat
 its facts, never rework them). `isRealisticStyle()` decides from the free-text
 `style`, so an animated, illustrated, fantasy or surreal project is left alone.
 
+**Three image models are told what kind of picture it is first.** Qwen Image 2.1,
+MiniMax H3 Image and FLUX 3 ask for that in their makers' guides, and their directives
+now say so. Asking was not enough before (6 of 36 saved Qwen 2.1 prompts did it), so
+`withPictureOpening()` (`lib/agents/picture-opening.ts`) adds it in `buildImageManifest`
+from the project's `style` and `aspectRatio` when it is missing. It is never stored: a
+scene that inherits the previous closing prompt compares it byte for byte. An edit still
+opens on the edit, a style that could be any medium gets no opening, and the render-time
+checks read the prompt without it because they take the camera angle from the first
+words. `withLetteringRule()` adds MiniMax's "contains no text" sentence on H3 Image, after
+the exclusions are routed, since a "text" exclusion would otherwise rewrite it. MiniMax's
+`<Subject N>` format for reference photos and FLUX 3's position boxes were rendered side by
+side (two seeds each) and left out: neither was clearly better.
+
 **Counts are reached, not demanded.** Three of these used to reject a whole
 artifact for being short, which on the arc meant discarding the logline, the
 progression and every beat the model *did* write. The count is now a last check
@@ -1492,7 +1505,9 @@ tagged line is never given a voice by proximity to a subject tag.
 anchor lines and the opening of the timeline quote the keyframe prompts, which are
 written for the image model: the look suffix ("<style> style, <tone> mood"), the
 "Intended audience:" clause, the headcount sentence, the cast-sheet / wardrobe /
-"Render with" / "The frame is free of" appendix and a camera opening. Live, with a
+"Render with" / "The frame is free of" appendix, a camera opening and, for the models
+that are told it first, the kind of picture ("The image is a horizontal cinematic
+photograph, …", `withoutPictureOpening`). Live, with a
 voice attached, H3 read that text aloud for the first thirteen seconds of a clip
 whose line came at the end. All of it is removed before the 45-word summary; from a
 camera opening only leading clauses that do nothing but place the camera go, so the

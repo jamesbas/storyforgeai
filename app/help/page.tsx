@@ -2411,16 +2411,20 @@ export default function HelpPage() {
               negative prompt, which they act on strongly.
             </li>
             <li className={li}>
-              <strong>FLUX 3</strong> is written as one complete scene caption — framing, subject,
-              background, then light by its source and effect. Its text encoder skips any line that
+              <strong>FLUX 3</strong> is written as one complete scene caption that names the kind of
+              picture first — &ldquo;A horizontal cinematic photograph, medium shot at eye level, of
+              …&rdquo; — then the subject, background, and light by its source and effect. With several
+              people, it says where each one is. Its text encoder skips any line that
               starts with <code>#</code>, so the agent is told never to write one, and a stray
               heading marker is removed at render so the words still arrive.
             </li>
             <li className={li}>
               <strong>Qwen</strong> is literal about structure. Any lettering that must appear is
               quoted exactly, with its position and size, and materials are described at two scales.{" "}
-              <strong>Qwen Image 2.1</strong> follows the same order and keeps quoted text short,
-              because longer lettering renders unreliably.
+              <strong>Qwen Image 2.1</strong> follows its makers&apos; own order: the kind of picture
+              and its framing, the background, the frame from left to right, the lighting, then one
+              sentence on the composition. Quoted text is kept short, because longer lettering renders
+              unreliably, and a scene with no lettering does not mention it.
             </li>
             <li className={li}>
               <strong>Krea 2</strong> is one natural-language description of the visible result:
@@ -2429,8 +2433,16 @@ export default function HelpPage() {
             </li>
             <li className={li}>
               <strong>MiniMax H3 Image</strong> reads a long prompt to its end, so it gets one
-              complete paragraph that opens with what the image is — &ldquo;The image is a medium shot
-              at eye level, a photograph of …&rdquo; — and places every subject in the frame.
+              complete paragraph that opens with what the image is — &ldquo;The image is a horizontal
+              cinematic photograph, a medium shot at eye level, of …&rdquo; — and places every subject
+              in the frame. When nothing in the scene could carry lettering, the job ends by saying
+              the image contains no text, as MiniMax advises.
+            </li>
+            <li className={li}>
+              On FLUX 3, Qwen Image 2.1 and H3 Image, the kind of picture comes from the
+              project&apos;s style and shape. If a prompt does not open with it — one you typed, or one
+              written for another model — StoryForge adds it as the keyframe is rendered. The saved
+              prompt is not changed; the render details show what was sent.
             </li>
             <li className={li}>
               <strong>Z-Image</strong>, <strong>Ideogram</strong> and <strong>HiDream</strong> each

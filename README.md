@@ -39,11 +39,11 @@ recent updates are kept below — every release ever made is in
 
 | Version | Date | What changed |
 | --- | --- | --- |
+| **3.65** | 2026-12-24 | **Keyframe prompts for Qwen Image 2.1, MiniMax H3 Image and FLUX 3 now follow each maker's own advice.** All three ask to be told what kind of picture it is before anything else, and StoryForge's prompts opened on the shot size instead. They now open with, for example, "The image is a horizontal cinematic photograph, a medium shot at eye level, of …", taken from the project's style and shape. If a prompt does not open that way, because you typed it or it was written for another model, the opening is added as the keyframe is rendered; your saved prompt is not changed. **Qwen Image 2.1** also follows its makers' order: background, the frame from left to right, lighting, then the composition. **H3 Image** is told that the picture contains no text when nothing in the scene could carry any. **FLUX 3** says where each person is when there are several. Rewrite the prompts for the model you render with to get the whole benefit. Krea 2, the other image models and clips are written as before. |
 | **3.64** | 2026-12-24 | **You can change a project's audience, tone and style after creating it.** They were chosen on the New project page and could not be changed again, so a project left on *General audience* by mistake had to be started over. They are now in **Story settings**, the first card in Project Settings, with the same lists and room for your own wording. Whatever is written from then on uses the new choice; scene cards, prompts, pictures and clips you already have stay as they are. To use it in the pictures and clips, rewrite the prompts and render again. To change the story as well, run the Agentic canvas again, then regenerate the storyboard. |
 | **3.63** | 2026-12-24 | **Scene cards on the storyboard open and close, and an outfit that is only moved is no longer recorded as gone.** Every scene card now starts closed, like the cards in Project Settings: press its heading to open it, or use **Open all** and **Close all**. The labels for what needs you, and a scene that is rendering, show on a closed card too, and any link or label that leads to a scene opens it. **Wardrobe:** when a card pushed an outfit out of place but kept it on, StoryForge could record that the outfit was gone, and carry that to every later scene. The prompts then said both, and pictures did not match their cards. There were two causes, and both are fixed: the storyboard's own note of how the clothes had moved was mistaken for a repeat of the old outfit, and a phrase about part of the outfit was read as all of it. This could happen in any project with one character from the library. A project that already has the mistake is put right the next time you rewrite any of its keyframe or clip prompts; rewrite the scenes from there on, then render their keyframes again. An outfit you typed yourself is never changed. |
 | **3.62** | 2026-12-24 | **You can see what needs you and what StoryForge is doing, and more physics problems are fixed for you.** **Physics:** **Correct the obvious ones** could run for most of an hour without saying what it was doing, saved nothing until the end, and threw away good fixes. It is now three steps in one place. **Fix … for me** makes every fix that only changes a pose, saves each one as it is made, and keeps any other as a suggestion that says what it changes. **Use all suggested fixes** makes those in one go. **Re-render keyframes** redraws just the scenes whose prompts have changed. The first two never touch a keyframe. A new choice in the setting, *Fix everything it can*, also makes fixes that move someone, untie them or open a coat, as long as the same people still do the same thing. The time limit is gone, and problems an earlier version gave up on are looked at again. **Progress:** a panel that stays in view names the step and the scene, how many are done and about how long is left, for physics, storyboards, prompt rewrites, scene checks and fixes. Physics jobs, checks and fixes have a **Stop** button that keeps what is done. **What needs you:** each scene card has labels at the top for anything worth a look, and **Scenes worth a look** lists them for the whole board. Prompt problems are explained in plain words in place of codes, or of the word "Hybrid", which even appeared when the model had written everything. **Keyframes:** a preview that finished after the page was reloaded did not appear until something else did; it now shows by itself. Text edited while a picture was rendering is no longer undone when the picture is saved. Each picture's render details can be removed, after a confirmation; the picture stays. |
 | **3.61** | 2026-12-24 | **You can give each extra person in a keyframe up to 150 more words.** **Extra image words per additional person**, under Settings, Prompt length limits, stopped at 80, which was set when most image models read only about 350 words. MiniMax H3 Image, FLUX 3 and Qwen Image 2.1 read much longer prompts, and scenes with several people were being shortened to fit. The other limits still apply: **Image words, never more than** caps the total, and Krea 2 and the other short-context models stay at 350 words unless you change theirs. Saved settings are not changed. |
-| **3.60** | 2026-12-24 | **Fewer scenes are left to the built-in builder, and physics checks finish sooner and ask you less.** On the WanGP engine, a scene card or prompt was sometimes written by the builder because "the model's answer was not valid JSON". When a thinking allowance runs out, WanGP tells the model to output "only the finished prompt", and about 1 answer in 15 then came back as a bare prompt or as more thinking. StoryForge now asks for the right format at that point, picks the finished answer out of one that thinks aloud first, and asks once more with thinking off if there is still nothing it can use. In 96 test calls none was lost. WanGP itself is not changed. **Physics checks** could spend most of an hour on a long storyboard. Looking for corrections now stops after a minute for every three scenes, for the cards and again for the prompts, and one it could not find is not searched for again; **Correct the obvious ones** carries on with the rest. Clothing described two ways and a wrong number of people are no longer reported as physics, because other checks cover them. A problem its readings disagreed on is now a quiet note rather than something to settle. The setting gives a more honest time, 3 to 7 minutes for every six scenes, and the warning about builder-written cards no longer blames long storyboards. |
 
 ---
 
@@ -663,17 +663,25 @@ what the model chosen for them reads.
   render, the distilled checkpoints (FLUX.2 Klein, FLUX 3 Klein) still take them that
   way; the Base checkpoints sample with guidance and also receive them as a negative
   prompt, which they act on strongly.
-- **FLUX 3** is written as one complete scene caption — framing, subject, background,
-  then light by its source and effect — and never with a line starting `#`, which its
-  text encoder skips; a stray heading marker is removed at render so its words still
-  reach the model.
+- **FLUX 3** is written as one complete scene caption that names the kind of picture
+  first ("A horizontal cinematic photograph, medium shot at eye level, of …"), then the
+  subject, the background, and light by its source and effect, saying where each person
+  is when there are several — and never with a line starting `#`, which its text encoder
+  skips; a stray heading marker is removed at render so its words still reach the model.
 - **Qwen** is literal about structure: lettering is quoted exactly, and material
-  detail is used only when it matters to the scene. **Qwen Image 2.1** gets the same
-  order and is told to keep quoted text short, since longer lettering renders
-  unreliably.
+  detail is used only when it matters to the scene. **Qwen Image 2.1** follows its
+  makers' own order: the kind of picture and its framing, the background, the frame from
+  left to right, the lighting, then one sentence on the composition. Quoted text is kept
+  short, since longer lettering renders unreliably, and a scene without any does not
+  mention it.
 - **MiniMax H3 Image** reads a long prompt to its end, so it is written as one complete
-  paragraph that opens with what the image is ("The image is a medium shot at eye
-  level, a photograph of …") and places every subject, with lettering quoted.
+  paragraph that opens with what the image is ("The image is a horizontal cinematic
+  photograph, a medium shot at eye level, of …") and places every subject, with lettering
+  quoted. When nothing in the scene could carry lettering, the job ends by saying the
+  image contains no text, as MiniMax advises.
+- On those three, a prompt that does not open with the kind of picture — one you typed,
+  or one written for another model — has it added as the keyframe is rendered, from the
+  project's style and shape. The saved prompt is not changed.
 - **Z-Image**, **Ideogram** and **HiDream** each get their WanGP prompt guidance:
   Z-Image puts the essentials first because it reads only 512 tokens; Ideogram follows
   its trained caption order (the whole image, its style, the background, then each

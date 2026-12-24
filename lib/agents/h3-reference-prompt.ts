@@ -6,6 +6,7 @@ import {
   type SceneLine,
 } from "@/lib/agents/h3-prompt";
 import type { ModelFamily } from "@/lib/wangp/family";
+import { withoutPictureOpening } from "@/lib/agents/picture-opening";
 
 /**
  * MiniMax H3's reference-mode prompt format.
@@ -154,6 +155,8 @@ function directsTheImageModel(sentence: string): boolean {
   const text = sentence.trim();
   return (
     /^intended audience:/i.test(text) ||
+    /^the (?:overall )?composition\b/i.test(text) ||
+    /^the image contains no text\b/i.test(text) ||
     /^exactly\s+\w+\s+(?:people|persons?)\s+(?:is|are)\s+in\s+(?:the\s+)?frame\b/i.test(text) ||
     // The look suffix: "<style> style, <tone> mood." It starts in lower case,
     // because it is the project's style value verbatim, or pairs the two words.
@@ -185,7 +188,8 @@ export function visibleFrameContent(prompt: string | undefined): string {
 
   const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
   const [first, ...rest] = sentences;
-  const opening = first ? withoutCameraOpening(first) : "";
+  const unopened = first ? withoutPictureOpening(first) ?? first : "";
+  const opening = unopened ? withoutCameraOpening(unopened) : "";
   return [opening, ...rest]
     .map((sentence) => sentence.replace(/^Setting:\s*/i, ""))
     .filter((sentence) => sentence && !directsTheImageModel(sentence))

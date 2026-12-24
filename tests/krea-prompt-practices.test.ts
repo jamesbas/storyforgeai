@@ -516,16 +516,21 @@ describe("image prompt directives for the finer families", () => {
   it.each(families)("gives %s a short directive of its own", (family) => {
     const directive = imagePromptDirective(family);
     expect(directive).toMatch(/^ This scene renders on /);
-    // About 80 words at most (SPEC-014 §9).
-    expect(directive.trim().split(/\s+/).length).toBeLessThanOrEqual(85);
+    // About 80 words (SPEC-014 §9); longer where the maker sets out an order to follow.
+    const limit = { qwen21: 210, flux3: 150, h3_image: 110 }[family as string] ?? 85;
+    expect(directive.trim().split(/\s+/).length).toBeLessThanOrEqual(limit);
   });
 
   it("words each from the model's guidance", () => {
     expect(imagePromptDirective("flux3")).toMatch(/complete scene caption/);
     expect(imagePromptDirective("flux3")).toMatch(/Never begin a line with #/);
     expect(imagePromptDirective("qwen21")).toMatch(/Keep quoted text short/);
-    expect(imagePromptDirective("qwen21")).toContain("Order the prompt as format, then subject, then layout, then lighting and finish.");
-    expect(imagePromptDirective("h3_image")).toMatch(/The image is a medium shot at eye level/);
+    expect(imagePromptDirective("qwen21")).toMatch(/Then describe the background\. Then cross the frame.*'The lighting is'.*overall composition/);
+    expect(imagePromptDirective("qwen21")).toMatch(/do not mention lettering at all/);
+    for (const family of ["qwen21", "h3_image"] as const) {
+      expect(imagePromptDirective(family)).toMatch(/'The image is a horizontal cinematic photograph, a medium shot at eye level, of'/);
+    }
+    expect(imagePromptDirective("flux3")).toMatch(/'A horizontal cinematic photograph, medium shot at eye level, of'/);
     expect(imagePromptDirective("h3_image")).toMatch(/reads a long prompt to its end/);
     expect(imagePromptDirective("z_image")).toMatch(/512 tokens/);
     expect(imagePromptDirective("ideogram")).toMatch(/never JSON/);
@@ -538,8 +543,8 @@ describe("image prompt directives for the finer families", () => {
     }
   });
 
-  it("records the wording in use as image-prompt-v20", () => {
-    expect(PROMPT_VERSIONS.imagePrompt).toBe("image-prompt-v20");
+  it("records the wording in use as image-prompt-v21", () => {
+    expect(PROMPT_VERSIONS.imagePrompt).toBe("image-prompt-v21");
   });
 
   /** Storyboard batches share one system prompt for prefix caching; M4 must not touch it. */

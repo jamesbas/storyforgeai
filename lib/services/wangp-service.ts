@@ -1,3 +1,4 @@
+import { withLetteringRule, withPictureOpening, type PictureLook } from "@/lib/agents/picture-opening";
 import { getWangpClient, wangpEnabled } from "@/lib/wangp/factory";
 import {
   findPinned,
@@ -1643,6 +1644,8 @@ export async function buildImageManifest(args: {
   imageRefsLeadWithScene?: boolean;
   /** Every character photo in this keyframe's reference list belongs to this one person. */
   referenceSubject?: string;
+  /** The project's style and shape, for models whose makers want the kind of picture named first. */
+  look?: PictureLook;
   validation?: { frame: "start" | "end"; context: ImageGateContext };
   /** LoRAs selected for this scene's keyframe generation. */
   loras?: LoraSelection[];
@@ -1806,6 +1809,17 @@ export async function buildImageManifest(args: {
     declaresNegativePrompt(schema),
     reach,
   );
+  const unopened = routed.prompt;
+  let openedPrompt = unopened;
+  let letteringRule = false;
+  if (args.look) {
+    const edits = Boolean(sourceImage);
+    if (!edits) openedPrompt = withPictureOpening(unopened, profile.promptFamily, args.look);
+    // After the exclusions are routed: a "text" term there would otherwise
+    // rewrite the sentence saying there is none.
+    routed.prompt = withLetteringRule(openedPrompt, profile.promptFamily, promptText, edits);
+    letteringRule = routed.prompt !== openedPrompt;
+  }
   if (profile.promptFamily === "flux3") {
     const guarded = withoutHashLines(routed.prompt);
     if (guarded.lines) {
@@ -1883,6 +1897,8 @@ export async function buildImageManifest(args: {
     nag: profile.nag?.default ?? null,
     legend: legend ? legendStyle : "none",
     legendWords: countWords(legend),
+    pictureOpened: openedPrompt !== unopened,
+    letteringRule,
     ...(qwen21.sampleSolver !== undefined
       ? { sampler: qwen21.sampleSolver, kvCache: qwen21.customSettings?.qwen21_kv_cache }
       : {}),
@@ -1890,7 +1906,12 @@ export async function buildImageManifest(args: {
     profileSource: profile.source,
   });
   if (args.validation) {
-    const prompt = String(manifest.settings.prompt ?? "");
+    const sent = String(manifest.settings.prompt ?? "");
+    // The camera angle is read from the first words, so an opening added above
+    // would push it out of reach: the scene is checked as it was written.
+    const prompt = openedPrompt !== unopened && sent.startsWith(openedPrompt)
+      ? `${unopened}${sent.slice(openedPrompt.length)}`
+      : sent;
     // The length check follows the model that renders, after any substitution,
     // not the pin the prompts were written for. Krea 2 keeps reading past its
     // window when references go with the prompt, so there it is advice.
